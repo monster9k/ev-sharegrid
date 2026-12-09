@@ -107,6 +107,31 @@ void main() {
     );
   });
 
+  testWidgets('formats solve_ms as readable durations', (tester) async {
+    await _open(
+      tester,
+      (_) async => _json({
+        'source': 'benchmark_result',
+        'results': [
+          {
+            'scenario_id': 1,
+            'algorithm': 'LLF',
+            'metrics_json': {'solve_ms': 12.3456},
+          },
+          {
+            'scenario_id': 2,
+            'algorithm': 'MILP_MPC',
+            'metrics_json': {'solve_ms': 15234.5},
+          },
+        ],
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('12,3 ms'), findsOneWidget);
+    expect(find.text('15,23 s'), findsOneWidget);
+    expect(find.text('12.3456'), findsNothing);
+  });
+
   testWidgets('hides prior results if reloading returns a malformed report', (
     tester,
   ) async {
