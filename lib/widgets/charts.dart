@@ -60,17 +60,16 @@ class TariffStrip extends StatelessWidget {
         return AppColors.normal;
       }
     }
-    // EVN TOU mặc định (thứ 2 - thứ 7)
-    if (h < 6) return AppColors.offPeak;
-    if (h >= 18 && h < 23) return AppColors.peak;
-    return AppColors.normal;
+    // Chưa có biểu giá từ máy chủ: ô trung tính, không đoán khung giờ.
+    return AppColors.border;
   }
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label:
-          'Biểu giá theo giờ EVN: Thấp điểm 00h-06h, Cao điểm 17h30-22h30, Bình thường các giờ còn lại',
+      label: tariffs == null
+          ? 'Chưa có biểu giá theo giờ'
+          : 'Biểu giá theo giờ từ máy chủ',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
