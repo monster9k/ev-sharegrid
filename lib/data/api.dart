@@ -179,6 +179,17 @@ class ApiClient extends ChangeNotifier {
 
   Future<Map<String, dynamic>> getMe() => getJson('/api/v1/auth/me');
 
+  /// Reloads the signed-in profile (including its vehicles) into
+  /// [currentUser], so every screen sees writes made elsewhere in the app.
+  Future<Map<String, dynamic>> refreshMe() async {
+    final version = _sessionVersion;
+    final user = await getMe();
+    if (version != _sessionVersion) throw StateError('Phiên đã thay đổi.');
+    currentUser = user;
+    notifyListeners();
+    return user;
+  }
+
   Future<Map<String, dynamic>> submitBooking({
     required int userId,
     required int vehicleId,
