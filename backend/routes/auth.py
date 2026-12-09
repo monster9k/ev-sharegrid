@@ -17,11 +17,13 @@ from pydantic import BaseModel, Field, field_validator
 from backend.auth import (
     AuthConfigurationError,
     AuthUser,
-    configured_password_hashes,
+    burn_password_check,
     create_access_token,
+    dev_auth_bypass_enabled,
     hash_password,
     DEMO_EMAILS,
     require_roles,
+    seed_password_hashes,
     verify_password,
 )
 from backend.db import connect, dict_cursor
@@ -151,28 +153,40 @@ def login(body: LoginRequest):
     connection = None
     try:
         connection = connect()
-        with dict_cursor(connection) as cursor:
+        with connection, dict_cursor(connection) as cursor:
             cursor.execute(
                 "SELECT user_id, role, email, full_name, password_hash FROM app_user WHERE lower(email) = %s AND status = 'ACTIVE'",
                 (body.email,),
             )
             row = cursor.fetchone()
+            if row is None:
+                burn_password_check(body.password)
+                raise HTTPException(status_code=401, detail="Invalid email or password")
+
+            # app_user.password_hash is the source of truth; the environment only seeds it once.
+            password_hash = row.get("password_hash")
+            seeded = password_hash is None
+            if seeded:
+                password_hash = seed_password_hashes().get(body.email)
+            dev_demo = body.email in DEMO_EMAILS and dev_auth_bypass_enabled()
+            if not dev_demo:
+                if not password_hash:
+                    burn_password_check(body.password)
+                    raise HTTPException(status_code=401, detail="Invalid email or password")
+                if not verify_password(body.password, password_hash):
+                    raise HTTPException(status_code=401, detail="Invalid email or password")
+            if seeded and password_hash:
+                cursor.execute(
+                    "UPDATE app_user SET password_hash = %s WHERE user_id = %s AND password_hash IS NULL",
+                    (password_hash, row["user_id"]),
+                )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Authentication user store is unavailable") from exc
     finally:
         if connection is not None:
             connection.close()
-
-    if row is None:
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    try:
-        hashes = configured_password_hashes()
-    except AuthConfigurationError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    password_hash = hashes.get(body.email, row.get("password_hash"))
-    dev_demo = body.email in hashes and os.getenv("DEV_AUTH_BYPASS", "0") == "1"
-    if not dev_demo and (not password_hash or not verify_password(body.password, password_hash)):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
     return session_response(row)
 
 
@@ -200,11 +214,8 @@ def register(body: RegisterRequest):
     duplicate = "Email này đã được sử dụng."
     if body.email in DEMO_EMAILS:
         raise HTTPException(409, detail=duplicate)
-    try:
-        if body.email in configured_password_hashes():
-            raise HTTPException(409, detail=duplicate)
-    except AuthConfigurationError as exc:
-        raise HTTPException(503, detail="Cấu hình xác thực chưa sẵn sàng.") from exc
+    if body.email in seed_password_hashes():
+        raise HTTPException(409, detail=duplicate)
 
     # Always insert normalized email. The unique constraint arbitrates concurrent inserts.
     # The lower(email) check also respects older records stored with mixed case.
@@ -358,20 +369,9 @@ def change_password(
             if not row:
                 raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản người dùng.")
 
+            # Only the stored hash counts: an environment seed must not revive an old password.
             current_hash = row.get("password_hash")
-            configured = None
-            try:
-                configured = configured_password_hashes().get(user.email)
-            except Exception:
-                pass
-
-            valid = False
-            if current_hash and verify_password(body.current_password, current_hash):
-                valid = True
-            elif configured and verify_password(body.current_password, configured):
-                valid = True
-
-            if not valid:
+            if not current_hash or not verify_password(body.current_password, current_hash):
                 raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác.")
 
             new_hash = hash_password(body.new_password)

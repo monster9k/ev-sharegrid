@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -16,6 +17,8 @@ from fastapi import Depends, HTTPException, Request
 
 from backend.db import connect, dict_cursor
 
+
+logger = logging.getLogger(__name__)
 
 DEMO_EMAILS = ("user1@sharegrid.vn", "host1@sharegrid.vn", "admin@sharegrid.vn")
 ISSUER = "ev-sharegrid"
@@ -120,6 +123,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
 
 def configured_password_hashes() -> dict[str, str]:
+    """Strictly parse AUTH_PASSWORD_HASHES_JSON (used for first-time seeding only)."""
     raw = os.getenv("AUTH_PASSWORD_HASHES_JSON", "").strip()
     if not raw:
         raise AuthConfigurationError("AUTH_PASSWORD_HASHES_JSON is not configured")
@@ -130,6 +134,36 @@ def configured_password_hashes() -> dict[str, str]:
     if not isinstance(values, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
         raise AuthConfigurationError("AUTH_PASSWORD_HASHES_JSON must map email addresses to password hashes")
     return {email.strip().lower(): password_hash for email, password_hash in values.items()}
+
+
+def seed_password_hashes() -> dict[str, str]:
+    """Seed hashes from the environment, or {} when absent or malformed.
+
+    The database is the source of truth: these values only fill
+    app_user.password_hash while it is still NULL, so a missing or broken
+    variable must never block logins of accounts that already have a DB hash.
+    """
+    try:
+        return configured_password_hashes()
+    except AuthConfigurationError as exc:
+        if os.getenv("AUTH_PASSWORD_HASHES_JSON", "").strip():
+            logger.warning("Ignoring AUTH_PASSWORD_HASHES_JSON: %s", exc)
+        return {}
+
+
+_DUMMY_HASH: str | None = None
+
+
+def burn_password_check(password: str) -> None:
+    """Spend the same PBKDF2 work as a real check so unknown emails are not revealed by timing."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+    verify_password(password, _DUMMY_HASH)
+
+
+def dev_auth_bypass_enabled() -> bool:
+    return os.getenv("DEV_AUTH_BYPASS", "0") == "1"
 
 
 def _fetch_active_user_by_id(user_id: int) -> AuthUser | None:
@@ -148,7 +182,7 @@ def _fetch_active_user_by_id(user_id: int) -> AuthUser | None:
 
 def get_current_user(request: Request) -> AuthUser:
     """Authenticate by signed token; the dev bypass is an explicit local-only setting."""
-    if os.getenv("DEV_AUTH_BYPASS", "0") == "1":
+    if dev_auth_bypass_enabled():
         try:
             user_id = int(os.getenv("DEV_AUTH_USER_ID", "3"))
         except ValueError as exc:

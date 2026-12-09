@@ -44,6 +44,8 @@ class AuthCursor:
         self.many = []
         if "FROM app_user" in normalized:
             self.one = dict(ACTIVE_USER)
+        elif normalized.startswith("UPDATE app_user SET password_hash"):
+            pass
         elif "FROM vehicle v" in normalized:
             self.many = [dict(VEHICLE)]
         else:
@@ -240,14 +242,15 @@ def test_invalid_registration_never_echoes_credentials(field, value):
     assert all("input" not in error for error in response.json()["detail"])
 
 
-def test_null_db_hash_denied_and_configured_hash_has_priority(monkeypatch):
+def test_null_db_hash_without_seed_denied_and_db_hash_has_priority(monkeypatch):
     set_auth_config(monkeypatch)
     install_auth_db(monkeypatch)
     monkeypatch.setitem(ACTIVE_USER, "password_hash", None)
     assert client.post("/api/v1/auth/login", json={"email": "other@example.test", "password": ""}).status_code == 401
     db_password = secrets.token_urlsafe(16)
     monkeypatch.setitem(ACTIVE_USER, "password_hash", auth.hash_password(db_password))
-    assert client.post("/api/v1/auth/login", json={"email": ACTIVE_USER["email"], "password": db_password}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": ACTIVE_USER["email"], "password": db_password}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"email": ACTIVE_USER["email"], "password": "correct-password"}).status_code == 401
 
 
 def test_login_and_register_share_ip_limit_and_recover(monkeypatch):
