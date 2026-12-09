@@ -165,6 +165,22 @@ Chi phí và đỉnh lấy từ [benchmark_real.json](ai_engine/benchmark_real.j
 
 ## Kiểm thử tự động
 
+### Test Python trong Docker (một lệnh)
+
+Chạy toàn bộ test backend + AI Engine trong container, kèm PostgreSQL/PostGIS thật (`postgis/postgis:15-3.3` áp `database/schema_19_tables.sql`). Chỉ cần Docker, không cài package Python lên máy.
+
+| Hệ điều hành | Lệnh tại thư mục gốc |
+|---|---|
+| Windows (PowerShell) | `.\scripts\test.ps1` |
+| Linux/macOS/Git Bash | `sh scripts/test.sh` |
+
+- Chạy riêng một phần: `scripts/test.sh backend` hoặc `scripts/test.sh ai`; thêm tham số pytest sau tên phần, ví dụ `scripts/test.sh backend backend/tests/test_db_harness.py -q`.
+- Harness dùng [docker-compose.test.yml](docker-compose.test.yml): không publish cổng ra host, tên project compose suy từ tên thư mục (`evsg-test-<thư mục>`, ghi đè bằng `EVSG_TEST_PROJECT`), nên nhiều worktree chạy song song được. Dữ liệu DB nằm trên tmpfs và bị xóa khi lệnh kết thúc.
+- Test tích hợp DB dùng fixture `pg_database_url` hoặc `db_conn` trong [backend/tests/conftest.py](backend/tests/conftest.py): mỗi test nhận một database sạch clone từ schema, `backend.db.connect()` trỏ vào database đó. Ngoài harness (không có `TEST_DATABASE_URL`), các test này được bỏ qua.
+- CI: job `python` trong [pr-check.yml](.github/workflows/pr-check.yml) chạy cùng lệnh `sh scripts/test.sh`.
+
+### Kết quả chạy tay trước đây
+
 Kết quả chạy ngày 20/11/2026 trên Windows với mã nguồn bản demo local.
 
 | Thành phần | Lệnh tại thư mục gốc | Kết quả |
