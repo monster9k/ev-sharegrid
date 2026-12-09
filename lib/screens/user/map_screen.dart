@@ -26,7 +26,7 @@ class _MapScreenState extends State<MapScreen> {
   ApiClient get _api => widget.client ?? apiClient;
   late var _catalog = _api.getStations();
   Future<List<Map<String, dynamic>>>? _nearby;
-  bool _activeOnly = false;
+  bool _activeOnly = true;
   String _query = '';
   Map<String, dynamic>? _selectedStation;
 
