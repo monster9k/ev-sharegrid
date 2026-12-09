@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../data/api.dart';
 import '../../data/benchmark.dart';
+import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
 import '../../widgets/web_shell.dart';
@@ -115,16 +116,28 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
   String _number(double? value) => value?.toString() ?? '—';
   String _integer(int? value) => value?.toString() ?? '—';
 
-  String _tariff(String? value) => switch (value) {
-    'fixed_2000_vnd_kwh' => 'Cố định 2.000 đ/kWh',
-    'evn_tou_1620_2700_4212_vnd_kwh' =>
-      'TOU EVN hạ áp 1.620 / 2.700 / 4.212 đ/kWh',
-    'evn_tou_1600_2400_4000_vnd_kwh' ||
-    'simulated_tou_1600_2400_4000_vnd_kwh' =>
-      'TOU giả định 1.600 / 2.400 / 4.000 đ/kWh',
+  /// Solver wall time: milliseconds below one second, seconds above.
+  static String _duration(num? ms) => switch (ms) {
     null => '—',
-    _ => value,
+    >= 1000 => '${vnDec(ms / 1000, 2)} s',
+    _ => '${vnDec(ms, 1)} ms',
   };
+
+  /// Reads the prices encoded in a report's tariff key, e.g.
+  /// `evn_tou_1620_2700_4212_vnd_kwh`, so no price is hard-coded here.
+  String _tariff(String? value) {
+    if (value == null) return '—';
+    final prices = RegExp(
+      r'\d+',
+    ).allMatches(value).map((match) => vnInt(int.parse(match[0]!))).join(' / ');
+    if (prices.isEmpty) return value;
+    final kind = value.startsWith('fixed_')
+        ? 'Cố định'
+        : value == 'evn_tou_1620_2700_4212_vnd_kwh'
+        ? 'TOU EVN hạ áp'
+        : 'TOU giả định';
+    return '$kind $prices đ/kWh';
+  }
 
   String _status(BenchmarkMetrics metrics) =>
       [metrics.status ?? '—', ?metrics.fallbackReason].join('\n');
@@ -172,14 +185,14 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
       if (_runError != null) InfoNote(_runError!, warn: true),
       if (_latestRun case final run?)
         WebCard(
-          title: 'Lượt chạy Trang 20 · $_runMs ms',
+          title: 'Lượt chạy Trang 20 · ${_duration(_runMs)}',
           children: [
             for (final item in portalRows(run['summary']))
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: BoldText('${item['algorithm']} · ${item['status']}'),
                 subtitle: MutedText(
-                  'Thực chạy ${(item['actual_algorithms'] as List?)?.join(', ') ?? '—'} · ${item['solve_ms_mean'] ?? '—'} ms',
+                  'Thực chạy ${(item['actual_algorithms'] as List?)?.join(', ') ?? '—'} · ${_duration(item['solve_ms_mean'] as num?)}',
                 ),
                 trailing: MutedText(
                   '${(item['kpi'] as Map?)?['total_cost_vnd'] ?? '—'} đ',
@@ -264,7 +277,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
                         cellText(_number(point.metrics.costVnd)),
                         cellText(_number(point.metrics.peakKw)),
                         cellText(_integer(point.metrics.capViolations)),
-                        cellText(_number(point.metrics.solveMs)),
+                        cellText(_duration(point.metrics.solveMs)),
                         cellText(_status(point.metrics)),
                       ],
                   ],

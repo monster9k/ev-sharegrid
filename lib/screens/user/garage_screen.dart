@@ -50,7 +50,7 @@ class _GarageScreenState extends State<GarageScreen> {
         list = await _api.getVehicles();
       } catch (_) {
         // Fallback to getMe if getVehicles is unavailable
-        final me = await _api.getMe();
+        final me = await _api.refreshMe();
         list =
             (me['vehicles'] as List?)
                 ?.whereType<Map>()
@@ -74,7 +74,7 @@ class _GarageScreenState extends State<GarageScreen> {
     final id = (vehicle['vehicle_id'] as num).toInt();
     try {
       await _api.updateVehicle(id, isDefault: true);
-      await _api.getMe();
+      await _api.refreshMe();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -123,7 +123,7 @@ class _GarageScreenState extends State<GarageScreen> {
 
     try {
       await _api.deleteVehicle(id);
-      await _api.getMe();
+      await _api.refreshMe();
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -162,7 +162,7 @@ class _GarageScreenState extends State<GarageScreen> {
               isDefault: isDefault,
             );
           }
-          await _api.getMe();
+          await _api.refreshMe();
           await _loadVehicles();
         },
       ),
@@ -278,6 +278,7 @@ class _GarageScreenState extends State<GarageScreen> {
                         if (vehicle['is_default'] != true) ...[
                           AppButton(
                             label: 'Đặt làm mặc định',
+                            expand: false,
                             kind: AppButtonKind.outline,
                             radius: 999,
                             fontSize: 12,
@@ -287,6 +288,7 @@ class _GarageScreenState extends State<GarageScreen> {
                         ],
                         AppButton(
                           label: 'Sửa',
+                          expand: false,
                           kind: AppButtonKind.ghost,
                           radius: 999,
                           fontSize: 12,
@@ -296,6 +298,7 @@ class _GarageScreenState extends State<GarageScreen> {
                         const Spacer(),
                         AppButton(
                           label: 'Xóa',
+                          expand: false,
                           kind: AppButtonKind.danger,
                           radius: 999,
                           fontSize: 12,
@@ -463,6 +466,7 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
               ],
               DropdownButtonFormField<int>(
                 initialValue: _selectedModelId,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Mẫu xe',
                   prefixIcon: Icon(Icons.electric_car),
@@ -525,6 +529,7 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
           label: _saving
               ? 'Đang lưu…'
               : (isEditing ? 'Lưu thay đổi' : 'Thêm xe'),
+          expand: false,
           radius: 999,
           fontSize: 13,
           onPressed: _saving ? null : _submit,

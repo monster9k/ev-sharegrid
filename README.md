@@ -8,7 +8,7 @@ Trong chủ đề WEFE, dự án tập trung vào năng lượng và giao thông
 
 | Thành phần | Trạng thái hiện tại |
 |---|---|
-| Flutter | Đăng nhập, tải xe và trạm, đặt lịch, xem lịch, xác nhận và hủy lịch qua API. Các màn như bản đồ, lịch sử phiên sạc, quản lý cổng của HOST và dự báo của ADMIN vẫn có dữ liệu mô phỏng. |
+| Flutter | Các màn USER (đăng nhập, garage, trang chủ, bản đồ, chi tiết trạm, đặt lịch, kết quả lịch, phiên sạc, thông báo, hồ sơ), HOST (trạm, cổng, lịch tại trạm) và ADMIN (cụm, duyệt trạm, biểu giá, benchmark, dự báo) đều gọi API. Còn số liệu mẫu ở hai chỗ: màn Giám sát solver (nhãn Mô phỏng) và dải màu giá trên biểu đồ slot của màn kết quả lịch. Màn Dự báo gắn nhãn Thử nghiệm. Nút chạy trong Benchmark Lab chỉ chạy ca mẫu Trang 20 và không lưu kết quả. |
 | Admin Benchmark | Màn ADMIN đọc `GET /api/v1/admin/benchmark`. Trong Compose, backend đọc [báo cáo benchmark](ai_engine/benchmark_real.json) được mount chỉ đọc. |
 | Backend FastAPI | JWT và phân quyền USER/HOST/ADMIN. CORS mặc định cho hai domain Firebase của dự án, localhost và 127.0.0.1. Dùng `CORS_ORIGINS` cho domain riêng và `CORS_ORIGIN_REGEX` cho mẫu origin bổ sung. `POST /api/v1/requests` trả HTTP 422 nếu khung sạc vượt cửa sổ tối ưu 24 giờ và HTTP 409 nếu trùng `idempotency_key`. |
 | AI Engine FastAPI | Backend gửi snapshot qua `/ai/optimize`. Solver dùng OR-Tools SCIP cho biến nguyên, GLOP cho bài toán đủ điều kiện tuyến tính và LLF khi cần fallback. [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) trả `MILP_MPC / OPTIMAL`, chi phí 5.500 đ, thiếu điện 0 kWh. |
@@ -187,9 +187,9 @@ Kết quả chạy ngày 20/11/2026 trên Windows với mã nguồn bản demo l
 |---|---|---:|
 | AI Engine | `python -m pytest ai_engine/tests -q` | 208 đạt |
 | Backend | `python -m pytest backend/tests -q` | 58 đạt |
-| Flutter | `flutter test` | 59 đạt |
+| Flutter | `flutter test` | 95 đạt (chạy lại 09/12/2026) |
 
-Cài dependency theo [requirements AI Engine](ai_engine/requirements.txt) và [requirements backend](backend/requirements.txt) trong hai môi trường Python riêng, cùng với `pytest`. Với Flutter, chạy `flutter pub get` trước khi kiểm tra. `dart format --output=none --set-exit-if-changed lib test` kiểm tra 39 file, không đổi file. `flutter analyze` báo `No issues found!`.
+Cài dependency theo [requirements AI Engine](ai_engine/requirements.txt) và [requirements backend](backend/requirements.txt) trong hai môi trường Python riêng, cùng với `pytest`. Với Flutter, chạy `flutter pub get` trước khi kiểm tra. `dart format --output=none --set-exit-if-changed lib test` kiểm tra 51 file, không đổi file. `flutter analyze` báo `No issues found!`.
 
 ## Giới hạn đã biết và nguồn dữ liệu
 
@@ -198,7 +198,7 @@ Cài dependency theo [requirements AI Engine](ai_engine/requirements.txt) và [r
 - Cửa sổ tối ưu dài **24 giờ**, gồm 96 slot 15 phút tính từ mốc 15 phút ngay trước hoặc bằng thời điểm lập snapshot. Toàn bộ khung sạc phải nằm trong cửa sổ này. Lịch vượt mốc kết thúc nhận HTTP 422 trước bước ghi yêu cầu.
 - Cụm demo **1–4** dùng giả định hạ áp `UP_TO_1KV`. Giá trước VAT từ 01/11/2026 là **1.620 / 2.700 / 4.212 đ/kWh** theo thứ tự thấp điểm, bình thường và cao điểm. Theo giờ Việt Nam, thấp điểm là 00:00–06:00 mỗi ngày. `MON_SAT` (thứ Hai đến thứ Bảy) có cao điểm từ 17:30 đến 22:30, các giờ còn lại là bình thường. `SUNDAY` (Chủ nhật) dùng giá bình thường từ 06:00 đến 24:00. Backend dùng `WEEKDAY` hoặc `WEEKEND` khi thiếu biểu giá EVN có hiệu lực cho ngày cần tính. Cấp điện áp và hợp đồng tại điểm đo cần được xác minh trước khi áp dụng ngoài demo. [Biểu giá đã nạp](data/tariff_window_cleaned.csv) · [Khung giờ của EVN](https://evn.com.vn/d/vi-VN/news/Ap-dung-bieu-gia-ban-le-dien-rieng-cho-sac-xe-dien-60-3557-510231)
 - AI Engine mặc định dùng `HOURLY_MEAN` cho cụm có dưới 336 giờ quan sát (14 ngày) hoặc chưa có mô hình đã huấn luyện phù hợp.
-- Một số màn USER, HOST và ADMIN vẫn hiển thị dữ liệu mô phỏng. Các KPI benchmark lấy từ báo cáo JSON của AI Engine.
+- Màn Giám sát solver của ADMIN và dải màu giá trên biểu đồ slot của màn kết quả lịch vẫn dùng số liệu mẫu. Các KPI benchmark lấy từ báo cáo JSON của AI Engine.
 
 ## Ảnh chụp màn hình
 
