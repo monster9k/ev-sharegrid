@@ -65,10 +65,10 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
       route: '/admin/forecast',
       title: 'Dự báo nhu cầu sạc',
       eyebrow: 'Quản trị',
-      simulationLabel: 'Thử nghiệm',
+      simulationLabel: 'Mô phỏng',
       children: [
         const MutedText(
-          'Thử nghiệm: dự báo số lượt sạc 24 giờ theo lịch sử check-in của '
+          'Mô phỏng: dự báo số lượt sạc 24 giờ theo lịch sử check-in của '
           'cụm. Không dùng để điều khiển công suất.',
         ),
         dataPane((rows) {

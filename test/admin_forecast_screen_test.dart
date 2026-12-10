@@ -11,7 +11,7 @@ import 'package:http/testing.dart';
 void main() {
   setUpAll(() => AppFonts.enabled = false);
 
-  testWidgets('Dự báo gắn nhãn Thử nghiệm và nằm cuối menu quản trị', (
+  testWidgets('Dự báo gắn nhãn Mô phỏng và nằm cuối menu quản trị', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -33,7 +33,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Thử nghiệm'), findsOneWidget);
+    expect(find.text('Mô phỏng'), findsOneWidget);
+    expect(find.text('Thử nghiệm'), findsNothing);
     final menu = find.textContaining(
       RegExp(
         r'^(Cụm điều phối|Duyệt trạm|Biểu giá điện|Giám sát solver|'

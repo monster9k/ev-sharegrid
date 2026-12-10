@@ -37,7 +37,7 @@ EV ShareGrid là nền tảng **điều phối sạc xe điện và tối ưu l�
 App/Web (USER, HOST, ADMIN)
    │ HTTP REST (JSON) + SSE GET /notifications/stream (rơi về polling có backoff)
    ▼
-Backend API (stateless, scale ngang, auth JWT, phân quyền, validate, transaction)
+Backend API (stateless, scale ngang, auth JWT/Google, phân quyền, validate, transaction)
    │ POST /requests → lưu request + outbox_event + gộp vào optimization_job QUEUED của cụm
    │ cùng 1 transaction → trả 202 {request_id, job_id}; App poll GET /jobs/{job_id}
    ▼
