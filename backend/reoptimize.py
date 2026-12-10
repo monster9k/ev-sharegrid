@@ -14,6 +14,9 @@ giữ trong hai transaction ngắn:
    cũ: job SUPERSEDED, không ghi gì (lượt mới hơn chứa dữ liệu mới hơn). Nếu job mới hơn
    đều FAILED/hết lease thì dữ liệu mới chưa ai xếp: thử lại từ bước 1 (tối đa
    ``max_attempts`` lần). Không có job mới hơn → ghi version (``save_schedule_version``).
+   Input của cụm đổi sau khi chụp snapshot (``grid_cluster.input_seq`` khác, kiểm cả trước
+   và sau khi ghi trong savepoint) → kết quả cũ: hoàn tác phần ghi, job SUPERSEDED; job QUEUED
+   do route xếp cùng thay đổi đó sẽ giải lại trên dữ liệu mới (CLAUDE.md §8).
 
 Worker hàng đợi (ticket 10) truyền ``lease`` (job đã claim): không tạo job mới, mỗi bước
 dưới khóa kiểm fencing (job còn RUNNING, đúng ``worker_id`` + ``lease_token``); mất lease →
@@ -35,7 +38,7 @@ from ai_engine.schemas import OptimizeResponse
 from backend import ai_contract
 from backend.ai_contract import AIUpstreamError
 from backend.db import transaction
-from backend.jobs import JobLease, holds_lease
+from backend.jobs import JobLease, holds_lease, input_seq
 from backend.tariff_book import VN_TZ
 
 
@@ -160,10 +163,11 @@ def _begin_attempt(
     job: tuple[int, int | None] | None,
     snapshot_time: datetime | None,
     lease: JobLease | None = None,
-) -> tuple[tuple[int, int | None], int, dict[str, Any]]:
+) -> tuple[tuple[int, int | None], int, dict[str, Any], int]:
     """Bước 1: dưới khóa cụm cấp version, dựng snapshot; commit nhả khóa.
 
-    Snapshot lỗi vẫn commit job (để ``_mark_failed`` đánh dấu đúng job) rồi ném lại lỗi.
+    Trả thêm ``input_seq`` đọc **trước** khi dựng snapshot (thay đổi commit sau đó đều làm
+    nó tăng). Snapshot lỗi vẫn commit job (để ``_mark_failed`` đánh dấu đúng job) rồi ném lại lỗi.
     """
     failure: Exception | None = None
     snapshot: dict[str, Any] = {}
@@ -184,6 +188,7 @@ def _begin_attempt(
                 """,
                 (version, LEASE_SECONDS, job[0]),
             )
+        seq = input_seq(cursor, cluster_id)
         cursor.execute("SAVEPOINT reoptimize_snapshot")
         try:
             snapshot = ai_contract.build_cluster_snapshot(
@@ -194,7 +199,7 @@ def _begin_attempt(
             failure = exc
     if failure is not None:
         raise _SnapshotFailed(job, version) from failure
-    return job, version, snapshot
+    return job, version, snapshot, seq
 
 
 def _newer_jobs(cursor: Any, cluster_id: int, job_id: int, version: int) -> list[tuple[str, bool]]:
@@ -255,6 +260,7 @@ def _commit_attempt(
     trigger_type: str,
     new_request_ids: Iterable[int],
     trigger_event_ids: tuple[int, ...],
+    seq: int,
     lease: JobLease | None = None,
 ) -> tuple[str, int | None]:
     """Bước 3: ghi kết quả nếu còn mới nhất.
@@ -265,13 +271,20 @@ def _commit_attempt(
         _lock(cursor, cluster_id)
         if lease is not None and not holds_lease(cursor, lease):
             return "LEASE_LOST", None
-        newer = _newer_jobs(cursor, cluster_id, job[0], version)
-        if any(status == "COMPLETED" or (status == "RUNNING" and alive) for status, alive in newer):
+
+        def superseded() -> tuple[str, None]:
             _finish_job(cursor, job, "SUPERSEDED", "PUBLISHED")
             _publish_trigger(cursor, trigger_event_ids)
             return "SUPERSEDED", None
+
+        newer = _newer_jobs(cursor, cluster_id, job[0], version)
+        if any(status == "COMPLETED" or (status == "RUNNING" and alive) for status, alive in newer):
+            return superseded()
         if newer:
             return "STALE", None
+        if input_seq(cursor, cluster_id) != seq:
+            return superseded()
+        cursor.execute("SAVEPOINT reoptimize_commit")
         run_id = ai_contract.save_schedule_version(
             cursor,
             cluster_id=cluster_id,
@@ -286,8 +299,12 @@ def _commit_attempt(
         )
         cursor.execute(
             "UPDATE optimization_run SET input_json = input_json || %s::jsonb WHERE run_id = %s",
-            (ai_contract._json({"job_id": job[0], "input_version": version}), run_id),
+            (ai_contract._json({"job_id": job[0], "input_version": version, "input_seq": seq}), run_id),
         )
+        # Route đổi input (hủy request…) commit trong lúc lượt này chờ khóa hàng: kiểm lại.
+        if input_seq(cursor, cluster_id) != seq:
+            cursor.execute("ROLLBACK TO SAVEPOINT reoptimize_commit")
+            return superseded()
         _finish_job(cursor, job, "COMPLETED", "PUBLISHED")
         _publish_trigger(cursor, trigger_event_ids)
         return "COMPLETED", run_id
@@ -374,14 +391,14 @@ def reoptimize_cluster(
         attempt += 1
         stage = "snapshot"
         try:
-            job, version, snapshot = _begin_attempt(cluster_id, trigger_type, job, snapshot_time, lease)
+            job, version, snapshot, seq = _begin_attempt(cluster_id, trigger_type, job, snapshot_time, lease)
             stage = "solve"
             result = solver(snapshot)
             stage = "commit"
             verdict, run_id = _commit_attempt(
                 cluster_id=cluster_id, job=job, version=version, snapshot=snapshot, result=result,
                 trigger_type=trigger_type, new_request_ids=new_request_ids,
-                trigger_event_ids=event_ids, lease=lease,
+                trigger_event_ids=event_ids, seq=seq, lease=lease,
             )
         except _LeaseLost:
             return outcome("FAILED", attempt, **_LEASE_LOST)

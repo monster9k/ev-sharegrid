@@ -61,7 +61,9 @@ CREATE TABLE grid_cluster (
     centroid_lng NUMERIC(9,6),
     boundary GEOMETRY(MultiPolygon, 4326),
     grid_limit_kw NUMERIC(12,3) NOT NULL,
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    -- Tăng ở mọi event đổi input của cụm (backend.jobs.enqueue_optimization); xem migration 331.
+    input_seq BIGINT NOT NULL DEFAULT 0
 );
 
 -- 5. charging_station

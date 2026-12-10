@@ -90,6 +90,20 @@ def _upsert_queued_job(
     return int(_value(cursor.fetchone(), "job_id", 0))
 
 
+def bump_input_seq(cursor: Any, cluster_id: int) -> None:
+    """Đánh dấu input của cụm vừa đổi (cùng transaction với thay đổi).
+
+    Lượt tối ưu đang giải trên snapshot chụp trước đó sẽ bị loại khi commit (``backend.reoptimize``).
+    """
+    cursor.execute("UPDATE grid_cluster SET input_seq = input_seq + 1 WHERE cluster_id = %s", (int(cluster_id),))
+
+
+def input_seq(cursor: Any, cluster_id: int) -> int:
+    cursor.execute("SELECT input_seq FROM grid_cluster WHERE cluster_id = %s", (int(cluster_id),))
+    row = cursor.fetchone()
+    return int(_value(row, "input_seq", 0)) if row is not None else 0
+
+
 def enqueue_optimization(
     cursor: Any,
     cluster_id: int,
@@ -102,8 +116,10 @@ def enqueue_optimization(
 
     ``event_id``: outbox event đã ghi (ví dụ NEW_BOOKING); không có thì ghi một event
     ``trigger_type`` cho cụm. Event được PUBLISHED khi một lượt chứa nó ghi lịch.
+    Tăng ``grid_cluster.input_seq``: lượt đang giải trên dữ liệu cũ sẽ không được commit.
     """
     request_ids = tuple(sorted({int(item) for item in request_ids}))
+    bump_input_seq(cursor, cluster_id)
     if event_id is None:
         cursor.execute(
             """
@@ -234,7 +250,8 @@ def fail_job(
 
 
 def mark_superseded_by_newer(job_id: int) -> None:
-    """Job SUPERSEDED trỏ tới job mới hơn của cụm (đã COMPLETED hoặc đang chạy)."""
+    """Job SUPERSEDED trỏ tới job mới hơn của cụm (đã COMPLETED hoặc đang chạy), nếu không có thì
+    tới job QUEUED (input đổi trong lúc giải: job xếp sau sẽ giải lại)."""
     with transaction() as connection, connection.cursor() as cursor:
         cursor.execute(
             """
@@ -242,9 +259,9 @@ def mark_superseded_by_newer(job_id: int) -> None:
             SET superseded_by_job_id = (
                 SELECT n.job_id FROM optimization_job n
                 WHERE n.cluster_id = j.cluster_id AND n.job_id <> j.job_id
-                  AND n.target_version > j.target_version
-                  AND n.status IN ('COMPLETED', 'RUNNING')
-                ORDER BY n.target_version DESC LIMIT 1
+                  AND ((n.target_version > j.target_version AND n.status IN ('COMPLETED', 'RUNNING'))
+                       OR n.status = 'QUEUED')
+                ORDER BY (n.status = 'QUEUED'), n.target_version DESC LIMIT 1
             )
             WHERE j.job_id = %s AND j.status = 'SUPERSEDED' AND j.superseded_by_job_id IS NULL
             """,
