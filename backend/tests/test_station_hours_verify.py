@@ -243,24 +243,31 @@ def _office_hours_demo_stations(db_conn):
 
 
 def _office_hours_window():
-    """3 giờ nằm trọn trong 06:00–22:00 và trong horizon 24 giờ (ticket 13 từ chối khung
-    giờ ra ngoài giờ mở cửa hoặc dài hơn max_session_minutes = 360)."""
+    """Tối đa 3 giờ trong cửa sổ 06:00–22:00 gần nhất, trong horizon 24 giờ (ticket 13 từ
+    chối khung ra ngoài giờ mở cửa hoặc dài hơn max_session_minutes = 360).
+
+    Snapshot chỉ mang một cửa sổ mở cửa, cửa sổ đang mở hoặc mở kế tiếp
+    (``_station_interval``; đa khung là N01b). Khung đặt phải nằm trong cửa sổ đó, ở mọi
+    giờ chạy test: trạm đang mở → từ slot kế tiếp (slot hiện tại có thể bị đóng băng) tới
+    22:00 hôm nay; trạm đóng → 06:00 lần mở kế tiếp. Trả thêm ``expect_slots`` = False chỉ
+    khi slot hiện tại là slot cuối trước 22:00: cửa sổ gần nhất không còn slot xếp được.
+    """
     from backend.ai_contract import optimization_horizon
 
     slot0, _ = optimization_horizon()
     arrival = slot0 + timedelta(minutes=15)
-    closing = datetime.combine(arrival.date(), time(22), TZ)
-    if time(6) <= arrival.time() and arrival + timedelta(minutes=15) <= closing:
-        # Trạm đang mở: snapshot chỉ mang cửa sổ mở cửa gần nhất (_station_interval), nên
-        # khung phải nằm trong hôm nay, kể cả khi còn ít hơn 3 giờ tới 22:00.
-        return arrival, min(arrival + timedelta(hours=3), closing)
-    day = arrival.date() + timedelta(days=1 if arrival.time() >= time(6) else 0)
+    closing = datetime.combine(slot0.date(), time(22), TZ)
+    if time(6) <= slot0.time() < time(22):
+        if arrival < closing:
+            return arrival, min(arrival + timedelta(hours=3), closing), True
+        return slot0, closing, False
+    day = slot0.date() + timedelta(days=1 if slot0.time() >= time(22) else 0)
     arrival = datetime.combine(day, time(6), TZ)
-    return arrival, arrival + timedelta(hours=3)
+    return arrival, arrival + timedelta(hours=3), True
 
 
-def _book(user_id, vehicle_id, station_id, key):
-    arrival, departure = _office_hours_window()
+def _book(user_id, vehicle_id, station_id, key, window):
+    arrival, departure, _expect_slots = window
     app.dependency_overrides[get_current_user] = lambda: AuthUser(user_id, "USER", "user1@sharegrid.vn", "Khách")
     return CLIENT.post("/api/v1/requests", json={
         "user_id": user_id,
@@ -277,10 +284,6 @@ def _book(user_id, vehicle_id, station_id, key):
 def test_demo_seed_office_hours_stations_are_active_and_bookings_stay_inside_06_22(
     seeded_db, db_conn, real_llf
 ):
-    from backend.ai_contract import optimization_horizon
-
-    if time(21, 45) <= optimization_horizon()[0].time() < time(22):
-        pytest.skip("slot cuối trước 22:00: không còn khung đặt được trong cửa sổ mở cửa gần nhất")
     offices = _office_hours_demo_stations(db_conn)
     assert len(offices) >= 2
     assert all(status == "ACTIVE" and verified for _, _, status, verified in offices)
@@ -315,14 +318,16 @@ def test_demo_seed_office_hours_stations_are_active_and_bookings_stay_inside_06_
     for index, (station_id, _cluster_id, _, _) in enumerate(offices):
         # Đặt ở chính trạm (nếu xe cắm được) hoặc ở trạm khác cùng cụm: cụm không còn 502.
         target = station_id if station_id in ccs2_office else _other_ccs2_station(db_conn, station_id)
-        response = _book(user_id, vehicles[index], target, f"office-hours-{index}")
+        window = _office_hours_window()
+        response = _book(user_id, vehicles[index], target, f"office-hours-{index}", window)
         assert response.status_code == 202, response.text
         worker.run_until_idle("test-worker")
 
         if target == station_id:
             schedule = CLIENT.get(f"/api/v1/requests/{response.json()['request_id']}/schedule").json()
             starts = [datetime.fromisoformat(slot["slot_start"]).astimezone(TZ) for slot in schedule["slots"]]
-            assert starts, "khung 3 giờ trong giờ mở cửa nên phải có slot"
+            if window[2]:
+                assert starts, "khung trong cửa sổ mở cửa gần nhất nên phải có slot"
             assert all(time(6) <= start.time() < time(22) for start in starts), starts
 
 
