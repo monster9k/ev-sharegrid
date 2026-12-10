@@ -23,6 +23,8 @@ from backend.jobs import enqueue_optimization
 WITHDRAWN_REQUEST_STATUSES = ("PENDING", "SCHEDULED", "CONFIRMED")
 # Trạng thái HOST tự chuyển qua lại được (trạm đã được ADMIN duyệt).
 OPERATING_STATUSES = ("ACTIVE", "MAINTENANCE", "OFFLINE")
+# Trần một trạm (kW): lớn hơn trạm lớn nhất trong dữ liệu Đà Nẵng (350 kW) và bằng trần cụm lớn nhất.
+MAX_STATION_POWER_KW = 1_000
 EDITABLE_COLUMNS = (
     "name", "address", "province", "area_label", "supported_vehicle_type", "lat", "lng",
     "open_time", "close_time", "is_24h", "station_power_kw", "service_fee_vnd", "max_session_minutes",
@@ -47,7 +49,7 @@ class StationEdit(BaseModel):
     open_time: time | None = None
     close_time: time | None = None
     is_24h: bool | None = None
-    station_power_kw: float | None = Field(default=None, gt=0, le=100_000)
+    station_power_kw: float | None = Field(default=None, gt=0, le=MAX_STATION_POWER_KW)
     service_fee_vnd: float | None = Field(default=None, ge=0, le=10_000_000)
     max_session_minutes: int | None = Field(default=None, ge=15, le=1440)
 
@@ -111,8 +113,10 @@ def edit_station(
     """Sửa trạm trong transaction của route, ghi audit ``STATION_UPDATED`` (chỉ cột đổi).
 
     ``owner_id`` (HOST) giới hạn trạm của chủ đó. HOST sửa trạm REJECTED → PENDING (gửi duyệt
-    lại); HOST không sửa được trạm LOCKED. Trạm ACTIVE đổi cột lập lịch → dựng thử snapshot
-    (409 nếu hỏng) và xếp job ``STATION_UPDATED``. Trả (trạm sau khi sửa, job_id | None).
+    lại); HOST không sửa được trạm LOCKED, và chỉ được hạ (không tăng) ``station_power_kw`` của
+    trạm đã duyệt — tăng trần cần ADMIN duyệt lại (CLAUDE.md §4.3.2). Trạm ACTIVE đổi cột lập
+    lịch → dựng thử snapshot (409 nếu hỏng) và xếp job ``STATION_UPDATED``.
+    Trả (trạm sau khi sửa, job_id | None).
     """
     row = _locked_station(cursor, station_id, owner_id)
     before = station_json(row)
@@ -120,6 +124,14 @@ def edit_station(
         raise api_error(409, "STATION_LOCKED", "Trạm đang bị quản trị viên khóa, không sửa được.",
                         {"station_id": station_id})
     changes = body.model_dump(exclude_unset=True)
+    requested_kw = changes.get("station_power_kw")
+    if (actor.role != "ADMIN" and before["status"] in OPERATING_STATUSES and requested_kw is not None
+            and requested_kw > before["station_power_kw"]):
+        raise api_error(
+            409, "STATION_POWER_INCREASE_NEEDS_ADMIN", "Tăng công suất trạm cần quản trị viên duyệt lại",
+            {"station_id": station_id, "station_power_kw": before["station_power_kw"], "requested_kw": requested_kw},
+            ["Giữ hoặc hạ công suất trạm, hoặc liên hệ quản trị viên để duyệt mức công suất mới"],
+        )
     is_24h = changes.get("is_24h", row["is_24h"])
     opens = changes.get("open_time", row["open_time"])
     closes = changes.get("close_time", row["close_time"])

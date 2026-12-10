@@ -384,20 +384,51 @@ def test_host_edits_own_active_station_and_scheduling_fields_reoptimize_the_clus
     act_as(host)
     edited = CLIENT.patch(
         f"/api/v1/host/stations/{station_id}",
-        json={"name": "ShareGrid Bạch Đằng 2", "station_power_kw": 30, "service_fee_vnd": 5000},
+        json={"name": "ShareGrid Bạch Đằng 2", "station_power_kw": 15, "service_fee_vnd": 5000},
     )
 
     assert foreign.status_code == 404
     assert edited.status_code == 200, edited.text
     body = edited.json()
-    assert (body["name"], body["station_power_kw"], body["status"]) == ("ShareGrid Bạch Đằng 2", 30, "ACTIVE")
+    assert (body["name"], body["station_power_kw"], body["status"]) == ("ShareGrid Bạch Đằng 2", 15, "ACTIVE")
     assert queued_jobs(db_conn, cluster_id) == [(body["job_id"], "STATION_UPDATED")]
     [entry] = audit_entries()
     assert (entry["action"], entry["actor_user_id"], entry["entity_id"]) == (
         "STATION_UPDATED", host.user_id, station_id,
     )
     assert entry["old_value"] == {"name": "ShareGrid Bạch Đằng", "station_power_kw": 22, "service_fee_vnd": 0}
-    assert entry["new_value"] == {"name": "ShareGrid Bạch Đằng 2", "station_power_kw": 30, "service_fee_vnd": 5000}
+    assert entry["new_value"] == {"name": "ShareGrid Bạch Đằng 2", "station_power_kw": 15, "service_fee_vnd": 5000}
+
+
+def test_raising_the_power_of_an_approved_station_needs_the_admin(db_conn):
+    """CLAUDE.md §4.3.2: HOST hạ trần trạm đã duyệt được; tăng thì ADMIN duyệt lại (409)."""
+    with db_conn.cursor() as cursor:
+        cluster_id = add_cluster(cursor)
+        add_tariffs(cursor, cluster_id)
+        host = add_host(cursor)
+        station_id, _ = add_station_with_port(cursor, cluster_id)
+        own_station(cursor, station_id, host)
+    db_conn.commit()
+    act_as(host)
+
+    raised = CLIENT.patch(f"/api/v1/host/stations/{station_id}", json={"station_power_kw": 30})
+    huge = CLIENT.patch(f"/api/v1/host/stations/{station_id}", json={"station_power_kw": 5000})
+
+    assert raised.status_code == 409, raised.text
+    assert raised.json()["detail"]["code"] == "STATION_POWER_INCREASE_NEEDS_ADMIN"
+    assert raised.json()["detail"]["message"] == "Tăng công suất trạm cần quản trị viên duyệt lại"
+    assert raised.json()["detail"]["details"] == {
+        "station_id": station_id, "station_power_kw": 22, "requested_kw": 30,
+    }
+    assert huge.status_code == 422
+    assert audit_entries() == []
+    assert queued_jobs(db_conn, cluster_id) == []
+
+    act_as(ADMIN)
+    approved = CLIENT.patch(f"/api/v1/admin/stations/{station_id}", json={"station_power_kw": 30})
+
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["station_power_kw"] == 30
 
 
 def test_editing_a_rejected_station_resubmits_it_and_a_locked_station_cannot_be_edited(db_conn):

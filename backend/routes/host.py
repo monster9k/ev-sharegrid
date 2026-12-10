@@ -15,7 +15,7 @@ from backend.errors import api_error
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor, transaction
-from backend.station_lifecycle import StationEdit, edit_station, set_station_status
+from backend.station_lifecycle import MAX_STATION_POWER_KW, StationEdit, edit_station, set_station_status
 
 
 router = APIRouter(prefix="/api/v1/host", tags=["Host Portal"])
@@ -40,7 +40,7 @@ class HostStationCreate(BaseModel):
     open_time: time = time(0)
     close_time: time = time(0)
     is_24h: bool = True
-    station_power_kw: float = Field(gt=0, le=100_000)
+    station_power_kw: float = Field(gt=0, le=MAX_STATION_POWER_KW)
     service_fee_vnd: float = Field(default=0, ge=0, le=10_000_000)
 
     @field_validator("name", "address", "province")
