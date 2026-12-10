@@ -192,6 +192,24 @@ def test_jobs_show_queue_depth_per_cluster_running_and_failed_jobs(world, monkey
     assert [item["cluster_id"] for item in body["queue"]] == [world["cluster_id"]]
 
 
+def test_events_that_ran_out_of_retries_are_counted_as_dead_outside_the_queue_depth(world, monkeypatch):
+    from backend import jobs
+
+    monkeypatch.setattr(jobs, "RETRY_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(jobs, "MAX_EVENT_ATTEMPTS", 1)
+    monkeypatch.setattr(ai_contract, "_call_ai", failing_ai)
+    carol = world["carol"]
+    post_booking(carol, booking(carol, world["other_station"], "c-dead"))
+    assert worker.run_once("test-worker") is True  # lần thử duy nhất lỗi → event DEAD
+
+    as_admin()
+    body = CLIENT.get("/api/v1/admin/jobs").json()
+
+    other = queue_of(body, world["other_cluster"])
+    assert (other["dead_events"], other["retrying_events"], other["queue_depth"]) == (1, 0, 0)
+    assert body["totals"]["dead_events"] == 1
+
+
 def test_finished_rounds_leave_the_queue_empty(world, monkeypatch):
     monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: answer(snapshot, solve_ms=5))
     alice = world["alice"]

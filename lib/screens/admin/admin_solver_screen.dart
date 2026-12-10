@@ -69,6 +69,54 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
   static String _version(Object? value) =>
       _int(value) == null ? '—' : 'v${_int(value)}';
 
+  /// `fallback_reason` của optimization_run (FallbackReason của AI Engine).
+  static const _fallbackReasons = {
+    'THRESHOLD_EXCEEDED': 'số request vượt ngưỡng của bộ giải chính',
+    'TIME_BUDGET_EXHAUSTED': 'bộ giải chính hết thời gian cho phép',
+    'SEED_NOT_IMPROVED': 'bộ giải chính không cải thiện được nghiệm ban đầu',
+    'SOLVER_ERROR': 'bộ giải chính gặp lỗi',
+  };
+
+  /// Cảnh báo khi outbox có event DEAD: thay đổi của người dùng chưa được
+  /// phản ánh vào lịch và worker không tự thử lại nữa (CLAUDE.md §8).
+  Widget? _deadWarning(PortalRow totals, List<PortalRow> queue) {
+    final dead = _int(totals['dead_events']) ?? 0;
+    if (dead <= 0) return null;
+    final clusters = [
+      for (final row in queue)
+        if ((_int(row['dead_events']) ?? 0) > 0)
+          '${row['cluster_name'] ?? 'Cụm #${row['cluster_id']}'}: '
+              '${_count(row['dead_events'])}',
+    ].join(' · ');
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.redBg,
+        border: Border.all(color: AppColors.red.withValues(alpha: .4)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: AppColors.red, size: 20),
+          const Gap(10),
+          Expanded(
+            child: Text(
+              '${_count(dead)} event hết lượt thử (DEAD) chưa được xếp lịch'
+              '${clusters.isEmpty ? '' : ' – $clusters'}. Kiểm tra AI Engine '
+              'và worker rồi tối ưu lại cụm.',
+              style: AppFonts.body(
+                size: 13,
+                weight: FontWeight.w600,
+                color: AppColors.red,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   PortalRow _map(Object? value) =>
       value is Map ? Map<String, dynamic>.from(value) : const {};
 
@@ -111,7 +159,9 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     final byStatus = _map(
       summary['by_status'],
     ).entries.map((e) => '${e.key} ${e.value}').join(' · ');
+    final deadWarning = _deadWarning(totals, queue);
     return [
+      if (deadWarning != null) ...[deadWarning, const Gap(16)],
       AutoGrid(
         minWidth: 200,
         children: [
@@ -242,7 +292,7 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
             ),
           const MutedText(
             'FEASIBLE: lịch hợp lệ nhưng chưa chứng minh tối ưu · FALLBACK: '
-            'dùng LLF · INFEASIBLE/ERROR: không phát lịch.',
+            'dùng LLF, kèm lý do AI trả · INFEASIBLE/ERROR: không phát lịch.',
             size: 12,
           ),
         ],
@@ -289,12 +339,21 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
 
   List<Widget> _runRow(PortalRow run) {
     final shortfall = _map(run['kpi'])['total_shortfall_kwh'];
+    final reason = run['fallback_reason']?.toString();
     return [
       cellText('#${run['run_id']}', bold: true),
       cellText('${run['cluster_name'] ?? 'Cụm #${run['cluster_id']}'}'),
       cellText('${run['trigger_type'] ?? '—'}', size: 12),
       cellText('${run['algorithm'] ?? '—'}', size: 12),
-      AdminSolverScreen.status('${run['status'] ?? '—'}'),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AdminSolverScreen.status('${run['status'] ?? '—'}'),
+          if (reason != null)
+            cellText(_fallbackReasons[reason] ?? reason, size: 11),
+        ],
+      ),
       cellText(_version(run['version'])),
       cellText(_count(run['n_requests'])),
       cellText(_duration(run['solve_ms'])),

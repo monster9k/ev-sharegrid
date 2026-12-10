@@ -116,6 +116,7 @@ const _runs = {
       'algorithm': 'LLF',
       'status': 'FALLBACK',
       'fallback': true,
+      'fallback_reason': 'TIME_BUDGET_EXHAUSTED',
       'trigger_type': 'NEW_BOOKING',
       'solve_ms': 1340,
       'n_requests': 412,
@@ -197,7 +198,10 @@ void main() {
     expect(find.text('Độ sâu hàng đợi'), findsOneWidget);
     expect(find.text('7'), findsWidgets);
     expect(find.textContaining('5 chờ · 2 thử lại'), findsOneWidget);
-    expect(find.textContaining('3 event hết lượt thử'), findsOneWidget);
+    expect(
+      find.textContaining('2 thử lại · 3 event hết lượt thử'),
+      findsOneWidget,
+    );
     expect(find.text('4 / 9'), findsOneWidget);
     expect(find.text('730 ms'), findsOneWidget);
     expect(find.textContaining('Cao nhất 1,34 s'), findsOneWidget);
@@ -226,6 +230,44 @@ void main() {
     expect(find.text('17:45'), findsOneWidget);
     expect(find.text('OPTIMAL'), findsOneWidget);
     expect(find.text('120 ms'), findsOneWidget);
+  });
+
+  testWidgets(
+    'event DEAD (hết lượt thử) hiện cảnh báo đỏ kèm cụm bị ảnh hưởng',
+    (tester) async {
+      await _open(tester, _fixture);
+
+      expect(
+        find.textContaining('3 event hết lượt thử (DEAD) chưa được xếp lịch'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Hải Châu – Trung tâm: 3'), findsOneWidget);
+    },
+  );
+
+  testWidgets('run FALLBACK hiện lý do AI trả', (tester) async {
+    await _open(tester, _fixture);
+
+    expect(
+      find.textContaining('bộ giải chính hết thời gian cho phép'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('không có event DEAD thì không có cảnh báo', (tester) async {
+    await _open(tester, (request) async {
+      if (request.url.path == '/api/v1/admin/jobs') {
+        final jobs = jsonDecode(jsonEncode(_jobs)) as Map<String, dynamic>;
+        (jobs['totals'] as Map)['dead_events'] = 0;
+        for (final row in jobs['queue'] as List) {
+          (row as Map)['dead_events'] = 0;
+        }
+        return _json(jobs);
+      }
+      return _fixture(request);
+    });
+
+    expect(find.textContaining('(DEAD)'), findsNothing);
   });
 
   testWidgets('hệ thống chưa có job và run hiện trạng thái rỗng rõ ràng', (
