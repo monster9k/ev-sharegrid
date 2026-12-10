@@ -198,12 +198,25 @@ CREATE TABLE charging_request (
     -- trước commit_until = departure_time − 15 phút. NULL khi chưa xác nhận.
     committed_kwh NUMERIC(14,6),
     commit_until TIMESTAMPTZ,
+    -- Walk-in và hàng chờ ảo theo trạm (migration 190): WAITING → HELD (giữ held_port_id tới
+    -- hold_expires_at) → SEATED khi check-in, hoặc EXPIRED khi hết giờ giữ.
+    is_walk_in BOOLEAN NOT NULL DEFAULT FALSE,
+    walkin_status VARCHAR(10),
+    walkin_queued_at TIMESTAMPTZ,
+    held_port_id BIGINT REFERENCES port(port_id),
+    hold_expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_request_soc CHECK (soc_now < soc_target AND soc_target <= 100),
     CONSTRAINT chk_request_time CHECK (departure_time > arrival_time),
     CONSTRAINT chk_request_commitment CHECK (
         (committed_kwh IS NULL AND commit_until IS NULL)
         OR (committed_kwh >= 0 AND commit_until IS NOT NULL)
+    ),
+    CONSTRAINT chk_request_walkin CHECK (
+        (NOT is_walk_in AND walkin_status IS NULL AND walkin_queued_at IS NULL
+            AND held_port_id IS NULL AND hold_expires_at IS NULL)
+        OR (is_walk_in AND walkin_queued_at IS NOT NULL AND walkin_status IN ('WAITING', 'HELD', 'SEATED', 'EXPIRED')
+            AND (walkin_status <> 'HELD' OR (held_port_id IS NOT NULL AND hold_expires_at IS NOT NULL)))
     )
 );
 
@@ -356,3 +369,5 @@ CREATE UNIQUE INDEX uq_optimization_job_cluster_queued ON optimization_job (clus
 CREATE INDEX idx_optimization_job_claim ON optimization_job (status, queued_at, job_id);
 CREATE INDEX idx_optimization_job_request_ids ON optimization_job USING GIN (request_ids);
 CREATE INDEX idx_outbox_event_retry ON outbox_event (status, next_attempt_at);
+CREATE INDEX idx_request_walkin_queue ON charging_request (station_id, walkin_queued_at, request_id)
+    WHERE walkin_status IN ('WAITING', 'HELD');

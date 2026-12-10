@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 import pandas as pd
@@ -19,6 +20,7 @@ try:
     from backend.ai_contract import optimization_horizon
     from backend.booking_validation import check_booking
     from backend.jobs import enqueue_optimization, job_for_request
+    from backend import walkin
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
@@ -27,6 +29,7 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     from ai_contract import optimization_horizon
     from booking_validation import check_booking
     from jobs import enqueue_optimization, job_for_request
+    import walkin
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -440,13 +443,117 @@ def create_booking_request(
     đúng phản hồi đầu (cùng ``request_id``/``job_id``, kể cả khi khung giờ đã ra khỏi horizon);
     cùng khóa nhưng payload khác → 422 ``IDEMPOTENCY_KEY_REUSED``.
     """
+    request_id, job_id, _walk_in = _submit_booking(req, _request_hash(req), user)
+    return _booking_response(request_id, job_id)
+
+
+class WalkInSchema(BaseModel):
+    """Walk-in (quét QR tại trạm): như đặt lịch nhưng giờ đến là lúc gửi, do server đặt."""
+
+    user_id: int
+    vehicle_id: int
+    station_id: int
+    departure_time: datetime
+    soc_now: float = Field(ge=0, lt=100)
+    soc_target: float = Field(gt=0, le=100)
+    idempotency_key: str = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_walk_in(self):
+        if self.soc_now >= self.soc_target:
+            raise ValueError("soc_now must be less than soc_target")
+        if self.departure_time.tzinfo is None:
+            raise ValueError("departure_time must include a timezone")
+        return self
+
+
+def _walk_in_hash(body: WalkInSchema) -> str:
+    """Hash payload walk-in không gồm giờ đến: gửi lại muộn hơn vẫn là cùng một yêu cầu."""
+    canonical = {
+        "walk_in": True,
+        "user_id": body.user_id,
+        "vehicle_id": body.vehicle_id,
+        "station_id": body.station_id,
+        "departure_time": body.departure_time.astimezone(timezone.utc).isoformat(),
+        "soc_now": f"{Decimal(str(body.soc_now)):.2f}",
+        "soc_target": f"{Decimal(str(body.soc_target)):.2f}",
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+@router.post("/requests/walk-in", status_code=202)
+def create_walk_in_request(
+    body: WalkInSchema,
+    user: AuthUser = Depends(require_roles("USER")),
+):
+    """Walk-in: request với ``arrival_time`` = bây giờ, đi qua đúng đường ``POST /requests``
+    (bốn điều kiện, idempotency, hàng đợi job), rồi vào hàng chờ ảo của trạm.
+
+    202 ``{request_id, job_id, status: "QUEUED", walk_in: {...}}``; ``walk_in.state`` là
+    ``HELD`` (cổng rảnh được giữ ``hold_minutes`` phút) hoặc ``WAITING`` (kèm ``position``,
+    ``eta`` ước tính). Theo dõi tiếp qua ``GET /requests/{id}/walk-in`` hoặc SSE thông báo.
+    """
+    now = datetime.now(VN_TZ)
+    if body.departure_time <= now:
+        raise _api_error(
+            422, "DEPARTURE_IN_PAST", "Giờ rời phải sau thời điểm hiện tại.",
+            departure_time=body.departure_time.isoformat(),
+        )
+    req = BookingRequestSchema(
+        user_id=body.user_id, vehicle_id=body.vehicle_id, station_id=body.station_id,
+        arrival_time=now, departure_time=body.departure_time, soc_now=body.soc_now,
+        soc_target=body.soc_target, idempotency_key=body.idempotency_key,
+    )
+    request_id, job_id, walk_in_state = _submit_booking(req, _walk_in_hash(body), user, walk_in_at=now)
+    return JSONResponse(
+        status_code=202,
+        content=jsonable_encoder({"request_id": request_id, "job_id": job_id, "status": "QUEUED",
+                                  "walk_in": walk_in_state}),
+    )
+
+
+@router.get("/requests/{request_id}/walk-in")
+def get_walk_in_status(request_id: int, user: AuthUser = Depends(require_roles("USER"))):
+    """Vị trí trong hàng chờ ảo, ETA ước tính, hoặc cổng đang được giữ của một walk-in."""
+    try:
+        connection = connect()
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.") from exc
+    try:
+        with connection:
+            with dict_cursor(connection) as cursor:
+                cursor.execute(
+                    "SELECT 1 FROM charging_request WHERE request_id = %s AND user_id = %s AND is_walk_in",
+                    (request_id, user.user_id),
+                )
+                if cursor.fetchone() is None:
+                    raise _api_error(404, "WALK_IN_NOT_FOUND", "Không tìm thấy yêu cầu walk-in.",
+                                     request_id=request_id)
+                result = walkin.state(cursor, request_id, at=datetime.now(VN_TZ))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.") from exc
+    finally:
+        connection.close()
+    return {"request_id": request_id, "walk_in": result}
+
+
+def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser, *,
+                    walk_in_at: datetime | None = None):
+    """Đường đặt lịch duy nhất cho ``POST /requests`` và walk-in; trả (request_id, job_id, walk_in).
+
+    ``walk_in_at``: giờ đến của walk-in; request mới được đưa vào hàng chờ của trạm trong cùng
+    transaction, gửi lại cùng khóa trả trạng thái hàng chờ hiện tại.
+    """
     if req.user_id != user.user_id:
         raise HTTPException(status_code=403, detail="A user can only create requests for their own account")
     try:
         connection = connect()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Request database is unavailable") from exc
-    request_hash = _request_hash(req)
+    walk_in_state = None
     try:
         with connection:
             with connection.cursor() as cursor:
@@ -468,6 +575,8 @@ def create_booking_request(
                             cursor, int(_column(existing, "cluster_id", 1)), "NEW_BOOKING",
                             request_ids=[request_id],
                         )
+                    if walk_in_at is not None:
+                        walk_in_state = walkin.state(cursor, request_id, at=walk_in_at)
                 else:
                     horizon_end = _check_horizon(req)
                     _validate_new_booking(connection, req, horizon_end)
@@ -478,13 +587,15 @@ def create_booking_request(
                         cursor, cluster_id, "NEW_BOOKING",
                         request_ids=[request_id], event_id=outbox_event_id,
                     )
+                    if walk_in_at is not None:
+                        walk_in_state = walkin.enter(cursor, request_id, at=walk_in_at)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail="Could not create charging request") from exc
     finally:
         connection.close()
-    return _booking_response(request_id, job_id)
+    return request_id, job_id, walk_in_state
 
 
 def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):

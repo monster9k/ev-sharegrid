@@ -233,7 +233,8 @@ def build_cluster_snapshot(
                cr.priority_weight, cr.status, vm.connector_type,
                cr.committed_kwh, cr.commit_until,
                COALESCE(delivered.energy_delivered_kwh, 0) AS energy_delivered_kwh,
-               active_session.port_id AS locked_port_id
+               -- Phiên đang mở khóa cổng; walk-in đang được giữ cổng (ticket 19) cũng vậy.
+               COALESCE(active_session.port_id, held.port_id) AS locked_port_id
         FROM charging_request cr
         JOIN charging_station s ON s.station_id = cr.station_id
         JOIN vehicle v ON v.vehicle_id = cr.vehicle_id
@@ -252,6 +253,9 @@ def build_cluster_snapshot(
             ORDER BY cs.start_time DESC
             LIMIT 1
         ) active_session ON TRUE
+        LEFT JOIN port held
+               ON held.port_id = cr.held_port_id AND cr.walkin_status = 'HELD'
+              AND cr.hold_expires_at > %s AND held.status = 'ACTIVE'
         WHERE cr.cluster_id = %s
           AND s.status = 'ACTIVE'
           AND cr.status IN ('PENDING', 'SCHEDULED', 'CONFIRMED', 'CHARGING')
@@ -259,7 +263,7 @@ def build_cluster_snapshot(
           AND cr.arrival_time < %s
         ORDER BY cr.request_id
         """,
-        (cluster_id, now, horizon_end),
+        (now, cluster_id, now, horizon_end),
     )
     request_ids = {int(row["request_id"]) for row in request_rows}
     locked_ports = {
