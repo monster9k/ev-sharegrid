@@ -13,7 +13,9 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./database/schema_19_tables.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U '$$POSTGRES_USER' -d '$$POSTGRES_DB'"]
+      # Kiểm tra qua TCP: khi volume trống, initdb chạy server tạm chỉ trên socket nội bộ,
+      # kiểm qua socket báo sẵn sàng quá sớm và catalog-seed bị từ chối kết nối.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U '$$POSTGRES_USER' -d '$$POSTGRES_DB'"]
       interval: 5s
       timeout: 5s
       retries: 20
