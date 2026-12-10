@@ -276,7 +276,9 @@ CREATE TABLE notification (
     channel VARCHAR(20) DEFAULT 'APP_PUSH',
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     sent_at TIMESTAMPTZ,
-    read_at TIMESTAMPTZ
+    read_at TIMESTAMPTZ,
+    -- Dữ liệu có cấu trúc (migration 150): diff của SCHEDULE_CHANGED (version, cổng/giờ cũ → mới, lý do).
+    payload_json JSONB
 );
 
 -- 16. forecast_model
