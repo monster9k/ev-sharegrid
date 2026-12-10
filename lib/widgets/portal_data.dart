@@ -70,8 +70,11 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
       );
 }
 
-String optimizationLabel(PortalRow result) =>
-    'Tái tối ưu · ${result['optimization_status'] ?? 'Máy chủ chưa trả trạng thái'}';
+String optimizationLabel(PortalRow result) => switch (result) {
+  {'optimization_status': final Object status} => 'Tái tối ưu · $status',
+  {'job_id': final Object job} => 'Tái tối ưu · đã xếp hàng (job #$job)',
+  _ => 'Tái tối ưu · Máy chủ chưa trả trạng thái',
+};
 
 class PortalField {
   const PortalField(

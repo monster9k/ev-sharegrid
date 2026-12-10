@@ -48,11 +48,24 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
     );
   }
 
-  Future<void> _change(PortalRow port, String status) => perform(
-    () => _api.changeHostPortStatus((port['port_id'] as num).toInt(), status),
-    (result) =>
-        'Cổng ${port['port_code']} · ${result['status']} · ${optimizationLabel(result)}',
-  );
+  Future<void> _change(PortalRow port, String status) async {
+    final confirmed = await showDialog<_PortChange>(
+      context: context,
+      builder: (context) =>
+          _PortChangeDialog(portCode: '${port['port_code']}', status: status),
+    );
+    if (!mounted || confirmed == null) return;
+    final backIn = confirmed.backIn;
+    await perform(
+      () => _api.changeHostPortStatus(
+        (port['port_id'] as num).toInt(),
+        status,
+        expectedBackAt: backIn == null ? null : DateTime.now().add(backIn),
+      ),
+      (result) =>
+          'Cổng ${port['port_code']} · ${result['status']} · ${optimizationLabel(result)}',
+    );
+  }
 
   static String? _expectedBack(PortalRow port) {
     final raw = port['expected_back_at'];
@@ -171,6 +184,94 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
           ],
         );
       }),
+    ],
+  );
+}
+
+class _PortChange {
+  const _PortChange(this.backIn);
+
+  /// Time until the port is expected back; null when unknown or ACTIVE.
+  final Duration? backIn;
+}
+
+/// Asks before a port change, because it re-optimizes the whole cluster.
+/// Taking a port down may also give the expected time it comes back.
+class _PortChangeDialog extends StatefulWidget {
+  const _PortChangeDialog({required this.portCode, required this.status});
+
+  final String portCode;
+  final String status;
+
+  @override
+  State<_PortChangeDialog> createState() => _PortChangeDialogState();
+}
+
+class _PortChangeDialogState extends State<_PortChangeDialog> {
+  static const _backIn = <String, Duration?>{
+    'Chưa rõ': null,
+    'Sau 1 giờ': Duration(hours: 1),
+    'Sau 2 giờ': Duration(hours: 2),
+    'Sau 4 giờ': Duration(hours: 4),
+    'Sau 1 ngày': Duration(days: 1),
+  };
+  String _choice = _backIn.keys.first;
+
+  String get _action => switch (widget.status) {
+    'ACTIVE' => 'Bật lại cổng ${widget.portCode}',
+    'MAINTENANCE' => 'Đưa cổng ${widget.portCode} vào bảo trì',
+    _ => 'Ngừng cổng ${widget.portCode}',
+  };
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('$_action?'),
+    content: SizedBox(
+      width: 380,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.status == 'ACTIVE'
+                ? 'Cổng sẽ nhận xe trở lại. Thao tác này tối ưu lại lịch của '
+                      'cả cụm và có thể đổi lịch của người dùng khác.'
+                : 'Lịch tương lai trên cổng này được chuyển sang cổng khác nếu '
+                      'còn; nếu không, người dùng bị thiếu điện sẽ được báo. '
+                      'Thao tác này tối ưu lại lịch của cả cụm.',
+          ),
+          if (widget.status != 'ACTIVE') ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _choice,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Dự kiến hoạt động lại',
+              ),
+              items: [
+                for (final label in _backIn.keys)
+                  DropdownMenuItem(value: label, child: Text(label)),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _choice = value);
+              },
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Quay lại'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(
+          context,
+          _PortChange(widget.status == 'ACTIVE' ? null : _backIn[_choice]),
+        ),
+        child: const Text('Xác nhận'),
+      ),
     ],
   );
 }
