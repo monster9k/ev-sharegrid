@@ -58,6 +58,21 @@ def test_backend_sees_real_client_ip_behind_nginx():
     assert "$proxy_add_x_forwarded_for" not in nginx
 
 
+def test_nginx_streams_notification_sse_without_buffering():
+    import re
+
+    nginx = (ROOT / "nginx" / "default.conf").read_text(encoding="utf-8")
+    match = re.search(r"location = /api/v1/notifications/stream \{(.*?)\n    \}", nginx, re.S)
+
+    assert match, "nginx cần location riêng cho SSE"
+    block = match.group(1)
+    assert "proxy_pass http://backend:8000;" in block
+    assert "proxy_buffering off;" in block
+    assert "proxy_http_version 1.1;" in block
+    assert "proxy_read_timeout 1h;" in block
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in block
+
+
 def test_compose_runs_a_separate_optimization_worker_on_the_backend_image():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     backend = compose["services"]["backend"]

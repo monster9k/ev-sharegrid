@@ -302,6 +302,22 @@ CREATE TABLE notification (
     payload_json JSONB
 );
 
+-- Thông báo mới → pg_notify cho SSE /api/v1/notifications/stream (migration 191).
+CREATE OR REPLACE FUNCTION notify_notification_insert() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify(
+        'evsg_notification',
+        json_build_object('user_id', NEW.user_id, 'notif_id', NEW.notif_id)::text
+    );
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER trg_notification_notify
+    AFTER INSERT ON notification
+    FOR EACH ROW EXECUTE FUNCTION notify_notification_insert();
+
 -- 16. forecast_model
 CREATE TABLE forecast_model (
     model_id BIGSERIAL PRIMARY KEY,
