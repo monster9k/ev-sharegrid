@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -6,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import ai_contract
+from backend import ai_contract, reoptimize
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
 from backend.routes import requests as requests_route
@@ -66,6 +67,8 @@ class FakeCursor:
             self.one = (1,)
         elif "RETURNING job_id" in normalized:
             self.one = (501,)
+        elif "FROM optimization_job" in normalized:
+            self.many = []  # không có lượt tối ưu nào mới hơn
         elif "RETURNING run_id" in normalized:
             self.one = (901,)
         elif "FROM grid_cluster" in normalized:
@@ -224,7 +227,12 @@ def install_fake_services(monkeypatch, *, timeout=False):
     optimization_db = FakeConnection((arrival, departure))
     connections = iter((booking_db, optimization_db))
     monkeypatch.setattr(requests_route, "connect", lambda: next(connections))
-    monkeypatch.setattr(ai_contract, "connect", lambda: optimization_db)
+    @contextmanager
+    def optimization_transaction():
+        with optimization_db:
+            yield optimization_db
+
+    monkeypatch.setattr(reoptimize, "transaction", optimization_transaction)
     monkeypatch.setitem(
         app.dependency_overrides,
         get_current_user,
@@ -264,6 +272,14 @@ def install_fake_services(monkeypatch, *, timeout=False):
     return booking_db, optimization_db, calls, payload
 
 
+def job_statuses(connection):
+    return [
+        params[0]
+        for sql, params in connection.fake_cursor.executed
+        if sql.startswith("UPDATE optimization_job SET status = %s")
+    ]
+
+
 def test_booking_calls_ai_and_returns_selected_request_result(monkeypatch):
     booking_db, optimization_db, calls, payload = install_fake_services(monkeypatch)
 
@@ -285,7 +301,7 @@ def test_booking_calls_ai_and_returns_selected_request_result(monkeypatch):
     assert "COALESCE(MAX(target_version)" in optimization_db.fake_cursor.executed[1][0]
     assert any("UPDATE schedule sc SET is_active = FALSE" in sql for sql, _ in optimization_db.fake_cursor.executed)
     assert not any("INSERT INTO notification" in sql for sql, _ in optimization_db.fake_cursor.executed)
-    assert any("status = 'COMPLETED'" in sql for sql, _ in optimization_db.fake_cursor.executed)
+    assert job_statuses(optimization_db) == ["COMPLETED"]
 
 
 def test_ai_timeout_keeps_committed_request_pending(monkeypatch):
@@ -298,7 +314,7 @@ def test_ai_timeout_keeps_committed_request_pending(monkeypatch):
     assert booking_db.commits == 1
     assert calls[0][2] == 15.0
     executed_sql = [sql for sql, _ in optimization_db.fake_cursor.executed]
-    assert any("status = 'FAILED'" in sql for sql in executed_sql)
+    assert job_statuses(optimization_db) == ["FAILED"]
     assert not any("UPDATE charging_request SET shortfall_kwh" in sql for sql in executed_sql)
 
 

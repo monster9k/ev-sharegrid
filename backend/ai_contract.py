@@ -1,4 +1,8 @@
-"""Database-to-AI contract, serialized cluster optimization, and schedule writes."""
+"""Database-to-AI contract (snapshot, AI call) and schedule writes.
+
+The cluster re-optimization flow (locking, versions, stale results) lives in
+``backend.reoptimize``.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +19,6 @@ from pydantic import ValidationError
 
 from ai_engine.schemas import OptimizeRequest, OptimizeResponse
 from backend import tariff_book
-from backend.db import connect
 
 
 AI_TIMEOUT_SECONDS = 15.0
@@ -333,6 +336,21 @@ def build_cluster_snapshot(
             "ports": station_ports,
         })
 
+    # Lịch đã chạy và slot hiện tại (slot 0, bắt đầu đúng mốc ``now`` đã căn): AI đóng băng
+    # slot 0 khi nó có trong previous_schedule (NEW-N09). Slot 0 trên cổng không còn ACTIVE
+    # không được giữ (cổng hỏng không cấp điện), AI xếp lại phần đó.
+    active_ports = {
+        int(port["port_id"])
+        for station in station_payloads
+        for port in station["ports"]
+        if port["status"] == "ACTIVE"
+    }
+    # Request đã đủ điện bị AI bỏ khỏi bài toán: không gửi slot 0 đóng băng cho nó.
+    needs_energy = {
+        int(item["request_id"])
+        for item in request_payloads
+        if item["energy_needed_kwh"] - item["energy_delivered_kwh"] > 1e-6
+    }
     previous_rows = _fetchall(
         cursor,
         """
@@ -341,7 +359,7 @@ def build_cluster_snapshot(
         JOIN charging_request cr ON cr.request_id = sc.request_id
         WHERE cr.cluster_id = %s
           AND sc.is_active = TRUE
-          AND sc.slot_start + INTERVAL '15 minutes' <= %s
+          AND sc.slot_start <= %s
         ORDER BY sc.slot_start, sc.request_id, sc.port_id
         """,
         (cluster_id, now),
@@ -355,7 +373,11 @@ def build_cluster_snapshot(
         }
         for row in previous_rows
         if int(row["request_id"]) in request_ids
-        and row["slot_start"] + timedelta(minutes=SLOT_MINUTES) <= now
+        and row["slot_start"] <= now
+        and (
+            row["slot_start"] < now
+            or (int(row["port_id"]) in active_ports and int(row["request_id"]) in needs_energy)
+        )
     ]
 
     tariffs = [
@@ -508,7 +530,39 @@ def save_schedule_version(
     for request_id, row in old_requests.items():
         old_shortfall.setdefault(request_id, _decimal(row["shortfall_kwh"] or 0))
 
-    # Retire only future rows in this cluster. Completed/current slots remain active.
+    # Slot đã bắt đầu (slot 0 đang chạy) được AI giữ nguyên và ghi lại: giữ đơn giá đã chốt.
+    started_prices = {
+        (int(row["request_id"]), int(row["port_id"]), row["slot_start"]): row["unit_price_vnd"]
+        for row in _fetchall(
+            cursor,
+            """
+            SELECT sc.request_id, sc.port_id, sc.slot_start, sc.unit_price_vnd
+            FROM schedule sc
+            JOIN charging_request cr ON cr.request_id = sc.request_id
+            WHERE cr.cluster_id = %s AND sc.is_active = TRUE
+              AND sc.slot_start >= %s AND sc.slot_start < CURRENT_TIMESTAMP
+              AND sc.unit_price_vnd IS NOT NULL
+            """,
+            (cluster_id, snapshot_time),
+        )
+    }
+    tariffs = [
+        (
+            datetime.fromisoformat(str(item["start_time"])),
+            datetime.fromisoformat(str(item["end_time"])),
+            _decimal(item["price_vnd_kwh"]),
+        )
+        for item in snapshot.get("tariffs", [])
+    ]
+
+    def unit_price(request_id: int, port_id: int, slot_start: datetime) -> Decimal | None:
+        kept = started_prices.get((request_id, port_id, slot_start))
+        if kept is not None:
+            return kept
+        return next((price for start, end, price in tariffs if start <= slot_start < end), None)
+
+    # Retire rows from the snapshot's slot 0 on; elapsed slots remain active. The AI keeps
+    # the running slot 0 (sent in previous_schedule) and it is written again below.
     cursor.execute(
         """
         UPDATE schedule sc
@@ -573,8 +627,9 @@ def save_schedule_version(
         future_schedules.append(item)
         cursor.execute(
             """
-            INSERT INTO schedule (run_id, request_id, port_id, slot_start, power_kw, version, is_active)
-            VALUES (%s, %s, %s, %s, %s, %s, TRUE)
+            INSERT INTO schedule (
+                run_id, request_id, port_id, slot_start, power_kw, version, is_active, unit_price_vnd
+            ) VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s)
             """,
             (
                 run_id,
@@ -583,6 +638,7 @@ def save_schedule_version(
                 slot_start,
                 item["power_kw"],
                 input_version,
+                unit_price(int(item["request_id"]), int(item["port_id"]), slot_start),
             ),
         )
 
@@ -657,124 +713,4 @@ def _call_ai(snapshot: Mapping[str, Any]) -> OptimizeResponse:
         raise AIUpstreamError(502, "AI Engine returned an invalid OptimizeResponse") from exc
     if result.status.value == "ERROR" or result.algorithm is None:
         raise AIUpstreamError(502, "AI Engine returned status ERROR without a usable schedule")
-    return result
-
-
-def trigger_cluster_reoptimize(
-    cluster_id: int,
-    *,
-    new_request_ids: Iterable[int] = (),
-    trigger_event_id: int | None = None,
-    snapshot_time: datetime | None = None,
-    trigger_type: str = "NEW_BOOKING",
-) -> OptimizeResponse:
-    """Serialize one cluster run and persist job/outbox failures for retry."""
-    connection = connect()
-    failure: Exception | None = None
-    result: OptimizeResponse | None = None
-    try:
-        cursor = connection.cursor()
-        try:
-            # This must be the first SQL statement in the transaction, before target_version/input_version.
-            cursor.execute("SELECT pg_advisory_xact_lock(%s)", (int(cluster_id),))
-            cursor.execute(
-                "SELECT COALESCE(MAX(target_version), 0) + 1 FROM optimization_job WHERE cluster_id = %s",
-                (int(cluster_id),),
-            )
-            input_version = int(cursor.fetchone()[0])
-            cursor.execute(
-                """
-                INSERT INTO optimization_job (cluster_id, target_version, status, events_count, started_at)
-                VALUES (%s, %s, 'RUNNING', 1, CURRENT_TIMESTAMP)
-                RETURNING job_id
-                """,
-                (int(cluster_id), input_version),
-            )
-            job_id = int(cursor.fetchone()[0])
-            cursor.execute(
-                """
-                INSERT INTO outbox_event (
-                    cluster_id, aggregate_type, aggregate_id, event_type, payload_json, dedupe_key
-                ) VALUES (%s, 'OPTIMIZATION_JOB', %s, 'OPTIMIZATION_REQUESTED', %s::jsonb, %s)
-                RETURNING event_id
-                """,
-                (
-                    int(cluster_id),
-                    job_id,
-                    _json({
-                        "job_id": job_id,
-                        "cluster_id": int(cluster_id),
-                        "input_version": input_version,
-                        "trigger_type": trigger_type,
-                    }),
-                    f"optimization:{cluster_id}:{input_version}",
-                ),
-            )
-            job_event_id = int(cursor.fetchone()[0])
-            cursor.execute("SAVEPOINT optimization_attempt")
-            try:
-                now = snapshot_time or datetime.now(_cluster_timezone("Asia/Ho_Chi_Minh"))
-                snapshot = build_cluster_snapshot(
-                    cursor,
-                    int(cluster_id),
-                    input_version,
-                    snapshot_time=now,
-                )
-                result = _call_ai(snapshot)
-                run_id = save_schedule_version(
-                    cursor,
-                    cluster_id=int(cluster_id),
-                    job_id=job_id,
-                    input_version=input_version,
-                    snapshot=snapshot,
-                    ai_response=result,
-                    snapshot_time=now,
-                    trigger_type=trigger_type,
-                    new_request_ids=new_request_ids,
-                )
-                cursor.execute(
-                    "UPDATE optimization_job SET status = 'COMPLETED', finished_at = CURRENT_TIMESTAMP WHERE job_id = %s",
-                    (job_id,),
-                )
-                cursor.execute(
-                    "UPDATE outbox_event SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE event_id = %s",
-                    (job_event_id,),
-                )
-                if trigger_event_id is not None:
-                    cursor.execute(
-                        "UPDATE outbox_event SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE event_id = %s",
-                        (int(trigger_event_id),),
-                    )
-                cursor.execute(
-                    "UPDATE optimization_run SET input_json = input_json || %s::jsonb WHERE run_id = %s",
-                    (_json({"job_id": job_id, "input_version": input_version}), run_id),
-                )
-            except Exception as exc:
-                cursor.execute("ROLLBACK TO SAVEPOINT optimization_attempt")
-                cursor.execute(
-                    "UPDATE optimization_job SET status = 'FAILED', finished_at = CURRENT_TIMESTAMP, attempt_count = attempt_count + 1 WHERE job_id = %s",
-                    (job_id,),
-                )
-                cursor.execute(
-                    "UPDATE outbox_event SET status = 'FAILED', attempts = attempts + 1 WHERE event_id = %s",
-                    (job_event_id,),
-                )
-                failure = exc
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-    finally:
-        connection.close()
-
-    if failure is not None:
-        if isinstance(failure, AIUpstreamError):
-            raise failure
-        if isinstance(failure, (ValueError, ValidationError)):
-            raise AIUpstreamError(502, f"Could not build or save the AI schedule: {failure}") from failure
-        raise AIUpstreamError(503, f"Optimization failed: {type(failure).__name__}") from failure
-    if result is None:
-        raise AIUpstreamError(503, "Optimization did not produce a result")
     return result

@@ -1,15 +1,17 @@
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
-
 from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
-from backend.ai_contract import AIUpstreamError
+from backend.reoptimize import ReoptimizeOutcome
 from backend.main import app
 from backend.routes import request_actions
 
 
 client = TestClient(app)
+
+
+def completed(cluster_id, *, trigger_type, **_kwargs):
+    return ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=trigger_type, input_version=1)
 
 
 class ActionCursor:
@@ -111,8 +113,8 @@ def test_cancel_deactivates_future_schedule_and_reoptimizes(monkeypatch):
     calls = []
     monkeypatch.setattr(
         request_actions,
-        "trigger_cluster_reoptimize",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or SimpleNamespace(status=SimpleNamespace(value="FEASIBLE")),
+        "reoptimize_cluster",
+        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
     )
 
     response = client.post("/api/v1/requests/31/cancel")
@@ -123,19 +125,24 @@ def test_cancel_deactivates_future_schedule_and_reoptimizes(monkeypatch):
     assert any("slot_start >= CURRENT_TIMESTAMP" in sql for sql, _ in connection.fake_cursor.executed)
 
 
-def test_cancel_ai_failure_does_not_claim_request_is_pending(monkeypatch):
+def test_cancel_reports_a_failed_reoptimization_without_failing_the_cancel(monkeypatch):
     setup(monkeypatch)
     monkeypatch.setattr(
         request_actions,
-        "trigger_cluster_reoptimize",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AIUpstreamError(503, "AI Engine unavailable")),
+        "reoptimize_cluster",
+        lambda cluster_id, **kwargs: ReoptimizeOutcome(
+            status="FAILED", cluster_id=cluster_id, trigger_type=kwargs["trigger_type"],
+            code="AI_UNAVAILABLE", reason="AI Engine không trả được lịch dùng được.",
+        ),
     )
 
     response = client.post("/api/v1/requests/31/cancel")
 
-    assert response.status_code == 503
-    assert "CANCELLED" not in response.json()["detail"]
-    assert "PENDING" not in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["status"] == "CANCELLED"
+    assert response.json()["optimization_status"] is None
+    assert response.json()["reoptimize"]["status"] == "FAILED"
+    assert response.json()["reoptimize"]["code"] == "AI_UNAVAILABLE"
 
 
 def test_late_checkin_creates_in_progress_session_and_reoptimizes(monkeypatch):
@@ -143,8 +150,8 @@ def test_late_checkin_creates_in_progress_session_and_reoptimizes(monkeypatch):
     calls = []
     monkeypatch.setattr(
         request_actions,
-        "trigger_cluster_reoptimize",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or SimpleNamespace(status=SimpleNamespace(value="FEASIBLE")),
+        "reoptimize_cluster",
+        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
     )
 
     response = client.post("/api/v1/requests/31/checkin")

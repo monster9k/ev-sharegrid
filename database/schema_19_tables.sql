@@ -151,7 +151,8 @@ CREATE TABLE optimization_job (
     job_id BIGSERIAL PRIMARY KEY,
     cluster_id BIGINT REFERENCES grid_cluster(cluster_id),
     target_version BIGINT NOT NULL,
-    status VARCHAR(20) DEFAULT 'QUEUED' CHECK (status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED')),
+    status VARCHAR(20) DEFAULT 'QUEUED' CONSTRAINT optimization_job_status_check
+        CHECK (status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'SUPERSEDED')),
     events_count INT DEFAULT 1,
     attempt_count INT DEFAULT 0,
     queued_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -227,7 +228,10 @@ CREATE TABLE schedule (
     slot_start TIMESTAMPTZ NOT NULL,
     power_kw NUMERIC(10,6) NOT NULL CONSTRAINT chk_schedule_power_positive CHECK (power_kw > 0),
     version INT DEFAULT 1,
-    is_active BOOLEAN DEFAULT TRUE
+    is_active BOOLEAN DEFAULT TRUE,
+    -- Đơn giá chốt khi commit (ticket 08); NULL = dòng cũ, tính theo biểu giá hiện hành.
+    unit_price_vnd NUMERIC(14,2) CONSTRAINT chk_schedule_unit_price_non_negative
+        CHECK (unit_price_vnd IS NULL OR unit_price_vnd >= 0)
 );
 CREATE UNIQUE INDEX idx_schedule_active_port_slot ON schedule (port_id, slot_start) WHERE (is_active = TRUE);
 

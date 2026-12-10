@@ -16,9 +16,8 @@ from pydantic import BaseModel, Field, field_validator
 from ai_engine.schemas import (
     Algorithm, BenchmarkRequest, BenchmarkResponse, ForecastModel, ForecastRequest, ForecastResponse,
 )
-from backend.ai_contract import (
-    AI_TIMEOUT_SECONDS, AIUpstreamError, build_cluster_snapshot, trigger_cluster_reoptimize,
-)
+from backend.ai_contract import AI_TIMEOUT_SECONDS, build_cluster_snapshot
+from backend.reoptimize import reoptimize_cluster, reoptimize_fields
 from backend import tariff_book
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
@@ -159,11 +158,7 @@ def update_cluster_grid_limit(
         raise HTTPException(status_code=503, detail="Could not update grid cluster") from exc
     finally:
         connection.close()
-    try:
-        run = trigger_cluster_reoptimize(cluster_id, trigger_type="GRID_LIMIT_CHANGED")
-    except AIUpstreamError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    result["optimization_status"] = run.status.value
+    result.update(reoptimize_fields(reoptimize_cluster(cluster_id, trigger_type="GRID_LIMIT_CHANGED")))
     return result
 
 
@@ -281,16 +276,15 @@ def verify_station(
         raise HTTPException(status_code=503, detail="Could not update station verification") from exc
     finally:
         connection.close()
-    try:
-        run = trigger_cluster_reoptimize(cluster_id, trigger_type="STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED")
-    except AIUpstreamError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    outcome = reoptimize_cluster(
+        cluster_id, trigger_type="STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED",
+    )
     return {
         "station_id": station_id,
         "verified": body.verified,
         "status": status,
         "affected_request_ids": affected,
-        "optimization_status": run.status.value,
+        **reoptimize_fields(outcome),
     }
 
 
@@ -355,17 +349,14 @@ def replace_cluster_tariffs(
         raise HTTPException(status_code=503, detail="Could not replace cluster tariffs") from exc
     finally:
         connection.close()
-    try:
-        run = trigger_cluster_reoptimize(cluster_id, trigger_type="TARIFF_CHANGED")
-    except AIUpstreamError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    outcome = reoptimize_cluster(cluster_id, trigger_type="TARIFF_CHANGED")
     return {
         "cluster_id": cluster_id,
         "count": len(body.tariffs),
         "valid_from": valid_from.isoformat(),
         "closed_rows": closed,
         "replaced_rows": replaced,
-        "optimization_status": run.status.value,
+        **reoptimize_fields(outcome),
     }
 
 

@@ -100,7 +100,8 @@ def as_admin():
 def test_verifying_a_06_22_station_then_booking_in_the_cluster_keeps_slots_inside_opening_hours(
     db_conn, real_llf
 ):
-    from backend.ai_contract import optimization_horizon, trigger_cluster_reoptimize
+    from backend.ai_contract import optimization_horizon
+    from backend.reoptimize import trigger_cluster_reoptimize
 
     horizon_start, horizon_end = optimization_horizon()
     with db_conn.cursor() as cursor:

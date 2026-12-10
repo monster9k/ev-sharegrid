@@ -259,16 +259,15 @@ def evn_payload(scale=1.0):
 
 @pytest.fixture
 def admin_put(monkeypatch):
-    from types import SimpleNamespace
-
+    from backend.reoptimize import ReoptimizeOutcome
     from backend.routes import admin
 
     calls = []
     monkeypatch.setattr(
         admin,
-        "trigger_cluster_reoptimize",
+        "reoptimize_cluster",
         lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs))
-        or SimpleNamespace(status=SimpleNamespace(value="FEASIBLE")),
+        or ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=kwargs["trigger_type"]),
     )
 
     def put(cluster_id, payload):

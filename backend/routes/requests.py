@@ -19,8 +19,8 @@ try:
         AIUpstreamError,
         optimization_horizon,
         pick_request_result,
-        trigger_cluster_reoptimize,
     )
+    from backend.reoptimize import trigger_cluster_reoptimize
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
@@ -29,8 +29,8 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
         AIUpstreamError,
         optimization_horizon,
         pick_request_result,
-        trigger_cluster_reoptimize,
     )
+    from reoptimize import trigger_cluster_reoptimize
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -482,12 +482,17 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
 
     slots = []
     total_cost = 0.0
+    now = datetime.now(VN_TZ)
     for row in slot_rows:
         slot_start = row["slot_start"].astimezone(VN_TZ)
         power_kw = float(row["power_kw"])
         energy_kwh = round(power_kw * 0.25, 4)
         price = tariff_book.find(intervals, slot_start)
-        slot_cost = round(energy_kwh * price.price_vnd_kwh, 2)
+        unit_price = price.price_vnd_kwh
+        # Slot đã qua/đang chạy tính theo đơn giá chốt khi commit; slot tương lai theo giá hiện hành.
+        if slot_start < now and row.get("unit_price_vnd") is not None:
+            unit_price = float(row["unit_price_vnd"])
+        slot_cost = round(energy_kwh * unit_price, 2)
         total_cost += slot_cost
         slots.append({
             "slot_start": slot_start.isoformat(),
@@ -496,7 +501,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
             "power_kw": power_kw,
             "energy_kwh": energy_kwh,
             "tariff_tier": price.band,
-            "unit_price_vnd": price.price_vnd_kwh,
+            "unit_price_vnd": unit_price,
             "slot_cost_vnd": slot_cost,
             "version": int(row["version"]),
         })
@@ -530,7 +535,7 @@ def get_request_schedule(
                        cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot,
                        cr.arrival_time, cr.max_kw_snapshot,
                        COALESCE(cr.cluster_id, st.cluster_id) AS cluster_id,
-                       sc.port_id, sc.slot_start, sc.power_kw, sc.version,
+                       sc.port_id, sc.slot_start, sc.power_kw, sc.version, sc.unit_price_vnd,
                        p.max_power_kw AS port_max_kw,
                        solver.solver_status, solver.algorithm, solver.solve_ms,
                        solver.explanation, solver.expected_soc, solver.estimated_cost_vnd

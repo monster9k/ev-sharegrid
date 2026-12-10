@@ -1,15 +1,19 @@
 import json
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
+from backend.reoptimize import ReoptimizeOutcome
 from backend.routes import admin
 
 
 client = TestClient(app)
+
+
+def completed(cluster_id, *, trigger_type, **_kwargs):
+    return ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=trigger_type, input_version=1)
 
 
 class AdminCursor:
@@ -113,8 +117,8 @@ def mock_optimizer(monkeypatch, calls=None):
         calls = []
     monkeypatch.setattr(
         admin,
-        "trigger_cluster_reoptimize",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or SimpleNamespace(status=SimpleNamespace(value="FEASIBLE")),
+        "reoptimize_cluster",
+        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
     )
     return calls
 

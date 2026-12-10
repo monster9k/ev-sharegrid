@@ -168,7 +168,7 @@ def test_to_ai_connector_rejects_unknown_name_clearly():
         to_ai_connector("TeslaSuperPlug")
 
 
-def test_build_cluster_snapshot_matches_ai_contract_and_only_freezes_elapsed_slots():
+def test_build_cluster_snapshot_matches_ai_contract_and_freezes_elapsed_and_running_slots():
     cursor = SnapshotCursor()
     now = datetime(2026, 11, 18, 17, 7, tzinfo=TZ)
 
@@ -183,7 +183,8 @@ def test_build_cluster_snapshot_matches_ai_contract_and_only_freezes_elapsed_slo
     assert snapshot["requests"][0]["locked_port_id"] == "20"
     assert snapshot["stations"][0]["ports"][0]["status"] == "ACTIVE"
     assert [slot["slot_start"] for slot in snapshot["previous_schedule"]] == [
-        "2026-11-18T16:45:00+07:00"
+        "2026-11-18T16:45:00+07:00",
+        "2026-11-18T17:00:00+07:00",  # slot 0 đang chạy lúc 17:07 (NEW-N09)
     ]
     assert snapshot["snapshot_time"] == "2026-11-18T17:00:00+07:00"
     assert snapshot["tariffs"][0]["start_time"] == "2026-11-18T17:00:00+07:00"

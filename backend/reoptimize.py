@@ -1,0 +1,394 @@
+"""Tối ưu lại một cụm mà không giữ khóa trong lúc AI giải (ticket 08, EV-T07b, NEW-N09).
+
+Interface: ``reoptimize_cluster(cluster_id, trigger_type=...) -> ReoptimizeOutcome``.
+Không bao giờ ném lỗi của AI/DB ra ngoài: route commit thay đổi của người dùng trước,
+rồi gắn ``outcome.to_api()`` vào phản hồi 200 (``reoptimize: {status, reason, ...}``).
+
+Một lượt (mỗi lần thử) gồm ba bước, khóa ``pg_advisory_xact_lock(cluster_id)`` chỉ được
+giữ trong hai transaction ngắn:
+
+1. Khóa cụm → cấp ``input_version`` mới (``MAX(target_version) + 1``) cho job → dựng snapshot
+   → commit (nhả khóa).
+2. Gọi AI (không giữ kết nối/khóa).
+3. Khóa cụm → nếu có job mới hơn đã COMPLETED hoặc còn RUNNING trong lease thì kết quả này
+   cũ: job SUPERSEDED, không ghi gì (lượt mới hơn chứa dữ liệu mới hơn). Nếu job mới hơn
+   đều FAILED/hết lease thì dữ liệu mới chưa ai xếp: thử lại từ bước 1 (tối đa
+   ``max_attempts`` lần). Không có job mới hơn → ghi version (``save_schedule_version``).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from pydantic import ValidationError
+
+from ai_engine.schemas import OptimizeResponse
+from backend import ai_contract
+from backend.ai_contract import AIUpstreamError
+from backend.db import transaction
+from backend.tariff_book import VN_TZ
+
+
+logger = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 3
+# Lease của job đồng bộ: hết hạn thì lượt cũ hơn không còn coi job này là "đang chạy".
+LEASE_SECONDS = int(ai_contract.AI_TIMEOUT_SECONDS) + 30
+WORKER_ID = "api-sync"
+
+Solver = Callable[[Mapping[str, Any]], OptimizeResponse]
+
+
+@dataclass(frozen=True)
+class ReoptimizeOutcome:
+    """Kết quả một lần tối ưu lại cụm.
+
+    status: COMPLETED (đã ghi version ``input_version``), SUPERSEDED (kết quả cũ, lượt mới hơn
+    lo phần ghi), FAILED (không ghi gì; ``code``/``reason`` nói vì sao).
+    """
+
+    status: str
+    cluster_id: int
+    trigger_type: str
+    code: str | None = None
+    reason: str | None = None
+    job_id: int | None = None
+    input_version: int | None = None
+    run_id: int | None = None
+    attempts: int = 0
+    result: OptimizeResponse | None = None
+    error: AIUpstreamError | None = None
+
+    @property
+    def solver_status(self) -> str | None:
+        """OPTIMAL/FEASIBLE/... của lời giải AI (kể cả khi bị lượt mới hơn thay)."""
+        return self.result.status.value if self.result is not None else None
+
+    def to_api(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "code": self.code,
+            "reason": self.reason,
+            "solver_status": self.solver_status if self.status == "COMPLETED" else None,
+            "version": self.input_version if self.status == "COMPLETED" else None,
+            "job_id": self.job_id,
+        }
+
+
+class _SnapshotFailed(Exception):
+    """Snapshot lỗi sau khi job đã được ghi; lỗi gốc ở ``__cause__``."""
+
+    def __init__(self, job: tuple[int, int], version: int) -> None:
+        super().__init__("snapshot failed")
+        self.job, self.version = job, version
+
+
+class _Abort(Exception):
+    def __init__(self, code: str, reason: str, error: AIUpstreamError) -> None:
+        super().__init__(reason)
+        self.code, self.reason, self.error = code, reason, error
+
+
+def _default_solver(snapshot: Mapping[str, Any]) -> OptimizeResponse:
+    # Tra thuộc tính lúc gọi để test thay AI giả bằng monkeypatch ai_contract._call_ai.
+    return ai_contract._call_ai(snapshot)
+
+
+def _lock(cursor: Any, cluster_id: int) -> None:
+    # Câu lệnh đầu tiên của transaction, trước khi đọc/cấp target_version.
+    cursor.execute("SELECT pg_advisory_xact_lock(%s)", (cluster_id,))
+
+
+def _next_version(cursor: Any, cluster_id: int) -> int:
+    cursor.execute(
+        "SELECT COALESCE(MAX(target_version), 0) + 1 FROM optimization_job WHERE cluster_id = %s",
+        (cluster_id,),
+    )
+    return int(cursor.fetchone()[0])
+
+
+def _open_job(cursor: Any, cluster_id: int, trigger_type: str, version: int) -> tuple[int, int]:
+    cursor.execute(
+        """
+        INSERT INTO optimization_job (
+            cluster_id, target_version, status, events_count, attempt_count,
+            started_at, lease_expires_at, worker_id
+        ) VALUES (%s, %s, 'RUNNING', 1, 1, CURRENT_TIMESTAMP,
+                  CURRENT_TIMESTAMP + make_interval(secs => %s), %s)
+        RETURNING job_id
+        """,
+        (cluster_id, version, LEASE_SECONDS, WORKER_ID),
+    )
+    job_id = int(cursor.fetchone()[0])
+    cursor.execute(
+        """
+        INSERT INTO outbox_event (
+            cluster_id, aggregate_type, aggregate_id, event_type, payload_json, dedupe_key
+        ) VALUES (%s, 'OPTIMIZATION_JOB', %s, 'OPTIMIZATION_REQUESTED', %s::jsonb, %s)
+        RETURNING event_id
+        """,
+        (
+            cluster_id,
+            job_id,
+            ai_contract._json({
+                "job_id": job_id, "cluster_id": cluster_id,
+                "input_version": version, "trigger_type": trigger_type,
+            }),
+            f"optimization:{cluster_id}:{version}",
+        ),
+    )
+    return job_id, int(cursor.fetchone()[0])
+
+
+def _begin_attempt(
+    cluster_id: int,
+    trigger_type: str,
+    job: tuple[int, int] | None,
+    snapshot_time: datetime | None,
+) -> tuple[tuple[int, int], int, dict[str, Any]]:
+    """Bước 1: dưới khóa cụm cấp version, dựng snapshot; commit nhả khóa.
+
+    Snapshot lỗi vẫn commit job (để ``_mark_failed`` đánh dấu đúng job) rồi ném lại lỗi.
+    """
+    failure: Exception | None = None
+    snapshot: dict[str, Any] = {}
+    with transaction() as connection, connection.cursor() as cursor:
+        _lock(cursor, cluster_id)
+        version = _next_version(cursor, cluster_id)
+        if job is None:
+            job = _open_job(cursor, cluster_id, trigger_type, version)
+        else:
+            cursor.execute(
+                """
+                UPDATE optimization_job
+                SET target_version = %s, attempt_count = attempt_count + 1,
+                    lease_expires_at = CURRENT_TIMESTAMP + make_interval(secs => %s)
+                WHERE job_id = %s
+                """,
+                (version, LEASE_SECONDS, job[0]),
+            )
+        cursor.execute("SAVEPOINT reoptimize_snapshot")
+        try:
+            snapshot = ai_contract.build_cluster_snapshot(
+                cursor, cluster_id, version, snapshot_time=snapshot_time or datetime.now(VN_TZ),
+            )
+        except Exception as exc:  # noqa: BLE001 - ném lại sau khi commit job
+            cursor.execute("ROLLBACK TO SAVEPOINT reoptimize_snapshot")
+            failure = exc
+    if failure is not None:
+        raise _SnapshotFailed(job, version) from failure
+    return job, version, snapshot
+
+
+def _newer_jobs(cursor: Any, cluster_id: int, job_id: int, version: int) -> list[tuple[str, bool]]:
+    cursor.execute(
+        """
+        SELECT status, COALESCE(lease_expires_at > CURRENT_TIMESTAMP, FALSE)
+        FROM optimization_job
+        WHERE cluster_id = %s AND job_id <> %s AND target_version > %s
+        """,
+        (cluster_id, job_id, version),
+    )
+    return [(str(row[0]), bool(row[1])) for row in cursor.fetchall()]
+
+
+def _finish_job(cursor: Any, job: tuple[int, int], status: str, event_status: str) -> None:
+    cursor.execute(
+        """
+        UPDATE optimization_job
+        SET status = %s, finished_at = CURRENT_TIMESTAMP, lease_expires_at = NULL
+        WHERE job_id = %s
+        """,
+        (status, job[0]),
+    )
+    cursor.execute(
+        """
+        UPDATE outbox_event
+        SET status = %s,
+            published_at = CASE WHEN %s = 'PUBLISHED' THEN CURRENT_TIMESTAMP ELSE published_at END,
+            attempts = attempts + 1
+        WHERE event_id = %s
+        """,
+        (event_status, event_status, job[1]),
+    )
+
+
+def _publish_trigger(cursor: Any, trigger_event_id: int | None) -> None:
+    if trigger_event_id is not None:
+        cursor.execute(
+            "UPDATE outbox_event SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE event_id = %s",
+            (int(trigger_event_id),),
+        )
+
+
+def _commit_attempt(
+    *,
+    cluster_id: int,
+    job: tuple[int, int],
+    version: int,
+    snapshot: Mapping[str, Any],
+    result: OptimizeResponse,
+    trigger_type: str,
+    new_request_ids: Iterable[int],
+    trigger_event_id: int | None,
+) -> tuple[str, int | None]:
+    """Bước 3: ghi kết quả nếu còn mới nhất. Trả ("COMPLETED", run_id) / ("SUPERSEDED"|"STALE", None)."""
+    with transaction() as connection, connection.cursor() as cursor:
+        _lock(cursor, cluster_id)
+        newer = _newer_jobs(cursor, cluster_id, job[0], version)
+        if any(status == "COMPLETED" or (status == "RUNNING" and alive) for status, alive in newer):
+            _finish_job(cursor, job, "SUPERSEDED", "PUBLISHED")
+            _publish_trigger(cursor, trigger_event_id)
+            return "SUPERSEDED", None
+        if newer:
+            return "STALE", None
+        run_id = ai_contract.save_schedule_version(
+            cursor,
+            cluster_id=cluster_id,
+            job_id=job[0],
+            input_version=version,
+            snapshot=snapshot,
+            ai_response=result,
+            # NEW-N09: cùng mốc đã căn 15' của snapshot, không phải giờ thật.
+            snapshot_time=datetime.fromisoformat(str(snapshot["snapshot_time"])),
+            trigger_type=trigger_type,
+            new_request_ids=new_request_ids,
+        )
+        cursor.execute(
+            "UPDATE optimization_run SET input_json = input_json || %s::jsonb WHERE run_id = %s",
+            (ai_contract._json({"job_id": job[0], "input_version": version}), run_id),
+        )
+        _finish_job(cursor, job, "COMPLETED", "PUBLISHED")
+        _publish_trigger(cursor, trigger_event_id)
+        return "COMPLETED", run_id
+
+
+def _mark_failed(job: tuple[int, int] | None) -> None:
+    if job is None:
+        return
+    try:
+        with transaction() as connection, connection.cursor() as cursor:
+            _finish_job(cursor, job, "FAILED", "FAILED")
+    except Exception:  # noqa: BLE001 - lỗi ghi trạng thái job không được làm hỏng phản hồi
+        logger.exception("Không ghi được trạng thái FAILED cho optimization_job %s", job[0])
+
+
+def _classify(exc: Exception, stage: str) -> _Abort:
+    if isinstance(exc, AIUpstreamError):
+        code = "AI_UNAVAILABLE" if stage == "solve" and exc.status_code == 503 else (
+            "AI_REJECTED" if stage == "solve" else "AI_RESULT_INVALID"
+        )
+        return _Abort(code, f"AI Engine không trả được lịch dùng được ({exc.detail}).", exc)
+    if isinstance(exc, (ValueError, ValidationError)):
+        if stage == "snapshot":
+            return _Abort(
+                "SNAPSHOT_INVALID",
+                f"Không dựng được dữ liệu cụm để tối ưu: {exc}",
+                AIUpstreamError(502, f"Could not build or save the AI schedule: {exc}"),
+            )
+        return _Abort(
+            "SAVE_FAILED",
+            f"Không lưu được lịch AI trả về: {exc}",
+            AIUpstreamError(502, f"Could not build or save the AI schedule: {exc}"),
+        )
+    return _Abort(
+        "INTERNAL_ERROR",
+        f"Tối ưu lại cụm gặp lỗi {type(exc).__name__}.",
+        AIUpstreamError(503, f"Optimization failed: {type(exc).__name__}"),
+    )
+
+
+def reoptimize_cluster(
+    cluster_id: int,
+    *,
+    trigger_type: str = "NEW_BOOKING",
+    new_request_ids: Iterable[int] = (),
+    trigger_event_id: int | None = None,
+    snapshot_time: datetime | None = None,
+    max_attempts: int = MAX_ATTEMPTS,
+    solve: Solver | None = None,
+) -> ReoptimizeOutcome:
+    """Tối ưu lại cụm theo ba bước ở docstring module; không ném lỗi AI/DB."""
+    cluster_id = int(cluster_id)
+    new_request_ids = tuple(int(item) for item in new_request_ids)
+    solver = solve or _default_solver
+    job: tuple[int, int] | None = None
+    version: int | None = None
+    result: OptimizeResponse | None = None
+
+    def outcome(status: str, attempts: int, **extra: Any) -> ReoptimizeOutcome:
+        return ReoptimizeOutcome(
+            status=status, cluster_id=cluster_id, trigger_type=trigger_type,
+            job_id=job[0] if job else None, input_version=version, attempts=attempts,
+            result=result, **extra,
+        )
+
+    attempt = 0
+    while attempt < max(1, max_attempts):
+        attempt += 1
+        stage = "snapshot"
+        try:
+            job, version, snapshot = _begin_attempt(cluster_id, trigger_type, job, snapshot_time)
+            stage = "solve"
+            result = solver(snapshot)
+            stage = "commit"
+            verdict, run_id = _commit_attempt(
+                cluster_id=cluster_id, job=job, version=version, snapshot=snapshot, result=result,
+                trigger_type=trigger_type, new_request_ids=new_request_ids,
+                trigger_event_id=trigger_event_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - mọi lỗi thành outcome FAILED
+            if isinstance(exc, _SnapshotFailed):
+                job, version = exc.job, exc.version
+                exc = exc.__cause__ or exc
+            abort = _classify(exc, stage)
+            if not isinstance(exc, (AIUpstreamError, ValueError, ValidationError)):
+                logger.exception("Tối ưu lại cụm %s lỗi ở bước %s", cluster_id, stage)
+            _mark_failed(job)
+            return outcome("FAILED", attempt, code=abort.code, reason=abort.reason, error=abort.error)
+        if verdict == "COMPLETED":
+            return outcome("COMPLETED", attempt, run_id=run_id)
+        if verdict == "SUPERSEDED":
+            return outcome(
+                "SUPERSEDED", attempt, code="SUPERSEDED",
+                reason="Một lượt tối ưu mới hơn của cụm đã/đang cập nhật lịch; kết quả cũ không được ghi.",
+            )
+    _mark_failed(job)
+    return outcome(
+        "FAILED", attempt, code="STALE_RETRIES_EXHAUSTED",
+        reason=f"Dữ liệu cụm thay đổi liên tục, đã thử {attempt} lần mà kết quả vẫn cũ.",
+        error=AIUpstreamError(503, "Cluster input kept changing during optimization"),
+    )
+
+
+def trigger_cluster_reoptimize(cluster_id: int, **kwargs: Any) -> OptimizeResponse:
+    """Dạng cũ cho POST /requests (đồng bộ, cần kết quả AI): FAILED → ném AIUpstreamError.
+
+    SUPERSEDED trả lời giải của chính lượt này (snapshot đã gồm request mới); lịch đã ghi do
+    lượt mới hơn quyết định. Ticket 10 thay bằng 202 + job.
+    """
+    outcome = reoptimize_cluster(cluster_id, **kwargs)
+    if outcome.status == "FAILED" or outcome.result is None:
+        raise outcome.error or AIUpstreamError(503, "Optimization did not produce a result")
+    return outcome.result
+
+
+def reoptimize_fields(outcome: ReoptimizeOutcome) -> dict[str, Any]:
+    """Trường gắn vào phản hồi route sau khi thay đổi của người dùng đã commit."""
+    return {
+        "optimization_status": outcome.solver_status if outcome.status == "COMPLETED" else None,
+        "reoptimize": outcome.to_api(),
+    }
+
+
+__all__ = [
+    "MAX_ATTEMPTS",
+    "ReoptimizeOutcome",
+    "reoptimize_cluster",
+    "reoptimize_fields",
+    "trigger_cluster_reoptimize",
+]

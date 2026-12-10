@@ -1,14 +1,18 @@
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
+from backend.reoptimize import ReoptimizeOutcome
 from backend.routes import host
 
 
 client = TestClient(app)
+
+
+def completed(cluster_id, *, trigger_type, **_kwargs):
+    return ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=trigger_type, input_version=1)
 
 
 class HostCursor:
@@ -143,8 +147,8 @@ def test_port_fault_is_owner_scoped_and_reoptimizes(monkeypatch):
     calls = []
     monkeypatch.setattr(
         host,
-        "trigger_cluster_reoptimize",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or SimpleNamespace(status=SimpleNamespace(value="FEASIBLE")),
+        "reoptimize_cluster",
+        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
     )
 
     response = client.patch("/api/v1/host/ports/42/status", json={"status": "OFFLINE"})

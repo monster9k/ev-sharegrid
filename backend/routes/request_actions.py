@@ -7,7 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from backend.ai_contract import AIUpstreamError, trigger_cluster_reoptimize
+from backend.reoptimize import reoptimize_cluster, reoptimize_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
 
@@ -97,11 +97,9 @@ def cancel_request(
     finally:
         connection.close()
 
-    try:
-        result = trigger_cluster_reoptimize(cluster_id, trigger_type="USER_CANCEL")
-    except AIUpstreamError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return {"request_id": request_id, "status": "CANCELLED", "optimization_status": result.status.value}
+    # Hủy đã commit: tối ưu lại lỗi chỉ được báo trong `reoptimize`, không thành 5xx.
+    outcome = reoptimize_cluster(cluster_id, trigger_type="USER_CANCEL")
+    return {"request_id": request_id, "status": "CANCELLED", **reoptimize_fields(outcome)}
 
 
 @router.post("/{request_id}/checkin")
@@ -189,9 +187,5 @@ def checkin_request(
 
     response = {"request_id": request_id, "session_id": session_id, "port_id": port_id, "status": "CHARGING"}
     if is_late:
-        try:
-            result = trigger_cluster_reoptimize(cluster_id, trigger_type="LATE_CHECKIN")
-        except AIUpstreamError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        response["optimization_status"] = result.status.value
+        response.update(reoptimize_fields(reoptimize_cluster(cluster_id, trigger_type="LATE_CHECKIN")))
     return response
