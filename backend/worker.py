@@ -4,6 +4,10 @@ Mỗi vòng (``run_once``): xếp lại outbox event FAILED đã tới hạn →
 (``FOR UPDATE SKIP LOCKED``) → ``reoptimize_cluster`` với lease của job (không giữ
 transaction/khóa khi AI giải; fencing khi commit) → job lỗi thì FAILED + hẹn thử lại event.
 
+Bảo trì (ticket 11, ``run_maintenance``) chạy mỗi ``MAINTENANCE_INTERVAL_SECONDS`` (60): sweeper
+vòng đời phiên (simulator năng lượng, DONE, NO_SHOW sau ``NO_SHOW_GRACE_MINUTES``) rồi job
+PERIODIC 15' cho các cụm còn request hoạt động.
+
 Env: ``WORKER_ID`` (mặc định ``<hostname>:<pid>``), ``WORKER_POLL_SECONDS`` (1.0) — thời gian
 nghỉ khi hàng đợi trống. Dừng sạch khi nhận SIGTERM/SIGINT (xong job đang chạy rồi thoát).
 """
@@ -15,9 +19,11 @@ import os
 import signal
 import socket
 import threading
+import time
+from dataclasses import dataclass
 from typing import Any
 
-from backend import jobs
+from backend import jobs, sessions
 from backend.reoptimize import Solver, reoptimize_cluster
 
 
@@ -64,9 +70,40 @@ def run_until_idle(worker_id: str, *, solve: Solver | None = None, max_rounds: i
     return handled
 
 
-def serve(worker_id: str, *, poll_seconds: float, stop: threading.Event) -> None:
+@dataclass(frozen=True)
+class MaintenanceReport:
+    sweep: sessions.SweepReport
+    periodic_jobs: dict[int, int]
+
+
+def run_maintenance() -> MaintenanceReport:
+    """Sweeper vòng đời phiên rồi job PERIODIC (sau sweeper: request vừa đóng không kéo job)."""
+    report = MaintenanceReport(sweep=sessions.sweep(), periodic_jobs=sessions.enqueue_periodic())
+    swept = report.sweep
+    if swept.done or swept.no_show or swept.expired or report.periodic_jobs:
+        logger.info(
+            "Bảo trì: DONE %s, NO_SHOW %s, FAILED %s, PERIODIC %s",
+            swept.done, swept.no_show, swept.expired, sorted(report.periodic_jobs),
+        )
+    return report
+
+
+def serve(
+    worker_id: str,
+    *,
+    poll_seconds: float,
+    stop: threading.Event,
+    maintenance_seconds: float = 60.0,
+) -> None:
     logger.info("Worker %s bắt đầu (poll %.1fs)", worker_id, poll_seconds)
+    next_maintenance = time.monotonic()
     while not stop.is_set():
+        if time.monotonic() >= next_maintenance:
+            next_maintenance = time.monotonic() + maintenance_seconds
+            try:
+                run_maintenance()
+            except Exception:  # noqa: BLE001 - lượt sau thử lại
+                logger.exception("Worker %s: bảo trì lỗi", worker_id)
         try:
             busy = run_once(worker_id)
         except Exception:  # noqa: BLE001 - DB tạm mất: ghi log, nghỉ rồi thử lại
@@ -91,7 +128,8 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    serve(worker_id[:50], poll_seconds=poll_seconds, stop=stop)
+    maintenance_seconds = float(os.getenv("MAINTENANCE_INTERVAL_SECONDS", "60"))
+    serve(worker_id[:50], poll_seconds=poll_seconds, stop=stop, maintenance_seconds=maintenance_seconds)
 
 
 if __name__ == "__main__":
