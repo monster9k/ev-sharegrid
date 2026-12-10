@@ -249,9 +249,13 @@ def _office_hours_window():
 
     slot0, _ = optimization_horizon()
     arrival = slot0 + timedelta(minutes=15)
-    if not time(6) <= arrival.time() <= time(19):
-        day = arrival.date() + timedelta(days=1 if arrival.time() > time(19) else 0)
-        arrival = datetime.combine(day, time(6), TZ)
+    closing = datetime.combine(arrival.date(), time(22), TZ)
+    if time(6) <= arrival.time() and arrival + timedelta(minutes=15) <= closing:
+        # Trạm đang mở: snapshot chỉ mang cửa sổ mở cửa gần nhất (_station_interval), nên
+        # khung phải nằm trong hôm nay, kể cả khi còn ít hơn 3 giờ tới 22:00.
+        return arrival, min(arrival + timedelta(hours=3), closing)
+    day = arrival.date() + timedelta(days=1 if arrival.time() >= time(6) else 0)
+    arrival = datetime.combine(day, time(6), TZ)
     return arrival, arrival + timedelta(hours=3)
 
 
@@ -273,6 +277,10 @@ def _book(user_id, vehicle_id, station_id, key):
 def test_demo_seed_office_hours_stations_are_active_and_bookings_stay_inside_06_22(
     seeded_db, db_conn, real_llf
 ):
+    from backend.ai_contract import optimization_horizon
+
+    if time(21, 45) <= optimization_horizon()[0].time() < time(22):
+        pytest.skip("slot cuối trước 22:00: không còn khung đặt được trong cửa sổ mở cửa gần nhất")
     offices = _office_hours_demo_stations(db_conn)
     assert len(offices) >= 2
     assert all(status == "ACTIVE" and verified for _, _, status, verified in offices)
