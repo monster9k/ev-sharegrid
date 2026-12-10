@@ -87,16 +87,13 @@ Nút demo chỉ điền email. Nhập mật khẩu bằng tay trên màn đăng 
 - Sau `git pull` hoặc khi đổi nhánh, chạy `.\scripts\demo.ps1` để Compose build lại image. Image backend cũ có thể thiếu `/api/v1/requests/me` và làm các màn lịch sạc báo 404.
 - Để dừng, nhấn `q` trong terminal Flutter và chạy `.\scripts\demo-stop.ps1`. Dữ liệu PostgreSQL được giữ nguyên.
 
-### Cập nhật xác thực trên volume PostgreSQL cũ
+### Migration trên volume PostgreSQL cũ
 
-Với volume PostgreSQL tạo từ bản cũ, hãy chạy [migration 001](database/migrations/001_app_user_password_hash.sql) trước khi đăng nhập hoặc đăng ký. Nếu `POST /api/v1/auth/login` trả HTTP 503 và log PostgreSQL ghi `column "password_hash" does not exist`, đây là migration cần áp. Có thể chạy lại trên cùng volume. Lệnh dưới dùng tên DB mặc định, đổi `-U` và `-d` nếu đã cấu hình tên khác.
+`schema_19_tables.sql` chỉ chạy khi volume còn trống. Thay đổi schema về sau nằm trong `database/migrations/NNN_<mô tả>.sql` và được runner `backend/migrations.py` áp tự động: service `catalog-seed` chạy `python -m backend.migrations` trước khi nạp catalog, nên `docker compose up` (hoặc `.\scripts\demo.ps1`) cập nhật volume cũ mà không cần xóa dữ liệu. Runner ghi file đã áp vào bảng `schema_migrations`; chạy lại không đổi gì.
 
-```sh
-docker compose up -d postgres
-docker compose exec -T postgres psql -U postgres -d ev_sharegrid -v ON_ERROR_STOP=1 < database/migrations/001_app_user_password_hash.sql
-```
+Chạy tay sau khi build lại image: `docker compose run --rm catalog-seed python -m backend.migrations`.
 
-Trong PowerShell, có thể dùng `Get-Content -Raw database/migrations/001_app_user_password_hash.sql | docker compose exec -T postgres psql -U postgres -d ev_sharegrid -v ON_ERROR_STOP=1` cho lệnh áp migration.
+Thêm migration mới: sửa `schema_19_tables.sql` cho DB mới và thêm file kế tiếp trong `database/migrations/`. File không chứa `BEGIN`/`COMMIT` (runner bọc cả lượt trong một transaction) và phải chạy được trên DB đã có sẵn thay đổi (`IF NOT EXISTS`…). Harness test áp migration vào DB mẫu trước khi clone cho từng test.
 
 ### Cập nhật biểu giá trên volume PostgreSQL cũ
 
