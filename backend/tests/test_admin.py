@@ -1,4 +1,3 @@
-import json
 from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
@@ -36,16 +35,6 @@ class AdminCursor:
             self.one = {"status": params[1]}
         elif "SELECT cluster_id FROM grid_cluster" in normalized:
             self.one = {"cluster_id": 7}
-        elif "SELECT benchmark_id" in normalized:
-            self.many = [{
-                "benchmark_id": 1,
-                "scenario_id": 3,
-                "run_id": 4,
-                "algorithm": "LLF",
-                "repeat_no": 1,
-                "metrics_json": {"solve_ms": 2.5},
-                "measured_at": datetime(2026, 11, 19, tzinfo=timezone.utc),
-            }]
         elif "SELECT df.forecast_id" in normalized:
             self.many = [{
                 "forecast_id": 5,
@@ -131,72 +120,6 @@ def test_admin_cannot_verify_station_without_coordinates(monkeypatch):
     assert response.status_code == 409
     assert not any("UPDATE charging_station SET verified" in sql for sql, _ in connection.fake_cursor.executed)
     assert calls == []
-
-
-def test_admin_benchmark_reads_file_then_table(monkeypatch, tmp_path):
-    connection = setup(monkeypatch)
-    benchmark_file = tmp_path / "custom-report.json"
-    benchmark_file.write_text(json.dumps({"seed": 42, "runs": []}), encoding="utf-8")
-    monkeypatch.setenv("BENCHMARK_REPORT_PATH", str(benchmark_file))
-
-    from_file = client.get("/api/v1/admin/benchmark")
-    benchmark_file.unlink()
-    from_table = client.get("/api/v1/admin/benchmark")
-
-    assert from_file.status_code == 200
-    assert from_file.json() == {"source": "benchmark_real.json", "data": {"seed": 42, "runs": []}}
-    assert from_table.status_code == 200
-    assert from_table.json()["source"] == "benchmark_result"
-    assert from_table.json()["count"] == 1
-    assert connection.closed
-
-
-def test_admin_benchmark_reports_invalid_configured_file(monkeypatch, tmp_path):
-    connection = setup(monkeypatch)
-    benchmark_file = tmp_path / "invalid-report.json"
-    benchmark_file.write_text("{", encoding="utf-8")
-    monkeypatch.setenv("BENCHMARK_REPORT_PATH", str(benchmark_file))
-
-    response = client.get("/api/v1/admin/benchmark")
-
-    assert response.status_code == 503
-    assert response.json()["detail"] == "benchmark_real.json could not be read"
-    assert not connection.fake_cursor.executed
-
-
-def test_admin_benchmark_run_proxies_validated_ai_result(monkeypatch):
-    setup(monkeypatch)
-    monkeypatch.setenv("AI_URL", "http://ai-engine.test")
-    calls = []
-
-    class Response:
-        status_code = 200
-
-        @staticmethod
-        def json():
-            return {"scenario_id": "demo", "seed": 42, "repeats": 1, "summary": [], "results": []}
-
-    monkeypatch.setattr(admin.httpx, "post", lambda url, **kwargs: calls.append((url, kwargs)) or Response())
-    response = client.post(
-        "/api/v1/admin/benchmark/run",
-        json={"scenario_id": "demo", "algorithms": ["LLF"], "seed": 42, "repeats": 1},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["scenario_id"] == "demo"
-    assert calls[0][0] == "http://ai-engine.test/ai/benchmark"
-    assert calls[0][1]["timeout"] == 120.0
-
-
-def test_admin_benchmark_requires_a_snapshot_or_real_scenario(monkeypatch):
-    setup(monkeypatch)
-
-    response = client.post(
-        "/api/v1/admin/benchmark/run",
-        json={"scenario_id": "inline", "algorithms": ["LLF"]},
-    )
-
-    assert response.status_code == 422
 
 
 def test_admin_forecast_reads_schema_backed_fields(monkeypatch):

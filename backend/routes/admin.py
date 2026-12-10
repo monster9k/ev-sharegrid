@@ -1,12 +1,10 @@
-"""Administrative cluster, tariff, benchmark, and forecast endpoints."""
+"""Administrative cluster, tariff, and forecast endpoints (benchmark: ``admin_benchmark.py``)."""
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -15,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from ai_engine.schemas import (
-    Algorithm, BenchmarkRequest, BenchmarkResponse, ForecastModel, ForecastRequest, ForecastResponse,
+    ForecastModel, ForecastRequest, ForecastResponse,
 )
 from backend.ai_contract import AI_TIMEOUT_SECONDS
 from backend.station_lifecycle import (
@@ -29,7 +27,6 @@ from backend.db import connect, dict_cursor, transaction
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin Portal"])
 VN_TZ = tariff_book.VN_TZ
-DEFAULT_BENCHMARK_REPORT_PATH = "/app/ai_engine/benchmark_real.json"
 CLOCK_PATTERN = re.compile(r"^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$")
 
 
@@ -83,11 +80,6 @@ class AdminForecastRun(BaseModel):
     cluster_id: int = Field(gt=0)
     horizon_hours: int = Field(default=24, ge=1, le=168)
     model: ForecastModel = ForecastModel.BEST
-
-
-class AdminBenchmarkRequest(BenchmarkRequest):
-    algorithms: list[Algorithm] = Field(min_length=1, max_length=11)
-    repeats: int = Field(default=1, ge=1, le=5)
 
 
 class TariffWindowInput(BaseModel):
@@ -702,64 +694,6 @@ def replace_cluster_tariffs(
         "replaced_rows": replaced,
         **queued_fields(job_id),
     }
-
-
-@router.get("/benchmark")
-def get_benchmark(_admin: AuthUser = Depends(require_roles("ADMIN"))):
-    report_path = Path(os.getenv("BENCHMARK_REPORT_PATH") or DEFAULT_BENCHMARK_REPORT_PATH)
-    if report_path.is_file():
-        try:
-            payload = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=503, detail="benchmark_real.json could not be read") from exc
-        return {"source": "benchmark_real.json", "data": payload}
-
-    try:
-        connection = connect()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
-    try:
-        with dict_cursor(connection) as cursor:
-            cursor.execute(
-                """
-                SELECT benchmark_id, scenario_id, run_id, algorithm, repeat_no,
-                       metrics_json, measured_at
-                FROM benchmark_result
-                ORDER BY measured_at DESC, benchmark_id DESC
-                LIMIT 1000
-                """
-            )
-            rows = cursor.fetchall()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load benchmark results") from exc
-    finally:
-        connection.close()
-    return {"source": "benchmark_result", "count": len(rows), "results": rows}
-
-
-@router.post("/benchmark/run")
-def run_benchmark(
-    body: AdminBenchmarkRequest,
-    _admin: AuthUser = Depends(require_roles("ADMIN")),
-):
-    if body.snapshot is None and body.scenario_id == "inline":
-        raise HTTPException(status_code=422, detail="Provide a benchmark snapshot or an existing scenario_id")
-    ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
-    if not ai_url:
-        raise HTTPException(status_code=503, detail="AI_URL is not configured")
-    try:
-        response = httpx.post(f"{ai_url}/ai/benchmark", json=body.model_dump(mode="json"), timeout=120.0)
-    except httpx.TimeoutException as exc:
-        raise HTTPException(status_code=503, detail="AI Engine benchmark timed out") from exc
-    except httpx.RequestError as exc:
-        raise HTTPException(status_code=503, detail="AI Engine is unavailable") from exc
-    if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"AI Engine benchmark returned HTTP {response.status_code}")
-    try:
-        result = BenchmarkResponse.model_validate(response.json())
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="AI Engine returned an invalid benchmark response") from exc
-    return result
 
 
 @router.post("/forecast", response_model=ForecastResponse)

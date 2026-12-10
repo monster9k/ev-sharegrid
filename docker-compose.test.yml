@@ -29,11 +29,33 @@ services:
     environment:
       TEST_DATABASE_URL: postgresql://postgres:postgres@test-db:5432/postgres
       TEST_DATABASE_TEMPLATE: ev_sharegrid_template
+      # AI Engine thật (HTTP) cho 9 case kiểm chứng (backend/tests/test_verification_cases.py).
+      TEST_AI_URL: http://ai-engine:8001
     entrypoint: ["python", "-m", "pytest", "-p", "no:cacheprovider"]
     command: ["backend/tests", "-q"]
     depends_on:
       test-db:
         condition: service_healthy
+      ai-engine:
+        condition: service_healthy
+
+  # Cùng image với ai-tests, chạy service HTTP như docker-compose.yml (MILP qua OR-Tools).
+  ai-engine:
+    build:
+      context: ./ai_engine
+      dockerfile: ../docker/test/ai_engine.Dockerfile
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+    environment:
+      WORKERS: "1"
+      DEFAULT_TIME_BUDGET_MS: "10000"
+    entrypoint: ["python", "-m", "uvicorn", "ai_engine.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
 
   ai-tests:
     build:
