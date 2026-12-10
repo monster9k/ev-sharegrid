@@ -14,6 +14,7 @@ import httpx
 from pydantic import ValidationError
 
 from ai_engine.schemas import OptimizeRequest, OptimizeResponse
+from backend import tariff_book
 from backend.db import connect
 
 
@@ -137,71 +138,6 @@ def _station_interval(station: Mapping[str, Any], start: datetime, end: datetime
             f"Station {station['station_id']} is not 24h and the AI snapshot schema cannot represent recurring opening hours across this horizon"
         )
     return opening, closing
-
-
-def _build_tariffs(
-    cursor: Any,
-    cluster_id: int,
-    start: datetime,
-    end: datetime,
-) -> list[dict[str, Any]]:
-    rows = _fetchall(
-        cursor,
-        """
-        SELECT day_type, start_time, end_time, price_vnd_kwh, valid_from, valid_to
-        FROM tariff_window
-        WHERE cluster_id = %s
-          AND day_type IN ('MON_SAT', 'SUNDAY', 'WEEKDAY', 'WEEKEND')
-          AND valid_from <= %s::date
-          AND valid_to >= %s::date
-        ORDER BY valid_from, start_time, tariff_id
-        """,
-        (cluster_id, end.date(), start.date()),
-    )
-    result: list[dict[str, Any]] = []
-    day = start.date()
-    while datetime.combine(day, time.min, start.tzinfo) < end:
-        evn_day = "MON_SAT" if day.weekday() < 6 else "SUNDAY"
-        legacy_day = "WEEKDAY" if day.weekday() < 5 else "WEEKEND"
-        active = [
-            row for row in rows
-            if row["valid_from"] <= day <= row["valid_to"]
-        ]
-        date_rows = [row for row in active if row["day_type"] == evn_day]
-        if not date_rows:
-            date_rows = [row for row in active if row["day_type"] == legacy_day]
-        selected: dict[tuple[time, time], dict[str, Any]] = {}
-        for row in date_rows:
-            interval_key = (_as_time(row["start_time"]), _as_time(row["end_time"]))
-            previous = selected.get(interval_key)
-            if previous is None or row["valid_from"] > previous["valid_from"]:
-                selected[interval_key] = row
-            elif row["valid_from"] == previous["valid_from"]:
-                raise ValueError(f"Overlapping tariff_window rows for cluster {cluster_id} on {day}")
-        for row in sorted(selected.values(), key=lambda item: _as_time(item["start_time"])):
-            interval_start, interval_end = _time_interval(
-                day, row["start_time"], row["end_time"], start.tzinfo
-            )
-            clipped_start, clipped_end = max(start, interval_start), min(end, interval_end)
-            if clipped_start < clipped_end:
-                result.append({
-                    "start_time": clipped_start.isoformat(timespec="seconds"),
-                    "end_time": clipped_end.isoformat(timespec="seconds"),
-                    "price_vnd_kwh": float(row["price_vnd_kwh"]),
-                })
-        day += timedelta(days=1)
-
-    result.sort(key=lambda item: item["start_time"])
-    cursor_time = start
-    for tariff in result:
-        interval_start = datetime.fromisoformat(tariff["start_time"])
-        interval_end = datetime.fromisoformat(tariff["end_time"])
-        if interval_start != cursor_time:
-            raise ValueError(f"Tariff window gap or overlap at {cursor_time.isoformat()}")
-        cursor_time = interval_end
-    if cursor_time != end:
-        raise ValueError(f"Tariffs do not cover snapshot horizon ending {end.isoformat()}")
-    return result
 
 
 def build_cluster_snapshot(
@@ -398,7 +334,14 @@ def build_cluster_snapshot(
         and row["slot_start"] + timedelta(minutes=SLOT_MINUTES) <= now
     ]
 
-    tariffs = _build_tariffs(cursor, cluster_id, now, horizon_end)
+    tariffs = [
+        {
+            "start_time": interval.start.isoformat(timespec="seconds"),
+            "end_time": interval.end.isoformat(timespec="seconds"),
+            "price_vnd_kwh": interval.price_vnd_kwh,
+        }
+        for interval in tariff_book.timeline(cursor, cluster_id, now, horizon_end, tz=tz)
+    ]
     body = {
         "cluster_id": int(cluster_id),
         "input_version": int(input_version),

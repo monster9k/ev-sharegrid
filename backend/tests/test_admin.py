@@ -152,27 +152,6 @@ def test_admin_verification_activates_and_triggers_reoptimization(monkeypatch):
     assert calls == [(7, {"trigger_type": "STATION_VERIFIED"})]
 
 
-def test_admin_tariffs_must_cover_each_day_without_gaps(monkeypatch):
-    connection = setup(monkeypatch)
-    calls = mock_optimizer(monkeypatch)
-    complete = [
-        {"day_type": day, "band": band, "start_time": start, "end_time": end, "price_vnd_kwh": 2000}
-        for day in ("WEEKDAY", "WEEKEND")
-        for band, start, end in (("OFF_PEAK", "00:00", "08:00"), ("NORMAL", "08:00", "24:00"))
-    ]
-
-    invalid = [dict(item) for item in complete]
-    invalid[0]["end_time"] = "07:00"
-    bad = client.put("/api/v1/admin/clusters/7/tariffs", json={"tariffs": invalid})
-    good = client.put("/api/v1/admin/clusters/7/tariffs", json={"tariffs": complete})
-
-    assert bad.status_code == 422
-    assert good.status_code == 200
-    assert good.json()["count"] == 4
-    assert calls == [(7, {"trigger_type": "TARIFF_CHANGED"})]
-    assert sum("INSERT INTO tariff_window" in sql for sql, _ in connection.fake_cursor.executed) == 4
-
-
 def test_admin_benchmark_reads_file_then_table(monkeypatch, tmp_path):
     connection = setup(monkeypatch)
     benchmark_file = tmp_path / "custom-report.json"

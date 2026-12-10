@@ -3,7 +3,8 @@ import os
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import date as date_type, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,13 +14,7 @@ import pandas as pd
 try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
-    from backend.tariffs import (
-        RATE_NORMAL,
-        RATE_OFF_PEAK,
-        RATE_PEAK,
-        get_24h_tariff_schedule,
-        get_tou_tier,
-    )
+    from backend import tariff_book
     from backend.ai_contract import (
         AIUpstreamError,
         optimization_horizon,
@@ -29,13 +24,7 @@ try:
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
-    from tariffs import (
-        RATE_NORMAL,
-        RATE_OFF_PEAK,
-        RATE_PEAK,
-        get_24h_tariff_schedule,
-        get_tou_tier,
-    )
+    import tariff_book
     from ai_contract import (
         AIUpstreamError,
         optimization_horizon,
@@ -44,6 +33,8 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     )
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+SLOT_DURATION = timedelta(minutes=15)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -95,19 +86,78 @@ def get_vehicle_models():
         raise HTTPException(status_code=500, detail="Không thể truy vấn danh mục mẫu xe điện")
 
 
+def _api_error(status_code: int, code: str, message: str, **details) -> HTTPException:
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message, "details": details, "suggestions": []},
+    )
+
+
 @router.get("/tariffs")
-def get_tariffs():
-    """Lấy cấu hình 24 khung giờ biểu giá điện EVN (0h-23h)."""
-    schedule = get_24h_tariff_schedule()
+def get_tariffs(
+    cluster_id: Optional[int] = Query(default=None, gt=0),
+    date: Optional[date_type] = None,
+):
+    """Biểu giá 24 giờ của một cụm trong một ngày, đọc từ tariff_window (TariffBook).
+
+    Không có ``cluster_id`` thì dùng cụm ACTIVE có id nhỏ nhất; không có ``date`` thì
+    dùng hôm nay theo giờ Việt Nam. ``data`` giữ dạng 24 dòng theo giờ (giá lấy ở HH:30),
+    ``intervals`` là các khoảng giá liên tục chính xác tới từng phút.
+    """
+    day = date or datetime.now(VN_TZ).date()
+    try:
+        connection = connect()
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu biểu giá") from exc
+    try:
+        with dict_cursor(connection) as cursor:
+            if cluster_id is None:
+                cluster_id = tariff_book.default_cluster_id(cursor)
+                if cluster_id is None:
+                    raise _api_error(404, "CLUSTER_NOT_FOUND", "Chưa có cụm điều phối nào đang hoạt động")
+            elif not tariff_book.cluster_exists(cursor, cluster_id):
+                raise _api_error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối", cluster_id=cluster_id)
+            start = datetime.combine(day, datetime.min.time(), VN_TZ)
+            intervals = tariff_book.timeline(cursor, cluster_id, start, start + timedelta(days=1))
+    except tariff_book.TariffUnavailableError as exc:
+        raise _api_error(409, "TARIFF_UNAVAILABLE", str(exc), cluster_id=cluster_id, date=day.isoformat()) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được biểu giá") from exc
+    finally:
+        connection.close()
+
+    hourly = []
+    for hour in range(24):
+        sample = tariff_book.find(intervals, start + timedelta(hours=hour, minutes=30))
+        hourly.append({
+            "hour": hour,
+            "start_time": f"{hour:02d}:00",
+            "end_time": f"{hour + 1:02d}:00",
+            "tariff_tier": sample.band,
+            "vnd_per_kwh": sample.price_vnd_kwh,
+        })
+    rates: dict[str, float] = {}
+    for interval in intervals:
+        if interval.band is not None:
+            rates.setdefault(interval.band, interval.price_vnd_kwh)
     return {
         "status": "success",
-        "count": len(schedule),
-        "data": schedule,
-        "rates": {
-            "OFF_PEAK": RATE_OFF_PEAK,
-            "NORMAL": RATE_NORMAL,
-            "PEAK": RATE_PEAK,
-        },
+        "cluster_id": cluster_id,
+        "date": day.isoformat(),
+        "count": len(hourly),
+        "data": hourly,
+        "rates": rates,
+        "intervals": [
+            {
+                "start_time": interval.start.isoformat(),
+                "end_time": interval.end.isoformat(),
+                "tariff_tier": interval.band,
+                "vnd_per_kwh": interval.price_vnd_kwh,
+            }
+            for interval in intervals
+        ],
     }
 
 
@@ -402,6 +452,66 @@ def get_my_requests(
         connection.close()
 
 
+def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
+    """Giá từng slot và tiền "sạc ngay" (mốc tham chiếu) theo biểu giá của cụm.
+
+    Mốc tham chiếu: bắt đầu từ ``arrival_time``, công suất min(cổng được gán, xe),
+    sạc liên tục tới khi đủ lượng điện thực sự được cấp (``energy_needed − shortfall``).
+    Không có slot → không có mốc (``None``).
+    """
+    if not slot_rows:
+        return [], 0.0, None
+    cluster_id = int(request_row["cluster_id"])
+    first_slot = slot_rows[0]["slot_start"]
+    last_slot_end = slot_rows[-1]["slot_start"] + SLOT_DURATION
+    arrival = request_row.get("arrival_time") or first_slot
+    reference_kw = min(
+        float(slot_rows[0].get("port_max_kw") or 0.0),
+        float(request_row.get("max_kw_snapshot") or 0.0),
+    )
+    delivered_kwh = max(0.0, delivered_kwh)
+    reference_end = arrival
+    if reference_kw > 0:
+        reference_end = arrival + timedelta(hours=delivered_kwh / reference_kw)
+    intervals = tariff_book.timeline(
+        cursor,
+        cluster_id,
+        min(arrival, first_slot),
+        max(last_slot_end, reference_end, arrival + SLOT_DURATION),
+    )
+
+    slots = []
+    total_cost = 0.0
+    for row in slot_rows:
+        slot_start = row["slot_start"].astimezone(VN_TZ)
+        power_kw = float(row["power_kw"])
+        energy_kwh = round(power_kw * 0.25, 4)
+        price = tariff_book.find(intervals, slot_start)
+        slot_cost = round(energy_kwh * price.price_vnd_kwh, 2)
+        total_cost += slot_cost
+        slots.append({
+            "slot_start": slot_start.isoformat(),
+            "slot_end": (slot_start + SLOT_DURATION).isoformat(),
+            "port_id": int(row["port_id"]),
+            "power_kw": power_kw,
+            "energy_kwh": energy_kwh,
+            "tariff_tier": price.band,
+            "unit_price_vnd": price.price_vnd_kwh,
+            "slot_cost_vnd": slot_cost,
+            "version": int(row["version"]),
+        })
+
+    if reference_kw <= 0:
+        return slots, total_cost, None
+    reference_cost = 0.0
+    for interval in intervals:
+        overlap_start, overlap_end = max(arrival, interval.start), min(reference_end, interval.end)
+        if overlap_start < overlap_end:
+            hours = (overlap_end - overlap_start).total_seconds() / 3600.0
+            reference_cost += reference_kw * hours * interval.price_vnd_kwh
+    return slots, total_cost, reference_cost
+
+
 @router.get("/requests/{request_id}/schedule")
 def get_request_schedule(
     request_id: int,
@@ -418,12 +528,17 @@ def get_request_schedule(
                 """
                 SELECT cr.request_id, cr.status, cr.energy_needed_kwh, cr.shortfall_kwh,
                        cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot,
+                       cr.arrival_time, cr.max_kw_snapshot,
+                       COALESCE(cr.cluster_id, st.cluster_id) AS cluster_id,
                        sc.port_id, sc.slot_start, sc.power_kw, sc.version,
+                       p.max_power_kw AS port_max_kw,
                        solver.solver_status, solver.algorithm, solver.solve_ms,
                        solver.explanation, solver.expected_soc, solver.estimated_cost_vnd
                 FROM charging_request cr
+                LEFT JOIN charging_station st ON st.station_id = cr.station_id
                 LEFT JOIN schedule sc
                   ON sc.request_id = cr.request_id AND sc.is_active = TRUE
+                LEFT JOIN port p ON p.port_id = sc.port_id
                 LEFT JOIN LATERAL (
                     SELECT run.status AS solver_status, run.algorithm, run.solve_ms,
                            rr.explanation, rr.expected_soc, rr.estimated_cost_vnd
@@ -442,31 +557,15 @@ def get_request_schedule(
             if not rows:
                 raise HTTPException(status_code=404, detail="Charging request not found")
             first = rows[0]
-            slots = []
-            total_slot_cost = 0.0
-            for row in rows:
-                if row["slot_start"] is None:
-                    continue
-                slot_start = row["slot_start"]
-                power_kw = float(row["power_kw"])
-                energy_kwh = round(power_kw * 0.25, 4)
-                tier, unit_price = get_tou_tier(slot_start)
-                slot_cost = round(energy_kwh * unit_price, 2)
-                total_slot_cost += slot_cost
-                slots.append({
-                    "slot_start": slot_start.isoformat(),
-                    "slot_end": (slot_start + timedelta(minutes=15)).isoformat(),
-                    "port_id": int(row["port_id"]),
-                    "power_kw": power_kw,
-                    "energy_kwh": energy_kwh,
-                    "tariff_tier": tier,
-                    "unit_price_vnd": unit_price,
-                    "slot_cost_vnd": slot_cost,
-                    "version": int(row["version"]),
-                })
-
+            slot_rows = [row for row in rows if row["slot_start"] is not None]
             energy_needed = float(first.get("energy_needed_kwh") or 0.0)
             shortfall = float(first.get("shortfall_kwh") or 0.0)
+            try:
+                pricing = _price_schedule(cursor, first, slot_rows, energy_needed - shortfall)
+            except tariff_book.TariffUnavailableError as exc:
+                raise _api_error(409, "TARIFF_UNAVAILABLE", str(exc), request_id=request_id) from exc
+            slots, total_slot_cost, reference_cost = pricing
+
             if energy_needed > 0:
                 fulfillment_pct = max(0.0, min(100.0, (energy_needed - shortfall) / energy_needed * 100.0))
             else:
@@ -489,8 +588,15 @@ def get_request_schedule(
             if estimated_cost_vnd == 0.0 and first.get("estimated_cost_vnd") is not None:
                 estimated_cost_vnd = float(first["estimated_cost_vnd"])
 
+            reference_cost_vnd = None if reference_cost is None else round(reference_cost, 2)
+            savings_vnd = (
+                None if reference_cost_vnd is None
+                else round(reference_cost_vnd - round(estimated_cost_vnd, 2), 2)
+            )
             summary = {
                 "estimated_cost_vnd": round(estimated_cost_vnd, 2),
+                "reference_cost_vnd": reference_cost_vnd,
+                "savings_vnd": savings_vnd,
                 "fulfillment_pct": round(fulfillment_pct, 1),
                 "expected_soc": round(expected_soc, 1) if expected_soc is not None else None,
                 "energy_needed_kwh": energy_needed,
@@ -504,6 +610,8 @@ def get_request_schedule(
                 "energy_needed_kwh": energy_needed,
                 "shortfall_kwh": shortfall,
                 "estimated_cost_vnd": round(estimated_cost_vnd, 2),
+                "reference_cost_vnd": reference_cost_vnd,
+                "savings_vnd": savings_vnd,
                 "fulfillment_pct": round(fulfillment_pct, 1),
                 "expected_soc": round(expected_soc, 1) if expected_soc is not None else None,
                 "summary": summary,
