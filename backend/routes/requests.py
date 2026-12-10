@@ -498,6 +498,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
             "slot_start": slot_start.isoformat(),
             "slot_end": (slot_start + SLOT_DURATION).isoformat(),
             "port_id": int(row["port_id"]),
+            "port_code": row.get("port_code"),
             "power_kw": power_kw,
             "energy_kwh": energy_kwh,
             "tariff_tier": price.band,
@@ -517,6 +518,14 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
     return slots, total_cost, reference_cost
 
 
+def _vn_iso(instant):
+    return None if instant is None else instant.astimezone(VN_TZ).isoformat()
+
+
+def _float_or_none(value):
+    return None if value is None else float(value)
+
+
 @router.get("/requests/{request_id}/schedule")
 def get_request_schedule(
     request_id: int,
@@ -533,10 +542,11 @@ def get_request_schedule(
                 """
                 SELECT cr.request_id, cr.status, cr.energy_needed_kwh, cr.shortfall_kwh,
                        cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot,
-                       cr.arrival_time, cr.max_kw_snapshot,
+                       cr.arrival_time, cr.departure_time, cr.max_kw_snapshot,
+                       cr.station_id, cr.vehicle_id,
                        COALESCE(cr.cluster_id, st.cluster_id) AS cluster_id,
                        sc.port_id, sc.slot_start, sc.power_kw, sc.version, sc.unit_price_vnd,
-                       p.max_power_kw AS port_max_kw,
+                       p.max_power_kw AS port_max_kw, p.port_code,
                        solver.solver_status, solver.algorithm, solver.solve_ms,
                        solver.explanation, solver.expected_soc, solver.estimated_cost_vnd
                 FROM charging_request cr
@@ -611,6 +621,13 @@ def get_request_schedule(
             response = {
                 "request_id": int(first["request_id"]),
                 "status": first["status"],
+                "cluster_id": int(first["cluster_id"]) if first.get("cluster_id") is not None else None,
+                "station_id": first.get("station_id"),
+                "vehicle_id": first.get("vehicle_id"),
+                "arrival_time": _vn_iso(first.get("arrival_time")),
+                "departure_time": _vn_iso(first.get("departure_time")),
+                "soc_now": _float_or_none(first.get("soc_now")),
+                "soc_target": _float_or_none(first.get("soc_target")),
                 "slot_minutes": 15,
                 "energy_needed_kwh": energy_needed,
                 "shortfall_kwh": shortfall,
