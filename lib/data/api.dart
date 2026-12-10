@@ -275,8 +275,20 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> getRequestProgress(int requestId) =>
       getJson('/api/v1/requests/$requestId/progress');
 
-  Future<Map<String, dynamic>> getBenchmark() =>
-      getJson('/api/v1/admin/benchmark').timeout(const Duration(seconds: 10));
+  /// Benchmark history, newest first; [scenarioId] limits it to one scenario.
+  /// `source` says where the rows come from (`benchmark_result` table or the
+  /// `benchmark_real.json` report used while the table is empty).
+  Future<Map<String, dynamic>> getBenchmark({int? scenarioId}) => getJson(
+    scenarioId == null
+        ? '/api/v1/admin/benchmark'
+        : '/api/v1/admin/benchmark?scenario_id=$scenarioId',
+  ).timeout(const Duration(seconds: 10));
+
+  /// Scenarios in `simulation_scenario` plus unregistered AI Engine ones,
+  /// each with `runnable` (descriptive-only scenarios cannot be run).
+  Future<List<Map<String, dynamic>>> getBenchmarkScenarios() => _getRows(
+    '/api/v1/admin/benchmark/scenarios',
+  ).timeout(const Duration(seconds: 10));
 
   /// Queue per cluster, totals and latest optimization jobs (ADMIN).
   Future<Map<String, dynamic>> getAdminJobs({int limit = 50}) =>
@@ -352,15 +364,23 @@ class ApiClient extends ChangeNotifier {
         'verified': verified,
       });
 
-  Future<Map<String, dynamic>> runBenchmark(Map<String, dynamic> snapshot) =>
-      postJson(
-        '/api/v1/admin/benchmark/run',
-        body: {
-          'scenario_id': 'page20',
-          'algorithms': ['MILP_MPC', 'LLF'],
-          'snapshot': snapshot,
-        },
-      ).timeout(const Duration(seconds: 125));
+  /// Runs [algorithms] on a scenario and stores the measured results.
+  /// [scenarioId] is a DB id (`int`) or an AI Engine key / snapshot label
+  /// (`String`); a [snapshot] is only sent with a string label.
+  Future<Map<String, dynamic>> runBenchmark({
+    required Object scenarioId,
+    required List<String> algorithms,
+    int repeats = 1,
+    Map<String, dynamic>? snapshot,
+  }) => postJson(
+    '/api/v1/admin/benchmark/run',
+    body: {
+      'scenario_id': scenarioId,
+      'algorithms': algorithms,
+      'repeats': repeats,
+      'snapshot': ?snapshot,
+    },
+  ).timeout(const Duration(seconds: 125));
 
   Future<Map<String, dynamic>> runForecast(int clusterId, String model) =>
       postJson(
