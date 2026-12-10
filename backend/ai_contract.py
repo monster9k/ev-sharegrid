@@ -18,7 +18,7 @@ import httpx
 from pydantic import ValidationError
 
 from ai_engine.schemas import OptimizeRequest, OptimizeResponse
-from backend import tariff_book
+from backend import commitment, tariff_book
 
 
 AI_TIMEOUT_SECONDS = 15.0
@@ -230,6 +230,7 @@ def build_cluster_snapshot(
         SELECT cr.request_id, cr.station_id, cr.arrival_time, cr.departure_time,
                cr.battery_kwh_snapshot, cr.max_kw_snapshot, cr.energy_needed_kwh,
                cr.priority_weight, cr.status, vm.connector_type,
+               cr.committed_kwh, cr.commit_until,
                COALESCE(delivered.energy_delivered_kwh, 0) AS energy_delivered_kwh,
                active_session.port_id AS locked_port_id
         FROM charging_request cr
@@ -288,6 +289,12 @@ def build_cluster_snapshot(
             "priority_weight": float(row["priority_weight"]),
             "status": status,
             "locked_port_id": int(locked_port) if locked_port is not None else None,
+            # Cam kết khi xác nhận (ticket 16, D-03): chỉ tham chiếu, không ép solver.
+            "committed_kwh": float(row["committed_kwh"]) if row.get("committed_kwh") is not None else None,
+            "commit_until": (
+                row["commit_until"].astimezone(tz).isoformat(timespec="seconds")
+                if row.get("commit_until") is not None else None
+            ),
         })
 
     station_payloads = []
@@ -561,6 +568,9 @@ def save_schedule_version(
             return kept
         return next((price for start, end, price in tariffs if start <= slot_start < end), None)
 
+    # Phần điện đã xếp trước hạn cam kết, trước lượt này (ticket 16, D-03).
+    commitments_before = commitment.progress(cursor, cluster_id)
+
     # Retire rows from the snapshot's slot 0 on; elapsed slots remain active. The AI keeps
     # the running slot 0 (sent in previous_schedule) and it is written again below.
     cursor.execute(
@@ -641,6 +651,9 @@ def save_schedule_version(
                 unit_price(int(item["request_id"]), int(item["port_id"]), slot_start),
             ),
         )
+
+    # Lượt này làm điện đã xếp trước hạn cam kết giảm dưới mức đã hứa → thông báo khẩn.
+    commitment.notify_broken(cursor, commitments_before, commitment.progress(cursor, cluster_id))
 
     new_schedule_by_request: dict[int, list[dict[str, Any]]] = {}
     for item in future_schedules:
