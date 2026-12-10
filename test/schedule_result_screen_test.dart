@@ -98,6 +98,12 @@ class _Backend {
           ],
         },
         '/api/v1/requests/41/schedule' => schedule,
+        '/api/v1/requests/41/confirm' => {
+          'request_id': 41,
+          'status': 'CONFIRMED',
+          'committed_kwh': 8.75,
+          'commit_until': '2026-12-11T06:45:00+07:00',
+        },
         '/api/v1/requests/41/cancel' => {
           'request_id': 41,
           'status': 'CANCELLED',
@@ -308,6 +314,28 @@ void main() {
       final card = find.byKey(const ValueKey('schedule-summary'));
       expect(
         find.descendant(of: card, matching: find.textContaining('6,5 kWh')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('bấm Xác nhận lịch hiện ngay cam kết năng lượng và hạn', (
+      tester,
+    ) async {
+      await _open(tester, _schedule());
+      final card = find.byKey(const ValueKey('schedule-summary'));
+      expect(
+        find.descendant(of: card, matching: find.textContaining('Cam kết')),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('Xác nhận lịch'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.text('Cam kết cấp 8,75 kWh trước 06:45'),
+        ),
         findsOneWidget,
       );
     });

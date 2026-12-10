@@ -14,8 +14,18 @@ import '../../widgets/glass.dart';
 /// U5 – Form đặt lịch: chọn xe, giờ đến/lấy xe, SOC hiện tại/mục tiêu,
 /// kiểm tra 4 điều kiện trước khi gửi vào hàng đợi cụm.
 class BookingScreen extends StatefulWidget {
-  const BookingScreen({super.key, this.stationId, this.prefill, this.client});
+  const BookingScreen({
+    super.key,
+    this.stationId,
+    this.prefill,
+    this.client,
+    this.quick = false,
+  });
   final int? stationId;
+
+  /// Mở ở luồng 1 bước "Rời lúc mấy giờ, cần bao nhiêu %": cắm sạc từ slot
+  /// 15 phút kế tiếp, chỉ hỏi giờ rời và mức pin cần.
+  final bool quick;
 
   /// Giá trị điền sẵn khi "Hủy & đặt lại" từ màn kết quả: `vehicle_id`,
   /// `arrival_time`, `departure_time` (ISO 8601), `soc_now`, `soc_target`.
@@ -39,6 +49,7 @@ class _BookingScreenState extends State<BookingScreen> {
   late DateTime _departure;
   double _socNow = 30;
   double _socTarget = 80;
+  late bool _quick = widget.quick;
   bool _loadingData = false;
   bool _loadingStation = false;
   bool _submitting = false;
@@ -214,7 +225,25 @@ class _BookingScreenState extends State<BookingScreen> {
     }
   }
 
+  /// Luồng 1 bước: xe cắm từ slot 15 phút kế tiếp và rời sau [hours] giờ.
+  void _leaveAfter(int hours) => setState(() {
+    _arrival = _horizonStart().add(_slot);
+    _departure = _arrival.add(Duration(hours: hours));
+    _submitError = null;
+  });
+
+  void _setTarget(double target) => setState(() {
+    _socTarget = target;
+    if (_socNow >= target) _socNow = max(0, target - 10);
+  });
+
   Future<void> _submit() async {
+    if (_quick && _arrival.isBefore(_horizonStart())) {
+      // Slot "cắm từ" đã trôi qua khi form còn mở: dời cả khung, giữ độ dài.
+      final parked = _departure.difference(_arrival);
+      _arrival = _horizonStart().add(_slot);
+      _departure = _arrival.add(parked);
+    }
     final timeError = _validateTimes();
     if (timeError != null) {
       setState(() => _submitError = timeError);
@@ -451,6 +480,11 @@ class _BookingScreenState extends State<BookingScreen> {
   };
 
   String get _connector => _vehicle?['connector_type']?.toString() ?? '';
+  String? get _vehicleTypeLabel => switch (_vehicle?['vehicle_type']) {
+    'CAR' => 'Ô tô',
+    'MOTORBIKE' => 'Xe máy',
+    _ => null,
+  };
   double get _batteryKwh => (_vehicle?['battery_kwh'] as num?)?.toDouble() ?? 0;
   double get _maxKw => (_vehicle?['max_kw'] as num?)?.toDouble() ?? 0;
 
@@ -523,6 +557,87 @@ class _BookingScreenState extends State<BookingScreen> {
       }
       _submitError = null;
     });
+  }
+
+  static const _leaveHours = [1, 2, 4, 8];
+  static const _targets = [50, 80, 90, 100];
+
+  /// Luồng 1 bước: "Rời lúc mấy giờ, cần bao nhiêu %". Pin lúc cắm và số kWh
+  /// là ước tính (chưa đọc được pin từ xe), có nhãn trên màn.
+  Widget _quickSection({required String? timeError, required bool socOk}) {
+    final parked = _departure.difference(_arrival);
+    return _Section(
+      label: '2. Rời lúc mấy giờ, cần bao nhiêu %?',
+      children: [
+        MutedText(
+          'Cắm sạc từ ${_dateTimeLabel(_arrival)} (slot 15 phút kế tiếp).',
+          size: 12,
+        ),
+        BoldText('Rời lúc', size: 13),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final hours in _leaveHours)
+              ChoiceChip(
+                key: ValueKey('quick-leave-$hours'),
+                label: Text(
+                  '${formatVietnamTime(_horizonStart().add(_slot).add(Duration(hours: hours)))} (+$hours giờ)',
+                ),
+                selected: parked == Duration(hours: hours),
+                onSelected: (_) => _leaveAfter(hours),
+              ),
+            ActionChip(
+              key: const ValueKey('quick-leave-other'),
+              avatar: const Icon(AppIcons.clock, size: 16),
+              label: const Text('Giờ khác'),
+              onPressed: () => _pick(false),
+            ),
+          ],
+        ),
+        MutedText('Giờ rời: ${_dateTimeLabel(_departure)}', size: 12),
+        if (timeError != null)
+          MutedText(timeError, color: AppColors.red, size: 12),
+        BoldText('Cần sạc tới', size: 13),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final target in _targets)
+              ChoiceChip(
+                key: ValueKey('quick-target-$target'),
+                label: Text('$target%'),
+                selected: _socTarget.round() == target,
+                onSelected: (_) => _setTarget(target.toDouble()),
+              ),
+          ],
+        ),
+        _SocSlider(
+          label: 'Pin lúc cắm (ước tính)',
+          value: _socNow,
+          onChanged: (v) => setState(() => _socNow = v),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.sky100,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            socOk
+                ? 'Cần khoảng ${vnDec(_energy, 1)} kWh (ước tính từ '
+                      '${_socNow.round()}% → ${_socTarget.round()}%, pin '
+                      '${vnDec(_batteryKwh, 1)} kWh). Máy chủ xếp lịch dưới trần '
+                      'trạm/cụm và báo nếu thiếu.'
+                : 'Mức cần sạc phải lớn hơn pin lúc cắm.',
+            style: AppFonts.body(
+              size: 13,
+              color: socOk ? AppColors.ink : AppColors.red,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildOptimizing() {
@@ -658,6 +773,22 @@ class _BookingScreenState extends State<BookingScreen> {
         if (_loadingData || _loadingStation || _submitting)
           const LinearProgressIndicator(minHeight: 3),
         if (_loadError != null) _ErrorBox(_loadError!),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: true, label: Text('Nhanh 1 bước')),
+            ButtonSegment(value: false, label: Text('Chi tiết')),
+          ],
+          selected: {_quick},
+          showSelectedIcon: false,
+          onSelectionChanged: (selection) => setState(() {
+            _quick = selection.first;
+            if (_quick && _arrival.isBefore(_horizonStart().add(_slot))) {
+              final parked = _departure.difference(_arrival);
+              _arrival = _horizonStart().add(_slot);
+              _departure = _arrival.add(parked);
+            }
+          }),
+        ),
         AppCard(
           padding: const EdgeInsets.all(12),
           child: Row(
@@ -737,6 +868,7 @@ class _BookingScreenState extends State<BookingScreen> {
               runSpacing: 6,
               children: [
                 if (_vehicle != null) ...[
+                  if (_vehicleTypeLabel case final type?) Pill.sky(type),
                   Pill.neutral(vehicleName),
                   Pill.neutral(_connector),
                   Pill.neutral('Pin ${vnDec(_batteryKwh, 1)} kWh'),
@@ -760,70 +892,76 @@ class _BookingScreenState extends State<BookingScreen> {
             ),
           ],
         ),
-        _Section(
-          label: '2. Thời gian xe ở trạm',
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _TimeTile(
-                    label: 'Giờ đến (arrival)',
-                    value: _dateTimeLabel(_arrival),
-                    onTap: () => _pick(true),
-                  ),
-                ),
-                const Gap(8),
-                Expanded(
-                  child: _TimeTile(
-                    label: 'Giờ lấy xe (departure)',
-                    value: _dateTimeLabel(_departure),
-                    onTap: () => _pick(false),
-                    error: !timeOk,
-                  ),
-                ),
-              ],
-            ),
-            if (timeError != null)
-              MutedText(timeError, color: AppColors.red, size: 12),
-          ],
-        ),
-        _Section(
-          label: '3. Mức pin',
-          children: [
-            _SocSlider(
-              label: 'Pin hiện tại',
-              value: _socNow,
-              onChanged: (v) => setState(() => _socNow = v),
-            ),
-            _SocSlider(
-              label: 'Pin mục tiêu',
-              value: _socTarget,
-              onChanged: (v) => setState(() => _socTarget = v),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.bg,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        if (_quick) _quickSection(timeError: timeError, socOk: socOk),
+        if (!_quick)
+          _Section(
+            label: '2. Thời gian xe ở trạm',
+            children: [
+              Row(
                 children: [
-                  MutedText('Năng lượng cần nạp', size: 12),
-                  Text(
-                    socOk
-                        ? 'Ước tính (${_socTarget.round()} − ${_socNow.round()})% × ${vnDec(_batteryKwh, 1)} kWh ÷ ${vnDec(_eta, 2)} = ${vnDec(_energy, 2)} kWh'
-                        : 'Pin mục tiêu phải lớn hơn pin hiện tại',
-                    style: AppFonts.numbers(
-                      size: 16,
-                      color: socOk ? AppColors.ink : AppColors.red,
+                  Expanded(
+                    child: _TimeTile(
+                      label: 'Giờ đến (arrival)',
+                      value: _dateTimeLabel(_arrival),
+                      onTap: () => _pick(true),
+                    ),
+                  ),
+                  const Gap(8),
+                  Expanded(
+                    child: _TimeTile(
+                      label: 'Giờ lấy xe (departure)',
+                      value: _dateTimeLabel(_departure),
+                      onTap: () => _pick(false),
+                      error: !timeOk,
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
-        ),
+              if (timeError != null)
+                MutedText(timeError, color: AppColors.red, size: 12),
+            ],
+          ),
+        if (!_quick)
+          _Section(
+            label: '3. Mức pin',
+            children: [
+              _SocSlider(
+                label: 'Pin hiện tại',
+                value: _socNow,
+                onChanged: (v) => setState(() => _socNow = v),
+              ),
+              _SocSlider(
+                label: 'Pin mục tiêu',
+                value: _socTarget,
+                onChanged: (v) => setState(() => _socTarget = v),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.bg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    MutedText('Năng lượng cần nạp', size: 12),
+                    Text(
+                      socOk
+                          ? 'Ước tính (${_socTarget.round()} − ${_socNow.round()})% × ${vnDec(_batteryKwh, 1)} kWh ÷ ${vnDec(_eta, 2)} = ${vnDec(_energy, 2)} kWh'
+                          : 'Pin mục tiêu phải lớn hơn pin hiện tại',
+                      style: AppFonts.numbers(
+                        size: 16,
+                        color: socOk ? AppColors.ink : AppColors.red,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         _Section(
           label: 'Kiểm tra trước khi gửi',
           children: [
