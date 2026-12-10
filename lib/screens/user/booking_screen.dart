@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../data/job_poller.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
@@ -72,20 +73,7 @@ class _BookingScreenState extends State<BookingScreen> {
   int? _pendingJobId;
   String? _jobStatus;
   String? _pollNotice;
-  Timer? _pollTimer;
-  int _pollAttempt = 0;
-  Duration _pollWaited = Duration.zero;
-
-  /// Backoff 0,5 s → 1 s → 2 s → 4 s → 5 s (ticket 10 contract), stopped
-  /// after [_pollBudget] of waiting.
-  static const _pollDelays = [
-    Duration(milliseconds: 500),
-    Duration(seconds: 1),
-    Duration(seconds: 2),
-    Duration(seconds: 4),
-    Duration(seconds: 5),
-  ];
-  static const _pollBudget = Duration(minutes: 2);
+  JobPoller? _poller;
 
   @override
   void initState() {
@@ -98,7 +86,7 @@ class _BookingScreenState extends State<BookingScreen> {
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
+    _poller?.cancel();
     super.dispose();
   }
 
@@ -302,10 +290,8 @@ class _BookingScreenState extends State<BookingScreen> {
         _pendingJobId = jobId;
         _jobStatus = result['status']?.toString();
         _pollNotice = null;
-        _pollAttempt = 0;
-        _pollWaited = Duration.zero;
       });
-      _schedulePoll();
+      _startPolling(jobId);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -358,74 +344,46 @@ class _BookingScreenState extends State<BookingScreen> {
     _selectStation(stationId);
   }
 
-  void _schedulePoll() {
-    if (_pollWaited >= _pollBudget) {
-      _stopPolling(
-        'Máy chủ vẫn đang xếp lịch cho yêu cầu #$_pendingRequestId. '
-        'Bấm gửi lại để theo dõi tiếp (không tạo yêu cầu mới) '
-        'hoặc xem ở mục Phiên sạc.',
-      );
-      return;
-    }
-    final delay = _pollDelays[min(_pollAttempt, _pollDelays.length - 1)];
-    _pollAttempt++;
-    _pollWaited += delay;
-    _pollTimer = Timer(delay, _poll);
-  }
-
-  Future<void> _poll() async {
-    final jobId = _pendingJobId;
-    if (jobId == null) return;
-    try {
-      final job = await _api.getJob(jobId);
-      if (!mounted || _pendingJobId != jobId) return;
-      final status = job['status']?.toString();
-      final error = job['error'];
-      final errorMessage = error is Map ? error['message']?.toString() : null;
-      if (status == 'COMPLETED') {
-        final requestId =
-            (job['request_id'] as num?)?.toInt() ?? _pendingRequestId;
-        _pollTimer?.cancel();
+  void _startPolling(int jobId) {
+    _poller?.cancel();
+    _poller = JobPoller(
+      api: _api,
+      jobId: jobId,
+      onCompleted: (requestId) {
+        if (!mounted) return;
         context.go(
           '/schedule',
-          extra: {'request_id': requestId, 'job_id': jobId},
+          extra: {
+            'request_id': requestId ?? _pendingRequestId,
+            'job_id': jobId,
+          },
         );
-        return;
-      }
-      if (status == 'FAILED' && job['retry_at'] == null) {
-        _stopPolling(
-          '${errorMessage ?? 'Bộ lập lịch không xếp được lịch.'} '
-          'Yêu cầu #$_pendingRequestId vẫn chờ xếp lịch.',
-        );
-        return;
-      }
-      final retryAt = DateTime.tryParse(job['retry_at']?.toString() ?? '');
-      setState(() {
-        _jobStatus = status;
-        _pollNotice = status == 'FAILED'
-            ? '${errorMessage ?? 'Bộ lập lịch tạm lỗi.'}'
-                  '${retryAt == null ? '' : ' Máy chủ sẽ thử lại lúc ${formatVietnamTime(retryAt)}.'}'
-            : null;
-      });
-    } on ApiException catch (error) {
-      if (!mounted || _pendingJobId != jobId) return;
-      if (error.statusCode == 404 || error.statusCode == 403) {
-        _stopPolling(_errorMessage(error));
-        return;
-      }
-      setState(
-        () => _pollNotice =
-            'Chưa đọc được trạng thái, đang thử lại… (${_errorMessage(error)})',
-      );
-    } catch (_) {
-      if (!mounted || _pendingJobId != jobId) return;
-      setState(() => _pollNotice = 'Mất kết nối tới máy chủ, đang thử lại…');
-    }
-    if (mounted && _pendingJobId == jobId) _schedulePoll();
+      },
+      onStopped: (reason, message) {
+        if (!mounted) return;
+        _stopPolling(switch (reason) {
+          JobStop.timedOut =>
+            'Máy chủ vẫn đang xếp lịch cho yêu cầu #$_pendingRequestId. '
+                'Bấm gửi lại để theo dõi tiếp (không tạo yêu cầu mới) '
+                'hoặc xem ở mục Phiên sạc.',
+          JobStop.failed =>
+            '${message ?? 'Bộ lập lịch không xếp được lịch.'} '
+                'Yêu cầu #$_pendingRequestId vẫn chờ xếp lịch.',
+          JobStop.rejected => message ?? 'Không đọc được lượt tối ưu.',
+        });
+      },
+      onProgress: (status, notice) {
+        if (!mounted) return;
+        setState(() {
+          if (status != null) _jobStatus = status;
+          _pollNotice = notice;
+        });
+      },
+    )..start();
   }
 
   void _stopPolling(String message) {
-    _pollTimer?.cancel();
+    _poller?.cancel();
     setState(() {
       _pendingRequestId = null;
       _pendingJobId = null;

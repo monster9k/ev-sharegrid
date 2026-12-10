@@ -11,6 +11,7 @@ import 'screens/user/station_detail_screen.dart';
 import 'screens/user/booking_screen.dart';
 import 'screens/user/schedule_result_screen.dart';
 import 'screens/user/sessions_screen.dart';
+import 'screens/user/walk_in_screen.dart';
 import 'screens/user/notifications_screen.dart';
 import 'screens/user/profile_screen.dart';
 import 'screens/host/host_stations_screen.dart';
@@ -80,6 +81,17 @@ List<RouteBase> _userRoutes(ApiClient client) => [
         bookingResult: state.extra is Map<String, dynamic>
             ? state.extra as Map<String, dynamic>
             : null,
+      ),
+    ),
+  ),
+  GoRoute(
+    path: '/walk-in',
+    pageBuilder: (context, state) => NoTransitionPage(
+      key: state.pageKey,
+      child: WalkInScreen(
+        key: ValueKey(state.uri.toString()),
+        stationId: int.tryParse(state.uri.queryParameters['stationId'] ?? ''),
+        client: client,
       ),
     ),
   ),

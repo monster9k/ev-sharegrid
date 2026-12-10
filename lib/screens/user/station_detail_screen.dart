@@ -204,6 +204,13 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                       label: const Text('Chỉ đường'),
                       onPressed: () => _openDirections(lat, lng),
                     ),
+                  if (active)
+                    TextButton.icon(
+                      icon: const Icon(Icons.qr_code_2_outlined),
+                      label: const Text('Đang ở trạm? Sạc không đặt trước'),
+                      onPressed: () =>
+                          context.go('/walk-in?stationId=${widget.stationId}'),
+                    ),
                 ],
               ),
             ),

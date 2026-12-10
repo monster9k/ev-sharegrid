@@ -236,6 +236,42 @@ class ApiClient extends ChangeNotifier {
     return result;
   }
 
+  /// Charging without booking (`POST /requests/walk-in`): the server sets the
+  /// arrival to now and queues the request at the station. Same 202 +
+  /// `job_id` path and errors as [submitBooking], plus `walk_in` (queue
+  /// state, position, ETA estimate or held port).
+  Future<Map<String, dynamic>> submitWalkIn({
+    required int userId,
+    required int vehicleId,
+    required int stationId,
+    required String departureTime,
+    required double socNow,
+    required double socTarget,
+    required String idempotencyKey,
+  }) async {
+    final token = _accessToken;
+    final result = await postJson(
+      '/api/v1/requests/walk-in',
+      body: {
+        'user_id': userId,
+        'vehicle_id': vehicleId,
+        'station_id': stationId,
+        'departure_time': departureTime,
+        'soc_now': socNow,
+        'soc_target': socTarget,
+        'idempotency_key': idempotencyKey,
+      },
+    );
+    if (token != null && token == _accessToken) {
+      _lastBooking = Map.unmodifiable(result);
+    }
+    return result;
+  }
+
+  /// Current virtual-queue state of an own walk-in request.
+  Future<Map<String, dynamic>> getWalkIn(int requestId) =>
+      getJson('/api/v1/requests/$requestId/walk-in');
+
   /// Optimization job status (`GET /jobs/{id}`), following a superseded job
   /// to the current one.
   Future<Map<String, dynamic>> getJob(int jobId) =>
