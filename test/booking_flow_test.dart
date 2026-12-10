@@ -14,9 +14,42 @@ typedef _Reply = (int, Object);
 
 /// Backend giả cho luồng đặt lịch 202 + `GET /jobs/{id}` (ticket 10, 13, 25).
 class _Backend {
-  _Backend({List<_Reply>? bookingReplies, List<_Reply>? jobReplies})
-    : bookingReplies = bookingReplies ?? [],
-      jobReplies = jobReplies ?? [];
+  _Backend({
+    List<_Reply>? bookingReplies,
+    List<_Reply>? jobReplies,
+    this.vehicles = const [_car],
+  }) : bookingReplies = bookingReplies ?? [],
+       jobReplies = jobReplies ?? [];
+
+  static const _car = {
+    'vehicle_id': 9,
+    'is_default': true,
+    'nickname': 'Xe đi làm',
+    'plate_number': '43A-123.45',
+    'brand': 'VinFast',
+    'model_name': 'VF 5 Plus',
+    'connector_type': 'CCS2',
+    'battery_kwh': 37.23,
+    'max_kw': 50.0,
+    'default_soc_target': 80,
+  };
+
+  static const motorbike = {
+    'vehicle_id': 20,
+    'is_default': true,
+    'nickname': 'Xe máy đi học',
+    'plate_number': '43-B1 123.45',
+    'brand': 'VinFast',
+    'model_name': 'Feliz S',
+    'vehicle_type': 'MOTORBIKE',
+    'connector_type': 'AC_HOME',
+    'battery_kwh': 3.5,
+    'max_kw': 1.2,
+    'default_soc_target': 100,
+  };
+
+  /// Xe của tài khoản trong `GET /auth/me`.
+  final List<Map<String, Object>> vehicles;
 
   /// Lần lượt trả cho mỗi `POST /requests`; hết thì lặp lại phần tử cuối.
   final List<_Reply> bookingReplies;
@@ -43,24 +76,7 @@ class _Backend {
         ),
         ('GET', '/api/v1/auth/me') => (
           200,
-          {
-            'user_id': 3,
-            'role': 'USER',
-            'vehicles': [
-              {
-                'vehicle_id': 9,
-                'is_default': true,
-                'nickname': 'Xe đi làm',
-                'plate_number': '43A-123.45',
-                'brand': 'VinFast',
-                'model_name': 'VF 5 Plus',
-                'connector_type': 'CCS2',
-                'battery_kwh': 37.23,
-                'max_kw': 50.0,
-                'default_soc_target': 80,
-              },
-            ],
-          },
+          {'user_id': 3, 'role': 'USER', 'vehicles': vehicles},
         ),
         ('GET', '/api/v1/stations') => (
           200,
@@ -92,6 +108,12 @@ class _Backend {
                   'port_id': 1,
                   'port_code': 'P1',
                   'connector_type': 'CCS2',
+                  'status': 'ACTIVE',
+                },
+                {
+                  'port_id': 2,
+                  'port_code': 'P2',
+                  'connector_type': 'AC_HOME',
                   'status': 'ACTIVE',
                 },
               ],
@@ -146,13 +168,17 @@ String _vietnamIso(DateTime instant) {
       'T${two(local.hour)}:${two(local.minute)}:00+07:00';
 }
 
-Future<_Backend> _openBooking(WidgetTester tester, _Backend backend) async {
+Future<_Backend> _openBooking(
+  WidgetTester tester,
+  _Backend backend, {
+  String location = '/booking',
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(430, 2400);
   addTearDown(tester.view.reset);
   await backend.api.login(email: 'user@example.test', password: 'fixture');
   await tester.pumpWidget(
-    EvShareGridApp(initialLocation: '/booking', api: backend.api),
+    EvShareGridApp(initialLocation: location, api: backend.api),
   );
   await tester.pumpAndSettle();
   return backend;
@@ -160,8 +186,77 @@ Future<_Backend> _openBooking(WidgetTester tester, _Backend backend) async {
 
 Finder get _sendButton => find.text('Gửi yêu cầu & Xếp lịch');
 
+Future<_Backend> _openQuick(WidgetTester tester, _Backend backend) =>
+    _openBooking(tester, backend, location: '/booking?stationId=10&mode=quick');
+
+/// Trên form 1 bước đã mở: rời sau 4 giờ, cần 90%, gửi; trả payload
+/// `POST /requests`.
+Future<Map<String, dynamic>> _sendQuick(
+  WidgetTester tester,
+  _Backend backend,
+) async {
+  await tester.tap(find.byKey(const ValueKey('quick-leave-4')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('quick-target-90')));
+  await tester.pumpAndSettle();
+  final sentAfter = DateTime.now().toUtc();
+  await tester.tap(_sendButton);
+  await tester.pump();
+  await tester.pump();
+  expect(backend.bookings, hasLength(1));
+  expect(find.text('Đang tối ưu lịch'), findsOneWidget);
+  final body = backend.bookings.single;
+  final arrival = DateTime.parse(body['arrival_time'] as String);
+  final departure = DateTime.parse(body['departure_time'] as String);
+  // Cắm từ slot 15 phút kế tiếp, rời sau đúng 4 giờ.
+  expect(arrival.minute % 15, 0);
+  expect(arrival.isAfter(sentAfter), isTrue);
+  expect(
+    arrival.difference(sentAfter),
+    lessThanOrEqualTo(const Duration(minutes: 15)),
+  );
+  expect(departure.difference(arrival), const Duration(hours: 4));
+  return body;
+}
+
 void main() {
   setUpAll(() => AppFonts.enabled = false);
+
+  group('luồng 1 bước "rời lúc mấy giờ, cần bao nhiêu %"', () {
+    testWidgets('ô tô: gửi payload đúng qua cùng đường gửi và polling', (
+      tester,
+    ) async {
+      final backend = _Backend(
+        bookingReplies: [_Backend.accepted],
+        jobReplies: [(200, _job('QUEUED'))],
+      );
+      await _openQuick(tester, backend);
+      final body = await _sendQuick(tester, backend);
+
+      expect(body['user_id'], 3);
+      expect(body['vehicle_id'], 9);
+      expect(body['station_id'], 10);
+      expect(body['soc_target'], 90);
+      expect(body['soc_now'], 30);
+      expect(body['idempotency_key'], isNotEmpty);
+    });
+
+    testWidgets('xe máy: dùng xe máy mặc định, nhãn ước tính', (tester) async {
+      final backend = _Backend(
+        bookingReplies: [_Backend.accepted],
+        jobReplies: [(200, _job('QUEUED'))],
+        vehicles: [_Backend.motorbike],
+      );
+      await _openQuick(tester, backend);
+      expect(find.text('Xe máy'), findsWidgets);
+      expect(find.textContaining('ước tính'), findsWidgets);
+
+      final body = await _sendQuick(tester, backend);
+      expect(body['vehicle_id'], 20);
+      expect(body['station_id'], 10);
+      expect(body['soc_target'], 90);
+    });
+  });
 
   testWidgets('bấm gửi lại sau lỗi máy chủ dùng cùng idempotency_key', (
     tester,

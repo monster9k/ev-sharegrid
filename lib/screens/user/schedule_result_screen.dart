@@ -34,6 +34,10 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
   String? _error;
   String? _actionError;
   String? _confirmedStatus;
+
+  /// `committed_kwh`/`commit_until` from `POST /confirm` (ticket 16), shown
+  /// at once without reloading the schedule.
+  Map<String, dynamic> _commitment = const {};
   int? _latestRequestId;
 
   int? get _requestId {
@@ -85,6 +89,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
         setState(() {
           _schedule = schedule;
           _confirmedStatus = null;
+          _commitment = const {};
         });
       }
     } catch (error) {
@@ -115,6 +120,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
       ...result,
       if (summary is Map) ...Map<String, dynamic>.from(summary),
       ...root,
+      ..._commitment,
     };
   }
 
@@ -274,7 +280,13 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
       if (confirm) {
         final result = await _api.confirmRequest(id);
         if (!mounted) return;
-        setState(() => _confirmedStatus = result['status'] as String?);
+        setState(() {
+          _confirmedStatus = result['status'] as String?;
+          _commitment = {
+            for (final key in ['committed_kwh', 'commit_until'])
+              if (result[key] != null) key: result[key],
+          };
+        });
       } else {
         await _api.cancelRequest(id);
       }
@@ -609,6 +621,16 @@ class _SummaryCard extends StatelessWidget {
 
   double? _number(String key) => (summary[key] as num?)?.toDouble();
 
+  /// 8 → "8", 6.5 → "6,5", 8.75 → "8,75".
+  static String _kwh(double value) => vnDec(
+    value,
+    value % 1 == 0
+        ? 0
+        : (value * 10) % 1 == 0
+        ? 1
+        : 2,
+  );
+
   String? get _socLine {
     final soc = _number('expected_soc');
     final departure = DateTime.tryParse(
@@ -640,6 +662,9 @@ class _SummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cost = _number('estimated_cost_vnd');
     final committed = _number('committed_kwh');
+    final commitUntil = DateTime.tryParse(
+      summary['commit_until']?.toString() ?? '',
+    );
     final lines = <(IconData, String)>[
       if (_socLine case final line?) (Icons.battery_charging_full, line),
       if (cost != null)
@@ -648,7 +673,8 @@ class _SummaryCard extends StatelessWidget {
       if (committed != null)
         (
           Icons.verified_outlined,
-          'Cam kết cấp ${vnDec(committed, committed % 1 == 0 ? 0 : 1)} kWh trước giờ rời',
+          'Cam kết cấp ${_kwh(committed)} kWh trước '
+              '${commitUntil == null ? 'giờ rời' : formatVietnamTime(commitUntil)}',
         ),
     ];
     if (lines.isEmpty) return const SizedBox.shrink();
