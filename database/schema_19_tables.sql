@@ -307,3 +307,14 @@ CREATE TABLE outbox_event (
     attempts INT DEFAULT 0,
     status VARCHAR(20) DEFAULT 'PENDING'
 );
+
+-- Index truy vấn nóng (EV-T09; migration 041_hot_indexes.sql cho volume cũ).
+CREATE INDEX idx_charging_station_cluster_status ON charging_station (cluster_id, status);
+CREATE INDEX idx_charging_request_cluster_status ON charging_request (cluster_id, status);
+CREATE INDEX idx_charging_request_vehicle_arrival ON charging_request (vehicle_id, arrival_time);
+CREATE INDEX idx_charging_request_user ON charging_request (user_id);
+CREATE INDEX idx_run_request_request ON run_request (request_id);
+CREATE INDEX idx_schedule_request_slot ON schedule (request_id, slot_start);
+CREATE INDEX idx_schedule_run ON schedule (run_id);
+CREATE INDEX idx_charging_session_request ON charging_session (request_id);
+CREATE INDEX idx_notification_user_created ON notification (user_id, created_at DESC);

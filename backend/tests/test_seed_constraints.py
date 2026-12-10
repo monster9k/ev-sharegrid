@@ -3,6 +3,7 @@
 Seed chạy bằng script thật (scripts/import_catalog.py) trên database sạch của harness.
 """
 
+import csv
 import math
 import shutil
 from datetime import datetime, timedelta
@@ -14,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg2 import errors
 from psycopg2.extensions import parse_dsn
+from psycopg2.extras import execute_values
 
 from backend import ai_contract
 from backend.auth import AuthUser, get_current_user
@@ -423,3 +425,128 @@ def test_archived_default_vehicle_does_not_block_a_new_default(catalog_ids, db_c
         "VALUES (%s, %s, '43A-000.02', TRUE)",
         (user_id, model_id),
     ) is None
+
+
+# --- Index nóng (EV-T09) --------------------------------------------------------------------
+
+HOT_INDEXES = {
+    "charging_request": {
+        "idx_charging_request_cluster_status",
+        "idx_charging_request_vehicle_arrival",
+        "idx_charging_request_user",
+    },
+    "schedule": {"idx_schedule_request_slot", "idx_schedule_run"},
+    "run_request": {"idx_run_request_request"},
+    "charging_station": {"idx_charging_station_cluster_status"},
+    "charging_session": {"idx_charging_session_request"},
+    "notification": {"idx_notification_user_created"},
+}
+
+
+def test_hot_indexes_exist(db_conn):
+    rows = _rows(db_conn, "SELECT tablename, indexname FROM pg_indexes WHERE schemaname = 'public'")
+    present = {(r["tablename"], r["indexname"]) for r in rows}
+
+    expected = {(table, index) for table, names in HOT_INDEXES.items() for index in names}
+    assert expected - present == set()
+
+
+def _load_scenario_10000(db_conn):
+    """Nạp data/scenario_10000_requests.csv vào charging_request + lịch/kết quả một run.
+
+    user/vehicle của file là 100k tài khoản giả lập không có trong seed catalog, nên mọi dòng
+    gắn với USER/xe demo; cụm, trạm, giờ, trạng thái giữ nguyên theo file.
+    """
+    with open(ROOT / "data" / "scenario_10000_requests.csv", encoding="utf-8") as handle:
+        scenario = list(csv.DictReader(handle))
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT user_id, vehicle_id FROM vehicle ORDER BY vehicle_id LIMIT 1")
+        user_id, vehicle_id = cursor.fetchone()
+        cursor.execute(
+            "INSERT INTO simulation_scenario (name, active_requests) "
+            "VALUES ('Kịch bản 10000 requests', 10000) RETURNING scenario_id"
+        )
+        scenario_id = cursor.fetchone()[0]
+        execute_values(
+            cursor,
+            """
+            INSERT INTO charging_request (
+                user_id, vehicle_id, cluster_id, station_id, scenario_id, arrival_time,
+                departure_time, soc_now, soc_target, battery_kwh_snapshot, max_kw_snapshot,
+                energy_needed_kwh, status
+            ) VALUES %s
+            """,
+            [
+                (
+                    user_id, vehicle_id, int(r["cluster_id"]), int(r["station_id"]), scenario_id,
+                    r["arrival_time"], r["departure_time"], r["soc_now"], r["soc_target"],
+                    r["battery_kwh_snapshot"], r["max_kw_snapshot"], r["energy_needed_kwh"],
+                    r["status"],
+                )
+                for r in scenario
+            ],
+            page_size=1000,
+        )
+        cursor.execute(
+            "INSERT INTO optimization_run (algorithm, status, solve_ms, n_requests) "
+            "VALUES ('LLF', 'FEASIBLE', 1, 10000) RETURNING run_id"
+        )
+        run_id = cursor.fetchone()[0]
+        cursor.execute(
+            """
+            INSERT INTO run_request (run_id, request_id, allocated_kwh, expected_soc, estimated_cost_vnd)
+            SELECT %s, request_id, energy_needed_kwh, soc_target, 0 FROM charging_request
+            """,
+            (run_id,),
+        )
+        cursor.execute(
+            """
+            INSERT INTO schedule (run_id, request_id, slot_start, power_kw)
+            SELECT %s, cr.request_id, cr.arrival_time + slot * INTERVAL '15 minutes', 7
+            FROM charging_request cr CROSS JOIN generate_series(0, 3) AS slot
+            """,
+            (run_id,),
+        )
+        cursor.execute("SELECT max(request_id) FROM charging_request")
+        request_id = cursor.fetchone()[0]
+    db_conn.commit()
+    with db_conn.cursor() as cursor:
+        cursor.execute("ANALYZE charging_request, run_request, schedule")
+    db_conn.commit()
+    return request_id
+
+
+def _plan_indexes(db_conn, query, params):
+    """Tên các index xuất hiện trong kế hoạch EXPLAIN của câu truy vấn."""
+    with db_conn.cursor() as cursor:
+        cursor.execute("EXPLAIN (FORMAT JSON) " + query, params)
+        plan = cursor.fetchone()[0]
+    db_conn.rollback()
+    found, stack = set(), [plan[0]["Plan"]]
+    while stack:
+        node = stack.pop()
+        if "Index Name" in node:
+            found.add(node["Index Name"])
+        stack.extend(node.get("Plans", []))
+    return found
+
+
+def test_scenario_10000_queries_use_hot_indexes(seeded_db, db_conn):
+    request_id = _load_scenario_10000(db_conn)
+
+    # GET /requests/{id}/schedule: lịch đang hiệu lực + kết quả run của một request.
+    assert "idx_schedule_request_slot" in _plan_indexes(
+        db_conn,
+        "SELECT * FROM schedule WHERE request_id = %s AND is_active ORDER BY slot_start",
+        (request_id,),
+    )
+    assert "idx_run_request_request" in _plan_indexes(
+        db_conn, "SELECT * FROM run_request WHERE request_id = %s", (request_id,)
+    )
+    # Pool của cụm theo trạng thái (sweeper / giám sát): request đã xếp hoặc đang sạc.
+    assert "idx_charging_request_cluster_status" in _plan_indexes(
+        db_conn,
+        "SELECT request_id FROM charging_request "
+        "WHERE cluster_id = %s AND status IN ('SCHEDULED', 'CONFIRMED', 'CHARGING')",
+        (2,),
+    )
