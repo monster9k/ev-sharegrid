@@ -35,11 +35,14 @@ if (-not $project) {
 $services = @()
 if ($Target -ne 'ai') { $services += 'backend-tests' }
 if ($Target -ne 'backend') { $services += 'ai-tests' }
+# backend-tests gọi AI Engine thật (service ai-engine) cho 9 case kiểm chứng.
+$build = $services
+if ($Target -ne 'ai') { $build += 'ai-engine' }
 
 $compose = @('compose', '-p', $project, '-f', 'docker-compose.test.yml')
 $status = 0
 try {
-    & docker @compose build @services
+    & docker @compose build @build
     if ($LASTEXITCODE -ne 0) {
         $status = 1
     }

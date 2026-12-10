@@ -38,9 +38,12 @@ trap cleanup EXIT INT TERM
 services=""
 [ "$target" != ai ] && services="$services backend-tests"
 [ "$target" != backend ] && services="$services ai-tests"
+# backend-tests gọi AI Engine thật (service ai-engine) cho 9 case kiểm chứng.
+build=$services
+[ "$target" != ai ] && build="$build ai-engine"
 
 # shellcheck disable=SC2086
-compose build $services || exit 1
+compose build $build || exit 1
 
 status=0
 for service in $services; do

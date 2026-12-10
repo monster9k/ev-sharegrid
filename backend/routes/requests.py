@@ -750,14 +750,11 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
     first_slot = slot_rows[0]["slot_start"]
     last_slot_end = slot_rows[-1]["slot_start"] + SLOT_DURATION
     arrival = request_row.get("arrival_time") or first_slot
-    reference_kw = min(
-        float(slot_rows[0].get("port_max_kw") or 0.0),
-        float(request_row.get("max_kw_snapshot") or 0.0),
+    reference_kw = tariff_book.charge_now_power(
+        slot_rows[0].get("port_max_kw"), request_row.get("max_kw_snapshot"),
     )
     delivered_kwh = max(0.0, delivered_kwh)
-    reference_end = arrival
-    if reference_kw > 0:
-        reference_end = arrival + timedelta(hours=delivered_kwh / reference_kw)
+    reference_end = tariff_book.charge_now_end(arrival, reference_kw, delivered_kwh)
     intervals = tariff_book.timeline(
         cursor,
         cluster_id,
@@ -792,14 +789,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
             "version": int(row["version"]),
         })
 
-    if reference_kw <= 0:
-        return slots, total_cost, None
-    reference_cost = 0.0
-    for interval in intervals:
-        overlap_start, overlap_end = max(arrival, interval.start), min(reference_end, interval.end)
-        if overlap_start < overlap_end:
-            hours = (overlap_end - overlap_start).total_seconds() / 3600.0
-            reference_cost += reference_kw * hours * interval.price_vnd_kwh
+    reference_cost = tariff_book.charge_now_cost(intervals, arrival, reference_kw, delivered_kwh)
     return slots, total_cost, reference_cost
 
 
