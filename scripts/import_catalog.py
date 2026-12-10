@@ -21,6 +21,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from backend.migrations import sync_id_sequences  # noqa: E402
+from scripts.demo_seed import seed_demo_catalog  # noqa: E402
 
 # Bảng nạp ID tường minh -> cột khóa; sequence phải được đẩy lên sau seed.
 SEEDED_ID_KEYS = {
@@ -530,6 +531,8 @@ def seed_postgres_database(df_models, df_stations, df_ports, df_tariff):
 
         seed_tariffs(cur, df_tariff)
         sync_id_sequences(cur, SEEDED_ID_KEYS)
+        # DEMO_SEED (SIMULATED) sau khi đẩy sequence: dòng demo lấy ID mới, không đụng ID khảo sát.
+        seed_demo_catalog(cur, demo_ids.get("USER"))
 
         conn.commit()
     except Exception as e:
