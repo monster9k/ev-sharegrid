@@ -203,7 +203,7 @@ def scheduled_delivery(
         if price is None:
             if timeline is None:
                 timeline = tariff_book.timeline(cursor, request["cluster_id"], lower, until + SLOT)
-            price = Decimal(str(tariff_book.find(timeline, row["slot_start"]).price_vnd_kwh))
+            price = tariff_book.find(timeline, row["slot_start"]).price_vnd_kwh
         energy += kwh
         cost += kwh * Decimal(price)
     return energy, cost

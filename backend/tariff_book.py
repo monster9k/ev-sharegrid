@@ -24,8 +24,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from backend.money import dec, money
 
 
 DAY_TYPES = ("MON_SAT", "SUNDAY", "HOLIDAY", "WEEKDAY", "WEEKEND")
@@ -43,7 +46,7 @@ class TariffInterval:
     start: datetime
     end: datetime
     band: str | None
-    price_vnd_kwh: float
+    price_vnd_kwh: Decimal
     tariff_id: int | None = None
 
     def contains(self, instant: datetime) -> bool:
@@ -144,7 +147,7 @@ def timeline(
                     start=clipped_start,
                     end=clipped_end,
                     band=row.get("band"),
-                    price_vnd_kwh=float(row["price_vnd_kwh"]),
+                    price_vnd_kwh=dec(row["price_vnd_kwh"]),
                     tariff_id=row.get("tariff_id"),
                 ))
         day += timedelta(days=1)
@@ -184,22 +187,26 @@ def charge_now_end(arrival: datetime, power_kw: float, energy_kwh: float) -> dat
     return arrival + timedelta(hours=max(0.0, energy_kwh) / power_kw)
 
 
+_MICROS_PER_HOUR = Decimal(3_600_000_000)
+
+
 def charge_now_cost(
     intervals: Iterable[TariffInterval], arrival: datetime, power_kw: float, energy_kwh: float,
-) -> float | None:
-    """Tiền điện mốc "Sạc ngay" (reference_cost_vnd): sạc liên tục từ ``arrival`` với
-    ``power_kw`` tới khi đủ ``energy_kwh``, tính theo timeline đã nạp (phải phủ tới
-    ``charge_now_end``). Không có công suất → ``None`` (không có mốc so sánh)."""
+) -> Decimal | None:
+    """Tiền điện mốc "Sạc ngay" (reference_cost_vnd, Decimal làm tròn 0,01 đồng): sạc liên tục
+    từ ``arrival`` với ``power_kw`` tới khi đủ ``energy_kwh``, tính theo timeline đã nạp (phải
+    phủ tới ``charge_now_end``). Không có công suất → ``None`` (không có mốc so sánh)."""
     if power_kw <= 0:
         return None
     end = charge_now_end(arrival, power_kw, energy_kwh)
-    cost = 0.0
+    power = dec(power_kw)
+    cost = Decimal(0)
     for interval in intervals:
         overlap_start, overlap_end = max(arrival, interval.start), min(end, interval.end)
         if overlap_start < overlap_end:
-            hours = (overlap_end - overlap_start).total_seconds() / 3600.0
-            cost += power_kw * hours * interval.price_vnd_kwh
-    return cost
+            micros = (overlap_end - overlap_start) // timedelta(microseconds=1)
+            cost += power * Decimal(micros) / _MICROS_PER_HOUR * interval.price_vnd_kwh
+    return money(cost)
 
 
 def price_at(cursor: Any, cluster_id: int, instant: datetime, *, tz: tzinfo = VN_TZ) -> TariffInterval:

@@ -21,9 +21,11 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from backend import tariff_book
+from backend.money import dec, money
 from backend.tariff_book import VN_TZ
 
 
@@ -115,14 +117,14 @@ def _done_requests(cursor: Any, station_id: int, start: datetime, end: datetime)
 
 def _costs(cursor: Any, cluster_id: int, done: list[dict[str, Any]]) -> dict[str, Any]:
     """Tiền theo lịch (phiên) và mốc "Sạc ngay" cho cùng lượng điện đã nạp."""
-    scheduled = charge_now = savings = 0.0
+    scheduled = charge_now = savings = Decimal(0)
     without_reference = 0
     plans = []
     for row in done:
         # Mốc "Sạc ngay" như lịch request: công suất min(cổng đầu tiên của lịch, xe); không có lịch → không có mốc.
         power = tariff_book.charge_now_power(row["port_max_kw"], row["max_kw_snapshot"])
         energy = float(row["energy_kwh"])
-        scheduled += float(row["cost_vnd"])
+        scheduled += dec(row["cost_vnd"])
         plans.append((row, power, energy))
     priced = [plan for plan in plans if plan[1] > 0]
     intervals: list[tariff_book.TariffInterval] = []
@@ -139,11 +141,11 @@ def _costs(cursor: Any, cluster_id: int, done: list[dict[str, Any]]) -> dict[str
             without_reference += 1
             continue
         charge_now += reference
-        savings += reference - float(row["cost_vnd"])
+        savings += reference - dec(row["cost_vnd"])
     return {
-        "scheduled_cost_vnd": round(scheduled, 2),
-        "charge_now_cost_vnd": round(charge_now, 2),
-        "savings_vnd": round(savings, 2),
+        "scheduled_cost_vnd": float(money(scheduled)),
+        "charge_now_cost_vnd": float(money(charge_now)),
+        "savings_vnd": float(money(savings)),
         "requests_without_reference": without_reference,
         "method": (
             "Tiền theo lịch = Σ tiền điện các phiên DONE; Sạc ngay = sạc liên tục từ giờ đến với "

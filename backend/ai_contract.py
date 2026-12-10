@@ -396,7 +396,7 @@ def build_cluster_snapshot(
         {
             "start_time": interval.start.isoformat(timespec="seconds"),
             "end_time": interval.end.isoformat(timespec="seconds"),
-            "price_vnd_kwh": interval.price_vnd_kwh,
+            "price_vnd_kwh": float(interval.price_vnd_kwh),
         }
         for interval in tariff_book.timeline(cursor, cluster_id, now, horizon_end, tz=tz)
     ]

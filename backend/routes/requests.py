@@ -17,6 +17,7 @@ try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
     from backend.errors import api_error
+    from backend.money import dec as money_dec, money, to_json
     from backend import commitment, tariff_book
     from backend.ai_contract import optimization_horizon
     from backend.booking_validation import check_booking
@@ -26,6 +27,7 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
     from errors import api_error
+    from money import dec as money_dec, money, to_json
     import commitment
     import tariff_book
     from ai_contract import optimization_horizon
@@ -36,6 +38,7 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 SLOT_DURATION = timedelta(minutes=15)
+SLOT_HOURS = Decimal("0.25")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -130,12 +133,12 @@ def get_tariffs(
             "start_time": f"{hour:02d}:00",
             "end_time": f"{hour + 1:02d}:00",
             "tariff_tier": sample.band,
-            "vnd_per_kwh": sample.price_vnd_kwh,
+            "vnd_per_kwh": float(sample.price_vnd_kwh),
         })
     rates: dict[str, float] = {}
     for interval in intervals:
         if interval.band is not None:
-            rates.setdefault(interval.band, interval.price_vnd_kwh)
+            rates.setdefault(interval.band, float(interval.price_vnd_kwh))
     return {
         "status": "success",
         "cluster_id": cluster_id,
@@ -148,7 +151,7 @@ def get_tariffs(
                 "start_time": interval.start.isoformat(),
                 "end_time": interval.end.isoformat(),
                 "tariff_tier": interval.band,
-                "vnd_per_kwh": interval.price_vnd_kwh,
+                "vnd_per_kwh": float(interval.price_vnd_kwh),
             }
             for interval in intervals
         ],
@@ -214,7 +217,7 @@ def _add_current_price(cursor, stations: list[dict], now: datetime) -> None:
             station["current_price_vnd"] = float(override)
             station["current_tariff_tier"] = None
         else:
-            station["current_price_vnd"] = None if interval is None else interval.price_vnd_kwh
+            station["current_price_vnd"] = None if interval is None else float(interval.price_vnd_kwh)
             station["current_tariff_tier"] = None if interval is None else interval.band
         for name in ("port_count", "active_ports", "free_ports"):
             if name in station:
@@ -739,7 +742,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
     Không có slot → không có mốc (``None``).
     """
     if not slot_rows:
-        return [], 0.0, None
+        return [], Decimal(0), None
     cluster_id = int(request_row["cluster_id"])
     first_slot = slot_rows[0]["slot_start"]
     last_slot_end = slot_rows[-1]["slot_start"] + SLOT_DURATION
@@ -757,29 +760,28 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
     )
 
     slots = []
-    total_cost = 0.0
+    total_cost = Decimal(0)
     now = datetime.now(VN_TZ)
     for row in slot_rows:
         slot_start = row["slot_start"].astimezone(VN_TZ)
-        power_kw = float(row["power_kw"])
-        energy_kwh = round(power_kw * 0.25, 4)
+        energy = money_dec(row["power_kw"]) * SLOT_HOURS
         price = tariff_book.find(intervals, slot_start)
         unit_price = price.price_vnd_kwh
         # Slot đã qua/đang chạy tính theo đơn giá chốt khi commit; slot tương lai theo giá hiện hành.
         if slot_start < now and row.get("unit_price_vnd") is not None:
-            unit_price = float(row["unit_price_vnd"])
-        slot_cost = round(energy_kwh * unit_price, 2)
+            unit_price = money_dec(row["unit_price_vnd"])
+        slot_cost = money(energy * unit_price)
         total_cost += slot_cost
         slots.append({
             "slot_start": slot_start.isoformat(),
             "slot_end": (slot_start + SLOT_DURATION).isoformat(),
             "port_id": int(row["port_id"]),
             "port_code": row.get("port_code"),
-            "power_kw": power_kw,
-            "energy_kwh": energy_kwh,
+            "power_kw": float(row["power_kw"]),
+            "energy_kwh": round(float(energy), 4),
             "tariff_tier": price.band,
-            "unit_price_vnd": unit_price,
-            "slot_cost_vnd": slot_cost,
+            "unit_price_vnd": float(unit_price),
+            "slot_cost_vnd": float(slot_cost),
             "version": int(row["version"]),
         })
 
@@ -868,17 +870,14 @@ def get_request_schedule(
                     delivered = max(0.0, energy_needed - shortfall)
                     expected_soc = min(100.0, soc_now + (delivered / battery_kwh) * 100.0)
 
-            estimated_cost_vnd = total_slot_cost
-            if estimated_cost_vnd == 0.0 and first.get("estimated_cost_vnd") is not None:
-                estimated_cost_vnd = float(first["estimated_cost_vnd"])
-
-            reference_cost_vnd = None if reference_cost is None else round(reference_cost, 2)
-            savings_vnd = (
-                None if reference_cost_vnd is None
-                else round(reference_cost_vnd - round(estimated_cost_vnd, 2), 2)
-            )
+            estimated_cost = money(total_slot_cost)
+            if estimated_cost == 0 and first.get("estimated_cost_vnd") is not None:
+                estimated_cost = money(first["estimated_cost_vnd"])
+            estimated_cost_vnd = float(estimated_cost)
+            reference_cost_vnd = to_json(reference_cost)
+            savings_vnd = None if reference_cost is None else float(reference_cost - estimated_cost)
             summary = {
-                "estimated_cost_vnd": round(estimated_cost_vnd, 2),
+                "estimated_cost_vnd": estimated_cost_vnd,
                 "reference_cost_vnd": reference_cost_vnd,
                 "savings_vnd": savings_vnd,
                 "fulfillment_pct": round(fulfillment_pct, 1),
@@ -900,7 +899,7 @@ def get_request_schedule(
                 "slot_minutes": 15,
                 "energy_needed_kwh": energy_needed,
                 "shortfall_kwh": shortfall,
-                "estimated_cost_vnd": round(estimated_cost_vnd, 2),
+                "estimated_cost_vnd": estimated_cost_vnd,
                 "reference_cost_vnd": reference_cost_vnd,
                 "savings_vnd": savings_vnd,
                 "fulfillment_pct": round(fulfillment_pct, 1),
