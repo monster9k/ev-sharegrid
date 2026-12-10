@@ -115,7 +115,7 @@ List<RouteBase> _webRoutes(ApiClient client) => [
   _page('/admin/clusters', () => AdminClustersScreen(client: client)),
   _page('/admin/review', () => AdminReviewScreen(client: client)),
   _page('/admin/tariff', () => AdminTariffScreen(client: client)),
-  _page('/admin/solver', () => const AdminSolverScreen()),
+  _page('/admin/solver', () => AdminSolverScreen(client: client)),
   _page('/admin/benchmark', () => AdminBenchmarkScreen(client: client)),
   _page('/admin/forecast', () => AdminForecastScreen(client: client)),
 ];
