@@ -302,9 +302,9 @@ def replace_cluster_tariffs(
 ):
     """Thay biểu giá của cụm từ ``valid_from`` (mặc định hôm nay) mà không xóa lịch sử.
 
-    Mọi dòng còn hiệu lực tới ``valid_from`` trở đi được đóng ``valid_to = valid_from − 1``.
-    Dòng tạo cùng ngày (sửa lần hai trong ngày) vì thế có ``valid_to < valid_from``: vẫn
-    còn trong DB để truy vết nhưng không bao giờ được TariffBook chọn.
+    Dòng đã có hiệu lực trước ``valid_from`` được đóng ``valid_to = valid_from − 1`` (giữ
+    lịch sử). Dòng có ``valid_from`` từ ngày đó trở đi (sửa lần hai trong ngày, bộ tương lai
+    chưa từng áp dụng) bị xóa và thay bằng bộ mới.
     """
     today = datetime.now(VN_TZ).date()
     valid_from = body.valid_from or today
@@ -323,6 +323,13 @@ def replace_cluster_tariffs(
                 cursor.execute("SELECT cluster_id FROM grid_cluster WHERE cluster_id = %s FOR UPDATE", (cluster_id,))
                 if cursor.fetchone() is None:
                     raise HTTPException(status_code=404, detail="Grid cluster not found")
+                # Bộ có valid_from >= ngày hiệu lực mới (sửa lần hai cùng ngày, hoặc bộ
+                # tương lai) bị thay hẳn: đóng nó sẽ để lại hàng valid_to < valid_from.
+                cursor.execute(
+                    "DELETE FROM tariff_window WHERE cluster_id = %s AND valid_from >= %s::date",
+                    (cluster_id, valid_from),
+                )
+                replaced = cursor.rowcount
                 cursor.execute(
                     """
                     UPDATE tariff_window SET valid_to = %s::date - 1
@@ -357,6 +364,7 @@ def replace_cluster_tariffs(
         "count": len(body.tariffs),
         "valid_from": valid_from.isoformat(),
         "closed_rows": closed,
+        "replaced_rows": replaced,
         "optimization_status": run.status.value,
     }
 

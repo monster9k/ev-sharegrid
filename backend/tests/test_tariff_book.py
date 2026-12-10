@@ -291,7 +291,7 @@ def tariff_rows(db_conn, cluster_id):
     return rows
 
 
-def test_admin_put_keeps_old_rows_with_valid_to_and_same_day_edits_take_effect(db_conn, admin_put):
+def test_admin_put_closes_older_rows_and_a_same_day_edit_replaces_the_first(db_conn, admin_put):
     today = datetime.now(TZ).date()
     with db_conn.cursor() as cursor:
         cluster_id = add_cluster(cursor)
@@ -304,15 +304,43 @@ def test_admin_put_keeps_old_rows_with_valid_to_and_same_day_edits_take_effect(d
     assert first.status_code == 200, first.text
     assert second.status_code == 200, second.text
     assert admin_put.calls == [(cluster_id, {"trigger_type": "TARIFF_CHANGED"})] * 2
+    assert (first.json()["closed_rows"], first.json()["replaced_rows"]) == (6, 0)
+    assert (second.json()["closed_rows"], second.json()["replaced_rows"]) == (0, 6)
     rows = tariff_rows(db_conn, cluster_id)
-    assert len(rows) == 3 * len(EVN_WINDOWS)
-    seeded, first_put, second_put = rows[:6], rows[6:12], rows[12:]
+    # Lịch sử trước ngày hiệu lực được đóng; bộ cùng ngày bị thay, không để lại
+    # hàng valid_to < valid_from.
+    assert len(rows) == 2 * len(EVN_WINDOWS)
+    seeded, second_put = rows[:6], rows[6:]
     assert {row[2] for row in seeded} == {today - timedelta(days=1)}
-    assert {(row[1], row[2]) for row in first_put} == {(today, today - timedelta(days=1))}
-    assert {(row[1], row[2]) for row in second_put} == {(today, date(2099, 12, 31))}
+    assert {(row[0], row[1], row[2]) for row in second_put} == {
+        (price * 3, today, date(2099, 12, 31)) for *_, price in EVN_WINDOWS
+    }
+    assert all(row[2] >= row[1] for row in rows)
 
     current = CLIENT.get("/api/v1/tariffs", params={"cluster_id": cluster_id}).json()
     assert current["rates"]["OFF_PEAK"] == 1620.0 * 3
+
+
+def test_admin_put_for_today_drops_a_future_set_that_never_took_effect(db_conn, admin_put):
+    today = datetime.now(TZ).date()
+    with db_conn.cursor() as cursor:
+        cluster_id = add_cluster(cursor)
+        add_tariffs(cursor, cluster_id, valid_from="2026-11-01")
+    db_conn.commit()
+
+    future = admin_put(cluster_id, {**evn_payload(scale=2), "valid_from": (today + timedelta(days=3)).isoformat()})
+    now = admin_put(cluster_id, evn_payload(scale=3))
+
+    assert future.status_code == 200, future.text
+    assert now.status_code == 200, now.text
+    rows = tariff_rows(db_conn, cluster_id)
+    assert len(rows) == 2 * len(EVN_WINDOWS)
+    assert all(row[2] >= row[1] for row in rows)
+    later = CLIENT.get(
+        "/api/v1/tariffs",
+        params={"cluster_id": cluster_id, "date": (today + timedelta(days=5)).isoformat()},
+    ).json()
+    assert later["rates"]["OFF_PEAK"] == 1620.0 * 3
 
 
 def test_admin_put_rejects_gaps_with_the_shared_error_contract(db_conn, admin_put):

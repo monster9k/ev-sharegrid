@@ -268,6 +268,17 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> updateClusterLimit(int id, double kw) =>
       _writeJson('PATCH', '/api/v1/admin/clusters/$id', {'grid_limit_kw': kw});
 
+  /// Replaces a cluster's tariff set from [validFrom] (`YYYY-MM-DD`, Vietnam
+  /// date); every day type must cover 00:00–24:00 without gaps or overlaps.
+  Future<Map<String, dynamic>> replaceClusterTariffs(
+    int clusterId,
+    List<Map<String, dynamic>> tariffs, {
+    required String validFrom,
+  }) => _writeJson('PUT', '/api/v1/admin/clusters/$clusterId/tariffs', {
+    'tariffs': tariffs,
+    'valid_from': validFrom,
+  });
+
   Future<Map<String, dynamic>> verifyStation(int id, bool verified) =>
       _writeJson('PATCH', '/api/v1/admin/stations/$id/verify', {
         'verified': verified,
@@ -493,9 +504,12 @@ class ApiClient extends ChangeNotifier {
         final decoded = jsonDecode(text);
         if (decoded is Map && decoded['detail'] != null) {
           final value = decoded['detail'];
-          detail = value is List && value.isNotEmpty && value.first is Map
-              ? value.first['msg'].toString()
-              : value.toString();
+          detail = switch (value) {
+            // Shared error contract: {"detail": {"code", "message", ...}}.
+            {'message': final String message} => message,
+            [Map first, ...] => first['msg'].toString(),
+            _ => value.toString(),
+          };
         }
       } on FormatException {
         // Keep a non-JSON error body so the screen can show the server message.
