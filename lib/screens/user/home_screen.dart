@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../data/notification_feed.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/charts.dart';
@@ -25,6 +26,25 @@ class _HomeScreenState extends State<HomeScreen> {
   late var _requests = _api.role == 'USER'
       ? _api.getMyRequests(limit: 1)
       : null;
+  // Unread badge on the bell, live while Home is visible.
+  late final _inbox = NotificationFeed(_api)..start();
+  late final _lifecycle = AppLifecycleListener(
+    onHide: _inbox.stop,
+    onShow: _inbox.start,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _inbox.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,10 +69,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            CircleIconButton(
-              AppIcons.bell,
-              tooltip: 'Thông báo',
-              onTap: () => context.go('/notifications'),
+            ListenableBuilder(
+              listenable: _inbox,
+              builder: (context, _) {
+                final unread = _inbox.unreadCount;
+                return CircleIconButton(
+                  AppIcons.bell,
+                  badge: unread > 0,
+                  tooltip: unread > 0
+                      ? 'Thông báo ($unread chưa đọc)'
+                      : 'Thông báo',
+                  onTap: () => context.go('/notifications'),
+                );
+              },
             ),
           ],
         ),

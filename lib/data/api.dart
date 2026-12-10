@@ -510,6 +510,69 @@ class ApiClient extends ChangeNotifier {
     return _decodeObject(response, token: token);
   }
 
+  /// Opens `GET /notifications/stream` (SSE) and yields each `notification`
+  /// event's row, shaped like one item of [getNotifications].
+  ///
+  /// Browsers' EventSource cannot send `Authorization`, so this reads the
+  /// response as an HTTP stream on web and mobile alike. Completing
+  /// [abortTrigger] closes the connection. Throws [ApiException] when the
+  /// server refuses the stream; the returned stream ends when it closes.
+  Future<Stream<Map<String, dynamic>>> openNotificationStream({
+    int? lastEventId,
+    Future<void>? abortTrigger,
+  }) async {
+    final token = _accessToken;
+    final request = http.AbortableRequest(
+      'GET',
+      _uri('/api/v1/notifications/stream'),
+      abortTrigger: abortTrigger,
+    );
+    request.headers.addAll({
+      ..._headers,
+      'Accept': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      if (lastEventId != null) 'Last-Event-ID': '$lastEventId',
+    });
+    final response = await _client.send(request);
+    if (response.statusCode >= 400) {
+      await _decodeObject(
+        await http.Response.fromStream(response),
+        token: token,
+      );
+    }
+    return _notificationEvents(response.stream);
+  }
+
+  static Stream<Map<String, dynamic>> _notificationEvents(
+    Stream<List<int>> bytes,
+  ) async* {
+    var event = 'message';
+    final data = <String>[];
+    await for (final line
+        in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.isEmpty) {
+        if (event == 'notification' && data.isNotEmpty) {
+          final row = jsonDecode(data.join('\n'));
+          if (row is Map) yield Map<String, dynamic>.from(row);
+        }
+        event = 'message';
+        data.clear();
+        continue;
+      }
+      if (line.startsWith(':')) continue; // comment, e.g. `: ping`
+      final colon = line.indexOf(':');
+      final field = colon < 0 ? line : line.substring(0, colon);
+      var value = colon < 0 ? '' : line.substring(colon + 1);
+      if (value.startsWith(' ')) value = value.substring(1);
+      switch (field) {
+        case 'event':
+          event = value;
+        case 'data':
+          data.add(value);
+      }
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _getRows(
     String path, {
     String key = 'data',
