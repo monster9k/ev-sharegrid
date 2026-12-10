@@ -43,6 +43,7 @@ const _adminItems = [
   _NavItem('/admin/solver', Icons.monitor_heart_outlined, 'Giám sát solver'),
   _NavItem('/admin/benchmark', Icons.science_outlined, 'Mô phỏng & Benchmark'),
   _NavItem('/admin/forecast', AppIcons.chart, 'Dự báo nhu cầu (thử nghiệm)'),
+  _NavItem('/admin/audit', Icons.history_outlined, 'Audit log'),
 ];
 
 /// Khung web cho cổng HOST và ADMIN: sidebar sáng (kính), mục chọn Sky 200,

@@ -23,6 +23,7 @@ import 'screens/admin/admin_tariff_screen.dart';
 import 'screens/admin/admin_solver_screen.dart';
 import 'screens/admin/admin_benchmark_screen.dart';
 import 'screens/admin/admin_forecast_screen.dart';
+import 'screens/admin/admin_audit_screen.dart';
 import 'widgets/mobile_frame.dart';
 
 GoRoute _page(String path, Widget Function() build) => GoRoute(
@@ -132,6 +133,7 @@ List<RouteBase> _webRoutes(ApiClient client) => [
   _page('/admin/solver', () => AdminSolverScreen(client: client)),
   _page('/admin/benchmark', () => AdminBenchmarkScreen(client: client)),
   _page('/admin/forecast', () => AdminForecastScreen(client: client)),
+  _page('/admin/audit', () => AdminAuditScreen(client: client)),
 ];
 
 GoRouter buildRouter({String? initialLocation, ApiClient? api}) {

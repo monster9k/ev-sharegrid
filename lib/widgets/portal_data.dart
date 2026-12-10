@@ -16,7 +16,9 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
 
   Future<List<PortalRow>> loadRows();
 
-  void refresh() => setState(() => _rows = loadRows());
+  void refresh() => setState(() {
+    _rows = loadRows();
+  });
 
   List<Widget> get operationFeedback => [
     if (working) const LinearProgressIndicator(),

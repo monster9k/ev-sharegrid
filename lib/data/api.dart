@@ -364,8 +364,42 @@ class ApiClient extends ChangeNotifier {
   Future<List<Map<String, dynamic>>> getAdminClusters() =>
       _getRows('/api/v1/admin/clusters');
 
-  Future<List<Map<String, dynamic>>> getAdminStations(String status) =>
-      _getRows('/api/v1/admin/stations?status=$status');
+  /// Stations of one status, or of every status (incl. REJECTED/LOCKED) when
+  /// [status] is null.
+  Future<List<Map<String, dynamic>>> getAdminStations(String? status) =>
+      _getRows(
+        status == null
+            ? '/api/v1/admin/stations'
+            : '/api/v1/admin/stations?status=$status',
+      );
+
+  /// Creates a cluster (`POST /admin/clusters`); it has no tariff yet.
+  Future<Map<String, dynamic>> createCluster(Map<String, dynamic> fields) =>
+      postJson('/api/v1/admin/clusters', body: fields);
+
+  /// PENDING → REJECTED; the HOST is notified with [reason].
+  Future<Map<String, dynamic>> rejectStation(int id, String reason) =>
+      _writeJson('PATCH', '/api/v1/admin/stations/$id/reject', {
+        'reason': reason,
+      });
+
+  /// Any status → LOCKED; booked requests there fail and their users are
+  /// notified. Unlock with [verifyStation] `true`.
+  Future<Map<String, dynamic>> lockStation(int id, String reason) => _writeJson(
+    'PATCH',
+    '/api/v1/admin/stations/$id/lock',
+    {'reason': reason},
+  );
+
+  /// `GET /admin/audit-logs`, newest first; [filters] are the query
+  /// parameters (`actor_role`, `action`, `entity_type`, `entity_id`, …).
+  Future<Map<String, dynamic>> getAuditLogs({
+    int limit = 50,
+    int offset = 0,
+    Map<String, String> filters = const {},
+  }) => getJson(
+    '/api/v1/admin/audit-logs?${Uri(queryParameters: {'limit': '$limit', 'offset': '$offset', ...filters}).query}',
+  );
 
   Future<Map<String, dynamic>> updateClusterLimit(int id, double kw) =>
       _writeJson('PATCH', '/api/v1/admin/clusters/$id', {'grid_limit_kw': kw});
