@@ -34,7 +34,7 @@ class HostCursor:
             self.one = (42, "ACTIVE")
         elif "UPDATE port p SET status" in normalized:
             if self.owned:
-                self.one = {"port_id": 42, "status": "OFFLINE", "cluster_id": 7}
+                self.one = {"port_id": 42, "status": "OFFLINE", "expected_back_at": None, "cluster_id": 7}
         elif "FROM schedule sc" in normalized:
             self.many = [{
                 "schedule_id": 901,

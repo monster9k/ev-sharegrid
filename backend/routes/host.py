@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from backend.ai_contract import AIUpstreamError, trigger_cluster_reoptimize
 from backend.auth import AuthUser, require_roles
@@ -17,6 +18,7 @@ from backend.db import connect, dict_cursor
 router = APIRouter(prefix="/api/v1/host", tags=["Host Portal"])
 Connector = Literal["CCS2", "Type2", "CHAdeMO", "AC_HOME"]
 ControlType = Literal["CONTINUOUS", "ON_OFF_SWITCH"]
+LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def _value(row, name: str, index: int):
@@ -80,7 +82,23 @@ class HostPortCreate(BaseModel):
 
 
 class PortStatusPatch(BaseModel):
-    status: Literal["MAINTENANCE", "OFFLINE"]
+    status: Literal["ACTIVE", "MAINTENANCE", "OFFLINE"]
+    # Thời điểm dự kiến cổng hoạt động lại; chỉ dùng khi MAINTENANCE/OFFLINE, phải có múi giờ.
+    expected_back_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_expected_back_at(self):
+        if self.expected_back_at is None:
+            return self
+        if self.status == "ACTIVE":
+            raise ValueError("expected_back_at chỉ dùng khi cổng MAINTENANCE hoặc OFFLINE")
+        if self.expected_back_at <= datetime.now(timezone.utc):
+            raise ValueError("expected_back_at phải ở tương lai")
+        return self
+
+
+def _local_iso(value: datetime | None) -> str | None:
+    return value.astimezone(LOCAL_TZ).isoformat() if value is not None else None
 
 
 @router.get("/stations")
@@ -100,7 +118,11 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
                     SELECT jsonb_agg(jsonb_build_object(
                         'port_id', port_id, 'port_code', port_code, 'connector_type', connector_type,
                         'control_type', control_type, 'status', status,
-                        'min_power_kw', min_power_kw, 'max_power_kw', max_power_kw
+                        'min_power_kw', min_power_kw, 'max_power_kw', max_power_kw,
+                        'expected_back_at', to_char(
+                            expected_back_at AT TIME ZONE 'Asia/Ho_Chi_Minh',
+                            'YYYY-MM-DD"T"HH24:MI:SS"+07:00"'
+                        )
                     ) ORDER BY port_id) AS ports
                     FROM port
                     WHERE station_id = s.station_id
@@ -154,7 +176,8 @@ def create_host_station(
                     (
                         body.cluster_id, user.user_id, body.name.strip(), body.address.strip(),
                         body.province.strip(), body.area_label, body.supported_vehicle_type,
-                        body.lat, body.lng, body.lat, body.lng, body.lat, body.lng,
+                        # lat, lng (cột) · lat (CASE) · lng, lat (ST_MakePoint(x=lng, y=lat))
+                        body.lat, body.lng, body.lat, body.lng, body.lat,
                         body.open_time, body.close_time, body.is_24h,
                         body.station_power_kw, body.service_fee_vnd,
                     ),
@@ -231,18 +254,19 @@ def update_host_port_status(
             with dict_cursor(connection) as cursor:
                 cursor.execute(
                     """
-                    UPDATE port p SET status = %s
+                    UPDATE port p SET status = %s, expected_back_at = %s
                     FROM charging_station s
                     WHERE p.port_id = %s AND p.station_id = s.station_id AND s.owner_id = %s
-                    RETURNING p.port_id, p.status, s.cluster_id
+                    RETURNING p.port_id, p.status, p.expected_back_at, s.cluster_id
                     """,
-                    (body.status, port_id, user.user_id),
+                    (body.status, body.expected_back_at, port_id, user.user_id),
                 )
                 row = cursor.fetchone()
                 if row is None:
                     raise HTTPException(status_code=404, detail="Port not found")
-                cluster_id = int(_value(row, "cluster_id", 2))
+                cluster_id = int(_value(row, "cluster_id", 3))
                 status = _value(row, "status", 1)
+                expected_back_at = _value(row, "expected_back_at", 2)
     except HTTPException:
         raise
     except Exception as exc:
@@ -250,10 +274,18 @@ def update_host_port_status(
     finally:
         connection.close()
     try:
-        result = trigger_cluster_reoptimize(cluster_id, trigger_type="PORT_FAULT")
+        result = trigger_cluster_reoptimize(
+            cluster_id,
+            trigger_type="PORT_RESTORED" if status == "ACTIVE" else "PORT_FAULT",
+        )
     except AIUpstreamError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return {"port_id": port_id, "status": status, "optimization_status": result.status.value}
+    return {
+        "port_id": port_id,
+        "status": status,
+        "expected_back_at": _local_iso(expected_back_at),
+        "optimization_status": result.status.value,
+    }
 
 
 @router.get("/stations/{station_id}/schedule")

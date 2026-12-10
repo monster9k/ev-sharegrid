@@ -103,7 +103,11 @@ CREATE TABLE port (
     status VARCHAR(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'MAINTENANCE', 'OFFLINE')),
     min_power_kw NUMERIC(10,3) DEFAULT 0.000,
     max_power_kw NUMERIC(10,3) NOT NULL,
-    CONSTRAINT uk_station_port_code UNIQUE (station_id, port_code)
+    -- Thời điểm HOST dự kiến cổng hoạt động lại (chỉ khi MAINTENANCE/OFFLINE).
+    expected_back_at TIMESTAMPTZ,
+    CONSTRAINT uk_station_port_code UNIQUE (station_id, port_code),
+    CONSTRAINT ck_port_expected_back_at_inactive
+        CHECK (status <> 'ACTIVE' OR expected_back_at IS NULL)
 );
 
 -- 7. tariff_window
