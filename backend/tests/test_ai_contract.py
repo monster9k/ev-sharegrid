@@ -4,8 +4,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend import tariff_book
 from backend.ai_contract import (
-    _build_tariffs,
     build_cluster_snapshot,
     pick_request_result,
     to_ai_connector,
@@ -46,19 +46,16 @@ def test_tariffs_prefer_evn_on_saturday_and_sunday(day, expected_price):
     ])
     start = datetime(2026, 11, day, 17, 30, tzinfo=TZ)
     end = start + timedelta(hours=5)
-    assert _build_tariffs(cursor, 1, start, end) == [{
-        "start_time": start.isoformat(),
-        "end_time": end.isoformat(),
-        "price_vnd_kwh": expected_price,
-    }]
+    intervals = tariff_book.timeline(cursor, 1, start, end)
+    assert [(i.start, i.end, i.price_vnd_kwh) for i in intervals] == [(start, end, expected_price)]
 
 
 @pytest.mark.parametrize(("day", "expected_price"), [(20, 1600), (21, 2400), (22, 2400)])
 def test_tariffs_fall_back_to_legacy_day_types(day, expected_price):
     cursor = TariffCursor([tariff_row("WEEKDAY", 1600), tariff_row("WEEKEND", 2400)])
     start = datetime(2026, 11, day, 17, 30, tzinfo=TZ)
-    tariffs = _build_tariffs(cursor, 1, start, start + timedelta(hours=1))
-    assert [row["price_vnd_kwh"] for row in tariffs] == [expected_price]
+    intervals = tariff_book.timeline(cursor, 1, start, start + timedelta(hours=1))
+    assert [interval.price_vnd_kwh for interval in intervals] == [expected_price]
 
 
 class SnapshotCursor:

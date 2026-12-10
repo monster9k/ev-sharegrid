@@ -5,24 +5,25 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections import defaultdict
-from datetime import timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 from ai_engine.schemas import (
     Algorithm, BenchmarkRequest, BenchmarkResponse, ForecastModel, ForecastRequest, ForecastResponse,
 )
 from backend.ai_contract import AI_TIMEOUT_SECONDS, AIUpstreamError, trigger_cluster_reoptimize
+from backend import tariff_book
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
 
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin Portal"])
+VN_TZ = tariff_book.VN_TZ
 DEFAULT_BENCHMARK_REPORT_PATH = "/app/ai_engine/benchmark_real.json"
 CLOCK_PATTERN = re.compile(r"^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$")
 
@@ -47,7 +48,7 @@ class AdminBenchmarkRequest(BenchmarkRequest):
 
 
 class TariffWindowInput(BaseModel):
-    day_type: Literal["WEEKDAY", "WEEKEND"]
+    day_type: Literal["MON_SAT", "SUNDAY", "HOLIDAY", "WEEKDAY", "WEEKEND"]
     band: Literal["OFF_PEAK", "NORMAL", "PEAK"]
     start_time: str
     end_time: str
@@ -63,26 +64,20 @@ class TariffWindowInput(BaseModel):
 
 class TariffSet(BaseModel):
     tariffs: list[TariffWindowInput] = Field(min_length=2, max_length=100)
+    # Ngày bắt đầu hiệu lực (giờ Việt Nam); bỏ trống = hôm nay. Không cho sửa quá khứ.
+    valid_from: date | None = None
 
-    @model_validator(mode="after")
-    def validate_full_daily_coverage(self):
-        grouped = defaultdict(list)
-        for item in self.tariffs:
-            grouped[item.day_type].append(item)
-        if set(grouped) != {"WEEKDAY", "WEEKEND"}:
-            raise ValueError("tariffs must cover both WEEKDAY and WEEKEND")
-        for day_type, windows in grouped.items():
-            cursor = "00:00"
-            for window in sorted(windows, key=lambda item: item.start_time):
-                if window.end_time <= window.start_time:
-                    raise ValueError(f"{day_type} tariff end_time must be later than start_time")
-                if window.start_time != cursor:
-                    issue = "overlap" if window.start_time < cursor else "gap"
-                    raise ValueError(f"{day_type} tariffs contain a {issue} at {cursor}")
-                cursor = window.end_time
-            if cursor != "24:00":
-                raise ValueError(f"{day_type} tariffs must cover through 24:00")
-        return self
+
+def _tariff_invalid(errors: list[str]) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "TARIFF_INVALID",
+            "message": "Biểu giá không hợp lệ: " + "; ".join(errors),
+            "details": {"errors": errors},
+            "suggestions": [],
+        },
+    )
 
 
 def _admin_rows(sql, params=()):
@@ -219,6 +214,19 @@ def replace_cluster_tariffs(
     body: TariffSet,
     _admin: AuthUser = Depends(require_roles("ADMIN")),
 ):
+    """Thay biểu giá của cụm từ ``valid_from`` (mặc định hôm nay) mà không xóa lịch sử.
+
+    Mọi dòng còn hiệu lực tới ``valid_from`` trở đi được đóng ``valid_to = valid_from − 1``.
+    Dòng tạo cùng ngày (sửa lần hai trong ngày) vì thế có ``valid_to < valid_from``: vẫn
+    còn trong DB để truy vết nhưng không bao giờ được TariffBook chọn.
+    """
+    today = datetime.now(VN_TZ).date()
+    valid_from = body.valid_from or today
+    errors = tariff_book.validate([item.model_dump() for item in body.tariffs])
+    if valid_from < today:
+        errors.append("Ngày hiệu lực không được ở quá khứ")
+    if errors:
+        raise _tariff_invalid(errors)
     try:
         connection = connect()
     except Exception as exc:
@@ -230,18 +238,23 @@ def replace_cluster_tariffs(
                 if cursor.fetchone() is None:
                     raise HTTPException(status_code=404, detail="Grid cluster not found")
                 cursor.execute(
-                    "DELETE FROM tariff_window WHERE cluster_id = %s AND valid_to >= CURRENT_DATE",
-                    (cluster_id,),
+                    """
+                    UPDATE tariff_window SET valid_to = %s::date - 1
+                    WHERE cluster_id = %s AND valid_to >= %s::date
+                    """,
+                    (valid_from, cluster_id, valid_from),
                 )
+                closed = cursor.rowcount
                 for tariff in body.tariffs:
                     cursor.execute(
                         """
                         INSERT INTO tariff_window (
                             cluster_id, day_type, band, source_ref, start_time, end_time,
                             price_vnd_kwh, valid_from, valid_to
-                        ) VALUES (%s, %s, %s, 'ADMIN_CONFIGURED', %s, %s, %s, CURRENT_DATE, DATE '2099-12-31')
+                        ) VALUES (%s, %s, %s, 'ADMIN_CONFIGURED', %s, %s, %s, %s, DATE '2099-12-31')
                         """,
-                        (cluster_id, tariff.day_type, tariff.band, tariff.start_time, tariff.end_time, tariff.price_vnd_kwh),
+                        (cluster_id, tariff.day_type, tariff.band, tariff.start_time, tariff.end_time,
+                         tariff.price_vnd_kwh, valid_from),
                     )
     except HTTPException:
         raise
@@ -253,7 +266,13 @@ def replace_cluster_tariffs(
         run = trigger_cluster_reoptimize(cluster_id, trigger_type="TARIFF_CHANGED")
     except AIUpstreamError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return {"cluster_id": cluster_id, "count": len(body.tariffs), "optimization_status": run.status.value}
+    return {
+        "cluster_id": cluster_id,
+        "count": len(body.tariffs),
+        "valid_from": valid_from.isoformat(),
+        "closed_rows": closed,
+        "optimization_status": run.status.value,
+    }
 
 
 @router.get("/benchmark")
