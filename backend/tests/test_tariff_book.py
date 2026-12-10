@@ -249,6 +249,33 @@ def test_slot_prices_follow_the_tariff_rows_of_the_request_cluster(db_conn):
     assert body["estimated_cost_vnd"] == 5670.0
 
 
+def test_schedule_carries_port_code_and_the_request_fields_the_result_screen_shows(db_conn):
+    # Màn kết quả (ticket 23) hiện mã cổng, giờ rời, version và điền sẵn form "Hủy & đặt lại".
+    arrival = datetime(2026, 12, 10, 19, 0, tzinfo=TZ)
+    with db_conn.cursor() as cursor:
+        cluster_id = add_cluster(cursor)
+        add_tariffs(cursor, cluster_id)
+        station_id, port_id = add_station_with_port(cursor, cluster_id)
+        user_id, request_id = add_request(
+            cursor, cluster_id, station_id, arrival=arrival, departure=arrival + timedelta(hours=12)
+        )
+        add_slots(cursor, request_id, port_id, datetime(2026, 12, 11, 0, 0, tzinfo=TZ), 1)
+        cursor.execute("SELECT vehicle_id FROM charging_request WHERE request_id = %s", (request_id,))
+        vehicle_id = cursor.fetchone()[0]
+    db_conn.commit()
+
+    body = get_schedule(user_id, request_id).json()
+
+    assert body["slots"][0]["port_code"] == "P1"
+    assert body["slots"][0]["version"] == 1
+    assert body["arrival_time"] == "2026-12-10T19:00:00+07:00"
+    assert body["departure_time"] == "2026-12-11T07:00:00+07:00"
+    assert body["station_id"] == station_id
+    assert body["vehicle_id"] == vehicle_id
+    assert body["cluster_id"] == cluster_id
+    assert body["soc_now"] == 20.0 and body["soc_target"] == 80.0
+
+
 def evn_payload(scale=1.0):
     return {"tariffs": [
         {"day_type": day_type, "band": band, "start_time": start, "end_time": end,
