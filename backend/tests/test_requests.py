@@ -272,52 +272,6 @@ def install_fake_services(monkeypatch, *, timeout=False):
     return booking_db, optimization_db, calls, payload
 
 
-def job_statuses(connection):
-    return [
-        params[0]
-        for sql, params in connection.fake_cursor.executed
-        if sql.startswith("UPDATE optimization_job SET status = %s")
-    ]
-
-
-def test_booking_calls_ai_and_returns_selected_request_result(monkeypatch):
-    booking_db, optimization_db, calls, payload = install_fake_services(monkeypatch)
-
-    response = CLIENT.post("/api/v1/requests", json=payload)
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["request_id"] == 31
-    assert body["energy_needed_kwh"] == 10
-    assert body["allocated_kwh"] == 8
-    assert body["shortfall_kwh"] == 2
-    assert booking_db.commits == 1
-    assert calls[0][0] == "http://ai-engine.test/ai/optimize"
-    assert calls[0][2] == 15.0
-    request = calls[0][1]["requests"][0]
-    assert request["energy_needed_kwh"] == 10
-    assert request["connector_type"] == "CCS2"
-    assert optimization_db.fake_cursor.executed[0][0].startswith("SELECT pg_advisory_xact_lock")
-    assert "COALESCE(MAX(target_version)" in optimization_db.fake_cursor.executed[1][0]
-    assert any("UPDATE schedule sc SET is_active = FALSE" in sql for sql, _ in optimization_db.fake_cursor.executed)
-    assert not any("INSERT INTO notification" in sql for sql, _ in optimization_db.fake_cursor.executed)
-    assert job_statuses(optimization_db) == ["COMPLETED"]
-
-
-def test_ai_timeout_keeps_committed_request_pending(monkeypatch):
-    booking_db, optimization_db, calls, payload = install_fake_services(monkeypatch, timeout=True)
-
-    response = CLIENT.post("/api/v1/requests", json=payload)
-
-    assert response.status_code == 503
-    assert "request 31 remains PENDING" in response.json()["detail"]
-    assert booking_db.commits == 1
-    assert calls[0][2] == 15.0
-    executed_sql = [sql for sql, _ in optimization_db.fake_cursor.executed]
-    assert job_statuses(optimization_db) == ["FAILED"]
-    assert not any("UPDATE charging_request SET shortfall_kwh" in sql for sql in executed_sql)
-
-
 def test_overlapping_vehicle_request_returns_409(monkeypatch):
     now = datetime.now(TZ).replace(second=0, microsecond=0)
     booking_db = FakeConnection((now + timedelta(hours=1), now + timedelta(hours=2)))
@@ -355,7 +309,7 @@ def test_overlapping_vehicle_request_returns_409(monkeypatch):
 
 
 @pytest.mark.parametrize("window_kind", ["arrival_after_horizon", "departure_after_horizon"])
-def test_booking_outside_optimization_horizon_is_rejected_before_database(
+def test_booking_outside_optimization_horizon_is_rejected_without_saving_or_queueing(
     monkeypatch, window_kind
 ):
     booking_db, _, calls, payload = install_fake_services(monkeypatch)
@@ -368,13 +322,14 @@ def test_booking_outside_optimization_horizon_is_rejected_before_database(
         departure = horizon_end + timedelta(minutes=15)
     payload["arrival_time"] = arrival.isoformat()
     payload["departure_time"] = departure.isoformat()
-    connect_calls = []
-    monkeypatch.setattr(requests_route, "connect", lambda: connect_calls.append(True))
 
     response = CLIENT.post("/api/v1/requests", json=payload)
 
     assert response.status_code == 422
     assert "24 giờ tới" in response.json()["detail"]
-    assert connect_calls == []
-    assert booking_db.fake_cursor.executed == []
+    # Khóa idempotency được tra trước (gửi lại muộn vẫn nhận phản hồi cũ), rồi mới kiểm horizon.
+    executed = [sql for sql, _ in booking_db.fake_cursor.executed]
+    assert any("idempotency_key = %s" in sql for sql in executed)
+    assert not any(sql.startswith("INSERT") for sql in executed)
+    assert booking_db.commits == 0
     assert calls == []

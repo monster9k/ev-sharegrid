@@ -4,15 +4,10 @@ from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
-from backend.reoptimize import ReoptimizeOutcome
 from backend.routes import host
 
 
 client = TestClient(app)
-
-
-def completed(cluster_id, *, trigger_type, **_kwargs):
-    return ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=trigger_type, input_version=1)
 
 
 class HostCursor:
@@ -147,14 +142,17 @@ def test_port_fault_is_owner_scoped_and_reoptimizes(monkeypatch):
     calls = []
     monkeypatch.setattr(
         host,
-        "reoptimize_cluster",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
+        "enqueue_optimization",
+        lambda cursor, cluster_id, trigger_type, **kwargs: calls.append((cluster_id, trigger_type)) or 41,
     )
 
     response = client.patch("/api/v1/host/ports/42/status", json={"status": "OFFLINE"})
 
     assert response.status_code == 200
-    assert calls == [(7, {"trigger_type": "PORT_FAULT"})]
+    assert calls == [(7, "PORT_FAULT")]
+    assert response.json()["reoptimize"] == {
+        "status": "QUEUED", "code": None, "reason": None, "solver_status": None, "version": None, "job_id": 41,
+    }
 
 
 def test_user_cannot_promote_themselves_to_host_with_role_header(monkeypatch):

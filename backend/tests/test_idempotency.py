@@ -1,5 +1,7 @@
 """Ticket 09: khóa idempotency của POST /requests theo từng người dùng + băm payload.
 
+Từ ticket 10 POST trả 202 {request_id, job_id, status}; worker (backend.worker) gọi AI.
+
 Chạy trên PostgreSQL thật; AI Engine (ranh giới HTTP ngoài) được thay bằng AI giả.
 """
 
@@ -10,7 +12,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import ai_contract
+from backend import ai_contract, worker
 from backend.ai_contract import optimization_horizon
 from backend.auth import AuthUser, get_current_user
 from backend.db import close_pool
@@ -101,13 +103,15 @@ def test_replaying_the_same_booking_returns_the_first_response(booking_world):
     body = payload(alice, booking_world["station_id"], "form-1")
 
     first = post_as(alice, body)
+    worker.run_until_idle("test-worker")
     again = post_as(alice, body)
+    worker.run_until_idle("test-worker")
 
-    assert first.status_code == 200, first.text
-    assert again.status_code == 200, again.text
+    assert first.status_code == 202, first.text
+    assert again.status_code == 202, again.text
     assert again.json() == first.json()
     assert my_request_ids(alice) == [first.json()["request_id"]]
-    assert len(booking_world["ai_calls"]) == 1
+    assert len(booking_world["ai_calls"]) == 1  # gửi lại không xếp thêm job
 
 
 def test_reusing_a_key_for_a_different_booking_is_rejected(booking_world):
@@ -116,7 +120,7 @@ def test_reusing_a_key_for_a_different_booking_is_rejected(booking_world):
 
     other = post_as(alice, payload(alice, booking_world["station_id"], "form-1", soc_target=90))
 
-    assert first.status_code == 200, first.text
+    assert first.status_code == 202, first.text
     assert other.status_code == 422, other.text
     detail = other.json()["detail"]
     assert detail["code"] == "IDEMPOTENCY_KEY_REUSED"
@@ -131,14 +135,14 @@ def test_another_user_with_the_same_key_gets_an_independent_request(booking_worl
     mine = post_as(alice, payload(alice, station_id, "form-1"))
     theirs = post_as(bob, payload(bob, station_id, "form-1"))
 
-    assert mine.status_code == 200, mine.text
-    assert theirs.status_code == 200, theirs.text
+    assert mine.status_code == 202, mine.text
+    assert theirs.status_code == 202, theirs.text
     assert theirs.json()["request_id"] != mine.json()["request_id"]
     assert my_request_ids(alice) == [mine.json()["request_id"]]
     assert my_request_ids(bob) == [theirs.json()["request_id"]]
 
 
-def test_retrying_after_the_ai_failed_reuses_the_pending_request(booking_world, monkeypatch):
+def test_retrying_after_the_ai_failed_reuses_the_pending_request_and_job(booking_world, monkeypatch):
     alice = booking_world["alice"]
     body = payload(alice, booking_world["station_id"], "form-1")
 
@@ -146,11 +150,12 @@ def test_retrying_after_the_ai_failed_reuses_the_pending_request(booking_world, 
         raise ai_contract.AIUpstreamError(503, "AI Engine is unavailable")
 
     monkeypatch.setattr(ai_contract, "_call_ai", broken)
-    failed = post_as(alice, body)
+    first = post_as(alice, body)
+    worker.run_until_idle("test-worker")
     monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: ai_answer(snapshot))
     retried = post_as(alice, body)
 
-    assert failed.status_code == 503, failed.text
-    assert retried.status_code == 200, retried.text
+    assert first.status_code == 202, first.text
+    assert retried.status_code == 202, retried.text
+    assert retried.json() == first.json()
     assert my_request_ids(alice) == [retried.json()["request_id"]]
-    assert retried.json()["explanation"]

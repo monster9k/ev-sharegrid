@@ -17,7 +17,7 @@ from psycopg2 import errors
 from psycopg2.extensions import parse_dsn
 from psycopg2.extras import execute_values
 
-from backend import ai_contract
+from backend import ai_contract, worker
 from backend.auth import AuthUser, get_current_user
 from backend.db import close_pool
 from backend.main import app
@@ -262,10 +262,12 @@ def test_motorbike_books_and_is_scheduled_on_demo_ac_home_station(client, db_con
         "idempotency_key": "seed-motorbike-ac-home",
     })
 
-    assert response.status_code == 200, response.text
+    assert response.status_code == 202, response.text
     body = response.json()
-    assert body["shortfall_kwh"] == 0
+    worker.run_until_idle("test-worker")
+    assert http.get(f"/api/v1/jobs/{body['job_id']}").json()["status"] == "COMPLETED"
     schedule = http.get(f"/api/v1/requests/{body['request_id']}/schedule").json()
+    assert schedule["shortfall_kwh"] == 0
     slots = schedule["slots"]
     assert slots
     assert {slot["port_id"] for slot in slots} <= ac_home_ports

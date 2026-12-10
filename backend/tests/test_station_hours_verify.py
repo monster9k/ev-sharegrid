@@ -10,7 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
+from backend import worker
 from backend.db import close_pool
+from backend.jobs import enqueue_optimization
 from backend.main import app
 from backend.tests.test_seed_constraints import catalog_frames, seeded_db  # noqa: F401 (fixture)
 from backend.tests.test_tariff_book import add_cluster, add_request, add_slots, add_station_with_port, add_tariffs
@@ -101,7 +103,6 @@ def test_verifying_a_06_22_station_then_booking_in_the_cluster_keeps_slots_insid
     db_conn, real_llf
 ):
     from backend.ai_contract import optimization_horizon
-    from backend.reoptimize import trigger_cluster_reoptimize
 
     horizon_start, horizon_end = optimization_horizon()
     with db_conn.cursor() as cursor:
@@ -117,7 +118,12 @@ def test_verifying_a_06_22_station_then_booking_in_the_cluster_keeps_slots_insid
 
     assert verified.status_code == 200, verified.text
     assert verified.json()["status"] == "ACTIVE"
-    assert verified.json()["optimization_status"] in {"OPTIMAL", "FEASIBLE", "FALLBACK"}
+    assert verified.json()["reoptimize"]["status"] == "QUEUED"
+    worker.run_until_idle("test-worker")
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT status FROM optimization_job WHERE job_id = %s", (verified.json()["job_id"],))
+        assert cursor.fetchone() == ("COMPLETED",)
+    db_conn.commit()
     with db_conn.cursor() as cursor:
         _user_id, request_id = add_request(
             cursor, cluster_id, station_id, arrival=horizon_start, departure=horizon_end,
@@ -125,7 +131,10 @@ def test_verifying_a_06_22_station_then_booking_in_the_cluster_keeps_slots_insid
         )
     db_conn.commit()
 
-    trigger_cluster_reoptimize(cluster_id, new_request_ids=[request_id])
+    with db_conn.cursor() as cursor:
+        enqueue_optimization(cursor, cluster_id, "NEW_BOOKING", request_ids=[request_id])
+    db_conn.commit()
+    worker.run_until_idle("test-worker")
 
     with db_conn.cursor() as cursor:
         cursor.execute(
@@ -286,7 +295,8 @@ def test_demo_seed_office_hours_stations_are_active_and_bookings_stay_inside_06_
         # Đặt ở chính trạm (nếu xe cắm được) hoặc ở trạm khác cùng cụm: cụm không còn 502.
         target = station_id if station_id in ccs2_office else _other_ccs2_station(db_conn, station_id)
         response = _book(user_id, vehicles[index], target, f"office-hours-{index}")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
+        worker.run_until_idle("test-worker")
 
         if target == station_id:
             schedule = CLIENT.get(f"/api/v1/requests/{response.json()['request_id']}/schedule").json()

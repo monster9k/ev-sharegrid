@@ -56,3 +56,16 @@ def test_backend_sees_real_client_ip_behind_nginx():
     # nginx is the edge: overwrite (not append) so clients cannot spoof the address used for rate limits.
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in nginx
     assert "$proxy_add_x_forwarded_for" not in nginx
+
+
+def test_compose_runs_a_separate_optimization_worker_on_the_backend_image():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    backend = compose["services"]["backend"]
+    worker = compose["services"]["worker"]
+
+    assert worker["build"] == backend["build"]
+    assert worker["command"] == ["python", "-m", "backend.worker"]
+    assert worker["environment"]["AI_URL"] == backend["environment"]["AI_URL"]
+    assert "ports" not in worker
+    assert worker["depends_on"]["catalog-seed"]["condition"] == "service_completed_successfully"
+    assert worker["depends_on"]["ai-engine"]["condition"] == "service_healthy"

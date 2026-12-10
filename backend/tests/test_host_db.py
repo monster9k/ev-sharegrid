@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import ai_contract
+from backend import ai_contract, worker
 from backend.ai_contract import OptimizeResponse
 from backend.auth import AuthUser, get_current_user
 from backend.db import close_pool
@@ -156,13 +156,20 @@ def test_host_reactivates_port_and_cluster_is_reoptimized(host_db, ai_snapshots)
 
     down = client.patch(f"/api/v1/host/ports/{port_id}/status", json={"status": "OFFLINE"})
     assert down.status_code == 200, down.text
+    assert ai_snapshots == []  # route chỉ xếp job; worker gọi AI
+    worker.run_until_idle("test-worker")
     assert _snapshot_port(ai_snapshots[-1], port_id)["status"] == "OFFLINE"
 
     up = client.patch(f"/api/v1/host/ports/{port_id}/status", json={"status": "ACTIVE"})
+    worker.run_until_idle("test-worker")
 
     assert up.status_code == 200, up.text
     assert up.json()["status"] == "ACTIVE"
-    assert up.json()["optimization_status"] == "OPTIMAL"
+    assert up.json()["reoptimize"]["status"] == "QUEUED"
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT status FROM optimization_job WHERE job_id = %s", (up.json()["job_id"],))
+        assert cursor.fetchone() == ("COMPLETED",)
+    db_conn.commit()
     assert len(ai_snapshots) == 2
     assert _snapshot_port(ai_snapshots[-1], port_id)["status"] == "ACTIVE"
     ports = client.get("/api/v1/host/stations").json()["data"][0]["ports"]
@@ -198,6 +205,7 @@ def test_maintenance_records_expected_back_time_until_port_is_reactivated(host_d
     assert down.json()["expected_back_at"].endswith("+07:00")
     listed = client.get("/api/v1/host/stations").json()["data"][0]["ports"][0]
     assert datetime.fromisoformat(listed["expected_back_at"]) == back_at
+    worker.run_until_idle("test-worker")
     assert _snapshot_port(ai_snapshots[-1], port_id)["status"] == "MAINTENANCE"
 
     up = client.patch(f"/api/v1/host/ports/{port_id}/status", json={"status": "ACTIVE"})

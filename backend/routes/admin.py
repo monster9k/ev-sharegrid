@@ -17,7 +17,7 @@ from ai_engine.schemas import (
     Algorithm, BenchmarkRequest, BenchmarkResponse, ForecastModel, ForecastRequest, ForecastResponse,
 )
 from backend.ai_contract import AI_TIMEOUT_SECONDS, build_cluster_snapshot
-from backend.reoptimize import reoptimize_cluster, reoptimize_fields
+from backend.jobs import enqueue_optimization, queued_fields
 from backend import tariff_book
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
@@ -152,13 +152,13 @@ def update_cluster_grid_limit(
                 if row is None:
                     raise HTTPException(status_code=404, detail="Active grid cluster not found")
                 result = {"cluster_id": int(row["cluster_id"]), "grid_limit_kw": float(row["grid_limit_kw"])}
+                result.update(queued_fields(enqueue_optimization(cursor, cluster_id, "GRID_LIMIT_CHANGED")))
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update grid cluster") from exc
     finally:
         connection.close()
-    result.update(reoptimize_fields(reoptimize_cluster(cluster_id, trigger_type="GRID_LIMIT_CHANGED")))
     return result
 
 
@@ -270,21 +270,21 @@ def verify_station(
                     _dry_run_cluster_snapshot(cursor, cluster_id, station_id)
                 else:
                     affected = _fail_requests_of_withdrawn_station(cursor, station_id, station["name"])
+                job_id = enqueue_optimization(
+                    cursor, cluster_id, "STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED",
+                )
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update station verification") from exc
     finally:
         connection.close()
-    outcome = reoptimize_cluster(
-        cluster_id, trigger_type="STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED",
-    )
     return {
         "station_id": station_id,
         "verified": body.verified,
         "status": status,
         "affected_request_ids": affected,
-        **reoptimize_fields(outcome),
+        **queued_fields(job_id),
     }
 
 
@@ -343,20 +343,20 @@ def replace_cluster_tariffs(
                         (cluster_id, tariff.day_type, tariff.band, tariff.start_time, tariff.end_time,
                          tariff.price_vnd_kwh, valid_from),
                     )
+                job_id = enqueue_optimization(cursor, cluster_id, "TARIFF_CHANGED")
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not replace cluster tariffs") from exc
     finally:
         connection.close()
-    outcome = reoptimize_cluster(cluster_id, trigger_type="TARIFF_CHANGED")
     return {
         "cluster_id": cluster_id,
         "count": len(body.tariffs),
         "valid_from": valid_from.isoformat(),
         "closed_rows": closed,
         "replaced_rows": replaced,
-        **reoptimize_fields(outcome),
+        **queued_fields(job_id),
     }
 
 

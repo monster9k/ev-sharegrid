@@ -286,15 +286,13 @@ def evn_payload(scale=1.0):
 
 @pytest.fixture
 def admin_put(monkeypatch):
-    from backend.reoptimize import ReoptimizeOutcome
     from backend.routes import admin
 
     calls = []
     monkeypatch.setattr(
         admin,
-        "reoptimize_cluster",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs))
-        or ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=kwargs["trigger_type"]),
+        "enqueue_optimization",
+        lambda cursor, cluster_id, trigger_type, **kwargs: calls.append((cluster_id, trigger_type)) or 41,
     )
 
     def put(cluster_id, payload):
@@ -329,7 +327,7 @@ def test_admin_put_closes_older_rows_and_a_same_day_edit_replaces_the_first(db_c
 
     assert first.status_code == 200, first.text
     assert second.status_code == 200, second.text
-    assert admin_put.calls == [(cluster_id, {"trigger_type": "TARIFF_CHANGED"})] * 2
+    assert admin_put.calls == [(cluster_id, "TARIFF_CHANGED")] * 2
     assert (first.json()["closed_rows"], first.json()["replaced_rows"]) == (6, 0)
     assert (second.json()["closed_rows"], second.json()["replaced_rows"]) == (0, 6)
     rows = tariff_rows(db_conn, cluster_id)

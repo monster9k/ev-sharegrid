@@ -16,6 +16,7 @@ from backend.auth import check_startup_configuration
 from backend.routes.auth import router as auth_router
 from backend.routes.admin import router as admin_router
 from backend.routes.host import router as host_router
+from backend.routes.jobs import router as jobs_router
 from backend.routes.notifications import router as notifications_router
 from backend.routes.request_actions import router as request_actions_router
 from backend.routes.requests import router as requests_router
@@ -53,6 +54,7 @@ app.add_middleware(
 
 app.include_router(requests_router)
 app.include_router(request_actions_router)
+app.include_router(jobs_router)
 app.include_router(auth_router)
 app.include_router(host_router)
 app.include_router(admin_router)

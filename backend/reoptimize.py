@@ -1,8 +1,8 @@
 """Tối ưu lại một cụm mà không giữ khóa trong lúc AI giải (ticket 08, EV-T07b, NEW-N09).
 
 Interface: ``reoptimize_cluster(cluster_id, trigger_type=...) -> ReoptimizeOutcome``.
-Không bao giờ ném lỗi của AI/DB ra ngoài: route commit thay đổi của người dùng trước,
-rồi gắn ``outcome.to_api()`` vào phản hồi 200 (``reoptimize: {status, reason, ...}``).
+Không bao giờ ném lỗi của AI/DB ra ngoài. Từ ticket 10 route không gọi trực tiếp: route xếp
+job (``backend.jobs.enqueue_optimization``), worker (``backend.worker``) gọi hàm này với lease.
 
 Một lượt (mỗi lần thử) gồm ba bước, khóa ``pg_advisory_xact_lock(cluster_id)`` chỉ được
 giữ trong hai transaction ngắn:
@@ -14,6 +14,11 @@ giữ trong hai transaction ngắn:
    cũ: job SUPERSEDED, không ghi gì (lượt mới hơn chứa dữ liệu mới hơn). Nếu job mới hơn
    đều FAILED/hết lease thì dữ liệu mới chưa ai xếp: thử lại từ bước 1 (tối đa
    ``max_attempts`` lần). Không có job mới hơn → ghi version (``save_schedule_version``).
+
+Worker hàng đợi (ticket 10) truyền ``lease`` (job đã claim): không tạo job mới, mỗi bước
+dưới khóa kiểm fencing (job còn RUNNING, đúng ``worker_id`` + ``lease_token``); mất lease →
+FAILED ``LEASE_LOST``, không ghi gì và không đụng trạng thái job (worker khác đang giữ).
+Ở chế độ này, đánh dấu job FAILED là việc của worker (``backend.jobs.fail_job``).
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from ai_engine.schemas import OptimizeResponse
 from backend import ai_contract
 from backend.ai_contract import AIUpstreamError
 from backend.db import transaction
+from backend.jobs import JobLease, holds_lease
 from backend.tariff_book import VN_TZ
 
 
@@ -85,6 +91,10 @@ class _SnapshotFailed(Exception):
     def __init__(self, job: tuple[int, int], version: int) -> None:
         super().__init__("snapshot failed")
         self.job, self.version = job, version
+
+
+class _LeaseLost(Exception):
+    """Job đã được worker khác nhận lại (lease hết hạn) hoặc không còn RUNNING."""
 
 
 class _Abort(Exception):
@@ -147,9 +157,10 @@ def _open_job(cursor: Any, cluster_id: int, trigger_type: str, version: int) -> 
 def _begin_attempt(
     cluster_id: int,
     trigger_type: str,
-    job: tuple[int, int] | None,
+    job: tuple[int, int | None] | None,
     snapshot_time: datetime | None,
-) -> tuple[tuple[int, int], int, dict[str, Any]]:
+    lease: JobLease | None = None,
+) -> tuple[tuple[int, int | None], int, dict[str, Any]]:
     """Bước 1: dưới khóa cụm cấp version, dựng snapshot; commit nhả khóa.
 
     Snapshot lỗi vẫn commit job (để ``_mark_failed`` đánh dấu đúng job) rồi ném lại lỗi.
@@ -158,6 +169,8 @@ def _begin_attempt(
     snapshot: dict[str, Any] = {}
     with transaction() as connection, connection.cursor() as cursor:
         _lock(cursor, cluster_id)
+        if lease is not None and not holds_lease(cursor, lease):
+            raise _LeaseLost()
         version = _next_version(cursor, cluster_id)
         if job is None:
             job = _open_job(cursor, cluster_id, trigger_type, version)
@@ -189,14 +202,14 @@ def _newer_jobs(cursor: Any, cluster_id: int, job_id: int, version: int) -> list
         """
         SELECT status, COALESCE(lease_expires_at > CURRENT_TIMESTAMP, FALSE)
         FROM optimization_job
-        WHERE cluster_id = %s AND job_id <> %s AND target_version > %s
+        WHERE cluster_id = %s AND job_id <> %s AND target_version > %s AND status <> 'QUEUED'
         """,
         (cluster_id, job_id, version),
     )
     return [(str(row[0]), bool(row[1])) for row in cursor.fetchall()]
 
 
-def _finish_job(cursor: Any, job: tuple[int, int], status: str, event_status: str) -> None:
+def _finish_job(cursor: Any, job: tuple[int, int | None], status: str, event_status: str) -> None:
     cursor.execute(
         """
         UPDATE optimization_job
@@ -205,6 +218,8 @@ def _finish_job(cursor: Any, job: tuple[int, int], status: str, event_status: st
         """,
         (status, job[0]),
     )
+    if job[1] is None:  # job của hàng đợi: event do route ghi, công bố qua trigger_event_ids
+        return
     cursor.execute(
         """
         UPDATE outbox_event
@@ -217,32 +232,43 @@ def _finish_job(cursor: Any, job: tuple[int, int], status: str, event_status: st
     )
 
 
-def _publish_trigger(cursor: Any, trigger_event_id: int | None) -> None:
-    if trigger_event_id is not None:
+def _publish_trigger(cursor: Any, trigger_event_ids: Iterable[int]) -> None:
+    event_ids = [int(item) for item in trigger_event_ids]
+    if event_ids:
         cursor.execute(
-            "UPDATE outbox_event SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE event_id = %s",
-            (int(trigger_event_id),),
+            """
+            UPDATE outbox_event
+            SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP, next_attempt_at = NULL
+            WHERE event_id = ANY(%s)
+            """,
+            (event_ids,),
         )
 
 
 def _commit_attempt(
     *,
     cluster_id: int,
-    job: tuple[int, int],
+    job: tuple[int, int | None],
     version: int,
     snapshot: Mapping[str, Any],
     result: OptimizeResponse,
     trigger_type: str,
     new_request_ids: Iterable[int],
-    trigger_event_id: int | None,
+    trigger_event_ids: tuple[int, ...],
+    lease: JobLease | None = None,
 ) -> tuple[str, int | None]:
-    """Bước 3: ghi kết quả nếu còn mới nhất. Trả ("COMPLETED", run_id) / ("SUPERSEDED"|"STALE", None)."""
+    """Bước 3: ghi kết quả nếu còn mới nhất.
+
+    Trả ("COMPLETED", run_id) / ("SUPERSEDED"|"STALE"|"LEASE_LOST", None).
+    """
     with transaction() as connection, connection.cursor() as cursor:
         _lock(cursor, cluster_id)
+        if lease is not None and not holds_lease(cursor, lease):
+            return "LEASE_LOST", None
         newer = _newer_jobs(cursor, cluster_id, job[0], version)
         if any(status == "COMPLETED" or (status == "RUNNING" and alive) for status, alive in newer):
             _finish_job(cursor, job, "SUPERSEDED", "PUBLISHED")
-            _publish_trigger(cursor, trigger_event_id)
+            _publish_trigger(cursor, trigger_event_ids)
             return "SUPERSEDED", None
         if newer:
             return "STALE", None
@@ -263,11 +289,11 @@ def _commit_attempt(
             (ai_contract._json({"job_id": job[0], "input_version": version}), run_id),
         )
         _finish_job(cursor, job, "COMPLETED", "PUBLISHED")
-        _publish_trigger(cursor, trigger_event_id)
+        _publish_trigger(cursor, trigger_event_ids)
         return "COMPLETED", run_id
 
 
-def _mark_failed(job: tuple[int, int] | None) -> None:
+def _mark_failed(job: tuple[int, int | None] | None) -> None:
     if job is None:
         return
     try:
@@ -302,21 +328,37 @@ def _classify(exc: Exception, stage: str) -> _Abort:
     )
 
 
+_LEASE_LOST = {
+    "code": "LEASE_LOST",
+    "reason": "Job đã hết lease và được worker khác nhận lại; kết quả lượt này không được ghi.",
+    "error": AIUpstreamError(503, "Optimization job lease was lost"),
+}
+
+
 def reoptimize_cluster(
     cluster_id: int,
     *,
     trigger_type: str = "NEW_BOOKING",
     new_request_ids: Iterable[int] = (),
     trigger_event_id: int | None = None,
+    trigger_event_ids: Iterable[int] = (),
     snapshot_time: datetime | None = None,
     max_attempts: int = MAX_ATTEMPTS,
     solve: Solver | None = None,
+    lease: JobLease | None = None,
 ) -> ReoptimizeOutcome:
-    """Tối ưu lại cụm theo ba bước ở docstring module; không ném lỗi AI/DB."""
+    """Tối ưu lại cụm theo ba bước ở docstring module; không ném lỗi AI/DB.
+
+    ``trigger_event_ids``: outbox event được PUBLISHED cùng transaction ghi lịch.
+    ``lease``: job đã claim của worker (xem docstring module).
+    """
     cluster_id = int(cluster_id)
     new_request_ids = tuple(int(item) for item in new_request_ids)
+    event_ids = tuple(int(item) for item in trigger_event_ids) + (
+        (int(trigger_event_id),) if trigger_event_id is not None else ()
+    )
     solver = solve or _default_solver
-    job: tuple[int, int] | None = None
+    job: tuple[int, int | None] | None = (lease.job_id, None) if lease is not None else None
     version: int | None = None
     result: OptimizeResponse | None = None
 
@@ -332,15 +374,17 @@ def reoptimize_cluster(
         attempt += 1
         stage = "snapshot"
         try:
-            job, version, snapshot = _begin_attempt(cluster_id, trigger_type, job, snapshot_time)
+            job, version, snapshot = _begin_attempt(cluster_id, trigger_type, job, snapshot_time, lease)
             stage = "solve"
             result = solver(snapshot)
             stage = "commit"
             verdict, run_id = _commit_attempt(
                 cluster_id=cluster_id, job=job, version=version, snapshot=snapshot, result=result,
                 trigger_type=trigger_type, new_request_ids=new_request_ids,
-                trigger_event_id=trigger_event_id,
+                trigger_event_ids=event_ids, lease=lease,
             )
+        except _LeaseLost:
+            return outcome("FAILED", attempt, **_LEASE_LOST)
         except Exception as exc:  # noqa: BLE001 - mọi lỗi thành outcome FAILED
             if isinstance(exc, _SnapshotFailed):
                 job, version = exc.job, exc.version
@@ -348,8 +392,11 @@ def reoptimize_cluster(
             abort = _classify(exc, stage)
             if not isinstance(exc, (AIUpstreamError, ValueError, ValidationError)):
                 logger.exception("Tối ưu lại cụm %s lỗi ở bước %s", cluster_id, stage)
-            _mark_failed(job)
+            if lease is None:
+                _mark_failed(job)
             return outcome("FAILED", attempt, code=abort.code, reason=abort.reason, error=abort.error)
+        if verdict == "LEASE_LOST":
+            return outcome("FAILED", attempt, **_LEASE_LOST)
         if verdict == "COMPLETED":
             return outcome("COMPLETED", attempt, run_id=run_id)
         if verdict == "SUPERSEDED":
@@ -357,7 +404,8 @@ def reoptimize_cluster(
                 "SUPERSEDED", attempt, code="SUPERSEDED",
                 reason="Một lượt tối ưu mới hơn của cụm đã/đang cập nhật lịch; kết quả cũ không được ghi.",
             )
-    _mark_failed(job)
+    if lease is None:
+        _mark_failed(job)
     return outcome(
         "FAILED", attempt, code="STALE_RETRIES_EXHAUSTED",
         reason=f"Dữ liệu cụm thay đổi liên tục, đã thử {attempt} lần mà kết quả vẫn cũ.",
@@ -365,30 +413,8 @@ def reoptimize_cluster(
     )
 
 
-def trigger_cluster_reoptimize(cluster_id: int, **kwargs: Any) -> OptimizeResponse:
-    """Dạng cũ cho POST /requests (đồng bộ, cần kết quả AI): FAILED → ném AIUpstreamError.
-
-    SUPERSEDED trả lời giải của chính lượt này (snapshot đã gồm request mới); lịch đã ghi do
-    lượt mới hơn quyết định. Ticket 10 thay bằng 202 + job.
-    """
-    outcome = reoptimize_cluster(cluster_id, **kwargs)
-    if outcome.status == "FAILED" or outcome.result is None:
-        raise outcome.error or AIUpstreamError(503, "Optimization did not produce a result")
-    return outcome.result
-
-
-def reoptimize_fields(outcome: ReoptimizeOutcome) -> dict[str, Any]:
-    """Trường gắn vào phản hồi route sau khi thay đổi của người dùng đã commit."""
-    return {
-        "optimization_status": outcome.solver_status if outcome.status == "COMPLETED" else None,
-        "reoptimize": outcome.to_api(),
-    }
-
-
 __all__ = [
     "MAX_ATTEMPTS",
     "ReoptimizeOutcome",
     "reoptimize_cluster",
-    "reoptimize_fields",
-    "trigger_cluster_reoptimize",
 ]

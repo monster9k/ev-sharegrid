@@ -159,7 +159,16 @@ CREATE TABLE optimization_job (
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
     lease_expires_at TIMESTAMPTZ,
-    worker_id VARCHAR(50)
+    worker_id VARCHAR(50),
+    -- Hàng đợi (ticket 10, migration 100): nguyên nhân gần nhất, request/event đã gộp,
+    -- token fencing của lần claim, lỗi cuối, job kế tiếp khi job này bị thay.
+    trigger_type VARCHAR(50),
+    request_ids BIGINT[] NOT NULL DEFAULT '{}',
+    event_ids BIGINT[] NOT NULL DEFAULT '{}',
+    lease_token VARCHAR(64),
+    error_code VARCHAR(50),
+    error_message TEXT,
+    superseded_by_job_id BIGINT REFERENCES optimization_job(job_id)
 );
 
 -- 10. charging_request
@@ -316,7 +325,10 @@ CREATE TABLE outbox_event (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     published_at TIMESTAMPTZ,
     attempts INT DEFAULT 0,
-    status VARCHAR(20) DEFAULT 'PENDING'
+    -- PENDING / PUBLISHED / FAILED (thử lại lúc next_attempt_at) / DEAD (migration 100).
+    status VARCHAR(20) DEFAULT 'PENDING',
+    next_attempt_at TIMESTAMPTZ,
+    last_error TEXT
 );
 
 -- Index truy vấn nóng (EV-T09; migration 041_hot_indexes.sql cho volume cũ).
@@ -330,3 +342,7 @@ CREATE INDEX idx_schedule_request_slot ON schedule (request_id, slot_start);
 CREATE INDEX idx_schedule_run ON schedule (run_id);
 CREATE INDEX idx_charging_session_request ON charging_session (request_id);
 CREATE INDEX idx_notification_user_created ON notification (user_id, created_at DESC);
+CREATE UNIQUE INDEX uq_optimization_job_cluster_queued ON optimization_job (cluster_id) WHERE status = 'QUEUED';
+CREATE INDEX idx_optimization_job_claim ON optimization_job (status, queued_at, job_id);
+CREATE INDEX idx_optimization_job_request_ids ON optimization_job USING GIN (request_ids);
+CREATE INDEX idx_outbox_event_retry ON outbox_event (status, next_attempt_at);

@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from backend.reoptimize import reoptimize_cluster, reoptimize_fields
+from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
 
@@ -267,21 +267,20 @@ def update_host_port_status(
                 cluster_id = int(_value(row, "cluster_id", 3))
                 status = _value(row, "status", 1)
                 expected_back_at = _value(row, "expected_back_at", 2)
+                job_id = enqueue_optimization(
+                    cursor, cluster_id, "PORT_RESTORED" if status == "ACTIVE" else "PORT_FAULT",
+                )
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update port status") from exc
     finally:
         connection.close()
-    outcome = reoptimize_cluster(
-        cluster_id,
-        trigger_type="PORT_RESTORED" if status == "ACTIVE" else "PORT_FAULT",
-    )
     return {
         "port_id": port_id,
         "status": status,
         "expected_back_at": _local_iso(expected_back_at),
-        **reoptimize_fields(outcome),
+        **queued_fields(job_id),
     }
 
 

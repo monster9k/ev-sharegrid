@@ -92,6 +92,29 @@ services:
       timeout: 5s
       retries: 10
 
+  # Worker hàng đợi tối ưu (ticket 10): claim optimization_job bằng SKIP LOCKED, gọi AI,
+  # thử lại outbox FAILED có backoff. Cùng image/code với backend; chạy nhiều bản được.
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "backend.worker"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ev_sharegrid}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      AI_URL: ${AI_URL:-http://ai-engine:8001}
+      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      catalog-seed:
+        condition: service_completed_successfully
+      ai-engine:
+        condition: service_healthy
+
   web:
     build:
       context: .

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 import pandas as pd
 
@@ -15,22 +16,14 @@ try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
     from backend import tariff_book
-    from backend.ai_contract import (
-        AIUpstreamError,
-        optimization_horizon,
-        pick_request_result,
-    )
-    from backend.reoptimize import trigger_cluster_reoptimize
+    from backend.ai_contract import optimization_horizon
+    from backend.jobs import enqueue_optimization, job_for_request
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
     import tariff_book
-    from ai_contract import (
-        AIUpstreamError,
-        optimization_horizon,
-        pick_request_result,
-    )
-    from reoptimize import trigger_cluster_reoptimize
+    from ai_contract import optimization_horizon
+    from jobs import enqueue_optimization, job_for_request
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -282,50 +275,15 @@ def _find_idempotent_request(cursor, user_id: int, idempotency_key: str):
     return cursor.fetchone()
 
 
-def _latest_request_result(cursor, request_id: int):
-    cursor.execute(
-        """
-        SELECT allocated_kwh, shortfall_kwh, expected_soc, estimated_cost_vnd, explanation
-        FROM run_request
-        WHERE request_id = %s
-        ORDER BY run_id DESC
-        LIMIT 1
-        """,
-        (request_id,),
+def _booking_response(request_id: int, job_id: int) -> JSONResponse:
+    """202: request đã lưu và cụm đã vào hàng đợi; lịch đến sau qua ``GET /api/v1/jobs/{job_id}``."""
+    return JSONResponse(
+        status_code=202,
+        content={"request_id": request_id, "job_id": job_id, "status": "QUEUED"},
     )
-    row = cursor.fetchone()
-    if row is None:
-        return None
-    names = ("allocated_kwh", "shortfall_kwh", "expected_soc", "estimated_cost_vnd", "explanation")
-    result = {name: _column(row, name, index) for index, name in enumerate(names)}
-    for name in names[:4]:
-        if result[name] is not None:
-            result[name] = float(result[name])
-    return result
 
 
-def _booking_response(request_id: int, energy_needed_kwh, result: Mapping) -> dict:
-    return {
-        **result,
-        "request_id": request_id,
-        "energy_needed_kwh": float(energy_needed_kwh),
-        "status": "accepted",
-    }
-
-
-@router.post("/requests")
-def create_booking_request(
-    req: BookingRequestSchema,
-    user: AuthUser = Depends(require_roles("USER")),
-):
-    """Persist a pending request, publish its outbox event, then optimize its cluster.
-
-    ``idempotency_key`` có phạm vi theo người dùng: gửi lại cùng khóa và cùng payload trả lại
-    request đã tạo (cùng ``request_id``, không tạo request mới); cùng khóa nhưng payload khác
-    → 422 ``IDEMPOTENCY_KEY_REUSED``. Người dùng khác dùng cùng khóa không ảnh hưởng nhau.
-    """
-    if req.user_id != user.user_id:
-        raise HTTPException(status_code=403, detail="A user can only create requests for their own account")
+def _check_horizon(req: BookingRequestSchema) -> None:
     horizon_start, horizon_end = optimization_horizon()
     if (
         req.arrival_time < horizon_start
@@ -339,15 +297,33 @@ def create_booking_request(
                 f"horizon tối ưu hiện tại kết thúc lúc {horizon_end.isoformat(timespec='minutes')}."
             ),
         )
+
+
+@router.post("/requests", status_code=202)
+def create_booking_request(
+    req: BookingRequestSchema,
+    user: AuthUser = Depends(require_roles("USER")),
+):
+    """Lưu request PENDING + outbox NEW_BOOKING + xếp job của cụm trong một transaction → 202.
+
+    Phản hồi ``{request_id, job_id, status: "QUEUED"}``; worker tối ưu cụm (gộp mọi request
+    đang chờ của cụm vào một job), client polling ``GET /api/v1/jobs/{job_id}``.
+
+    ``idempotency_key`` có phạm vi theo người dùng: gửi lại cùng khóa và cùng payload trả lại
+    đúng phản hồi đầu (cùng ``request_id``/``job_id``, kể cả khi khung giờ đã ra khỏi horizon);
+    cùng khóa nhưng payload khác → 422 ``IDEMPOTENCY_KEY_REUSED``.
+    """
+    if req.user_id != user.user_id:
+        raise HTTPException(status_code=403, detail="A user can only create requests for their own account")
     try:
         connection = connect()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Request database is unavailable") from exc
     request_hash = _request_hash(req)
-    replay = None
     try:
         with connection:
             with connection.cursor() as cursor:
+                # Tra khóa trước khi kiểm horizon: gửi lại muộn vẫn nhận lại phản hồi cũ.
                 existing = _find_idempotent_request(cursor, req.user_id, req.idempotency_key)
                 if existing is not None:
                     if _column(existing, "request_hash", 3) != request_hash:
@@ -359,13 +335,20 @@ def create_booking_request(
                             idempotency_key=req.idempotency_key,
                         )
                     request_id = int(_column(existing, "request_id", 0))
-                    cluster_id = int(_column(existing, "cluster_id", 1))
-                    energy_needed_kwh = _column(existing, "energy_needed_kwh", 2)
-                    outbox_event_id = None
-                    replay = _latest_request_result(cursor, request_id)
+                    job_id = job_for_request(cursor, request_id)
+                    if job_id is None:  # request tạo trước hàng đợi (ticket 10): xếp job mới
+                        job_id = enqueue_optimization(
+                            cursor, int(_column(existing, "cluster_id", 1)), "NEW_BOOKING",
+                            request_ids=[request_id],
+                        )
                 else:
-                    request_id, cluster_id, energy_needed_kwh, outbox_event_id = _insert_booking(
+                    _check_horizon(req)
+                    request_id, cluster_id, _energy_needed_kwh, outbox_event_id = _insert_booking(
                         cursor, req, request_hash
+                    )
+                    job_id = enqueue_optimization(
+                        cursor, cluster_id, "NEW_BOOKING",
+                        request_ids=[request_id], event_id=outbox_event_id,
                     )
     except HTTPException:
         raise
@@ -373,29 +356,7 @@ def create_booking_request(
         raise HTTPException(status_code=500, detail="Could not create charging request") from exc
     finally:
         connection.close()
-
-    if replay is not None:
-        # Gửi lại đúng yêu cầu đã có kết quả: trả lại kết quả, không tối ưu lại.
-        return _booking_response(request_id, energy_needed_kwh, replay)
-    # Request mới, hoặc gửi lại sau khi lượt tối ưu đầu chưa có kết quả (AI lỗi): tối ưu cụm.
-    try:
-        result = trigger_cluster_reoptimize(
-            cluster_id,
-            new_request_ids={request_id},
-            trigger_event_id=outbox_event_id,
-        )
-        picked = pick_request_result(result, request_id)
-    except AIUpstreamError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail=f"{exc.detail}; request {request_id} remains PENDING",
-        ) from exc
-    except LookupError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"AI Engine omitted the new request result; request {request_id} remains PENDING",
-        ) from exc
-    return _booking_response(request_id, energy_needed_kwh, picked)
+    return _booking_response(request_id, job_id)
 
 
 def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):

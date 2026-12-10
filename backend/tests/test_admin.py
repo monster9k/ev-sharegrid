@@ -5,15 +5,10 @@ from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
-from backend.reoptimize import ReoptimizeOutcome
 from backend.routes import admin
 
 
 client = TestClient(app)
-
-
-def completed(cluster_id, *, trigger_type, **_kwargs):
-    return ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=trigger_type, input_version=1)
 
 
 class AdminCursor:
@@ -115,10 +110,11 @@ def setup(monkeypatch, *, station_has_coordinates=True):
 def mock_optimizer(monkeypatch, calls=None):
     if calls is None:
         calls = []
+    # Route xếp job trong transaction của nó (worker tối ưu sau): thay hàng đợi bằng bản ghi lời gọi.
     monkeypatch.setattr(
         admin,
-        "reoptimize_cluster",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
+        "enqueue_optimization",
+        lambda cursor, cluster_id, trigger_type, **kwargs: calls.append((cluster_id, trigger_type)) or 41,
     )
     return calls
 
@@ -131,7 +127,9 @@ def test_admin_grid_limit_change_triggers_reoptimization(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["grid_limit_kw"] == 400
-    assert calls == [(7, {"trigger_type": "GRID_LIMIT_CHANGED"})]
+    assert calls == [(7, "GRID_LIMIT_CHANGED")]
+    assert response.json()["job_id"] == 41
+    assert response.json()["reoptimize"]["status"] == "QUEUED"
 
 
 def test_admin_cannot_verify_station_without_coordinates(monkeypatch):

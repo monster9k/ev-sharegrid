@@ -7,7 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from backend.reoptimize import reoptimize_cluster, reoptimize_fields
+from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
 
@@ -90,6 +90,8 @@ def cancel_request(
                     "UPDATE schedule SET is_active = FALSE WHERE request_id = %s AND is_active = TRUE AND slot_start >= CURRENT_TIMESTAMP",
                     (request_id,),
                 )
+                # Cùng transaction với việc hủy: cụm vào hàng đợi, worker xếp lại phần còn lại.
+                job_id = enqueue_optimization(cursor, cluster_id, "USER_CANCEL", request_ids=[request_id])
     except HTTPException:
         raise
     except Exception as exc:
@@ -97,9 +99,7 @@ def cancel_request(
     finally:
         connection.close()
 
-    # Hủy đã commit: tối ưu lại lỗi chỉ được báo trong `reoptimize`, không thành 5xx.
-    outcome = reoptimize_cluster(cluster_id, trigger_type="USER_CANCEL")
-    return {"request_id": request_id, "status": "CANCELLED", **reoptimize_fields(outcome)}
+    return {"request_id": request_id, "status": "CANCELLED", **queued_fields(job_id)}
 
 
 @router.post("/{request_id}/checkin")
@@ -178,6 +178,8 @@ def checkin_request(
                     (request_id, user.user_id),
                 )
                 is_late = checked_at > arrival_time
+                if is_late:
+                    job_id = enqueue_optimization(cursor, cluster_id, "LATE_CHECKIN", request_ids=[request_id])
     except HTTPException:
         raise
     except Exception as exc:
@@ -187,5 +189,5 @@ def checkin_request(
 
     response = {"request_id": request_id, "session_id": session_id, "port_id": port_id, "status": "CHARGING"}
     if is_late:
-        response.update(reoptimize_fields(reoptimize_cluster(cluster_id, trigger_type="LATE_CHECKIN")))
+        response.update(queued_fields(job_id))
     return response

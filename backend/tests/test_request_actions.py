@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
-from backend.reoptimize import ReoptimizeOutcome
 from backend.main import app
 from backend.routes import request_actions
 
@@ -10,8 +9,15 @@ from backend.routes import request_actions
 client = TestClient(app)
 
 
-def completed(cluster_id, *, trigger_type, **_kwargs):
-    return ReoptimizeOutcome(status="COMPLETED", cluster_id=cluster_id, trigger_type=trigger_type, input_version=1)
+def record_enqueue(monkeypatch, calls):
+    """Route xếp job trong transaction của nó (worker tối ưu sau): ghi lại lời gọi, trả job 41."""
+    monkeypatch.setattr(
+        request_actions,
+        "enqueue_optimization",
+        lambda cursor, cluster_id, trigger_type, **kwargs: calls.append(
+            (cluster_id, trigger_type, kwargs.get("request_ids"))
+        ) or 41,
+    )
 
 
 class ActionCursor:
@@ -111,55 +117,31 @@ def test_confirm_checks_owner_and_status(monkeypatch):
 def test_cancel_deactivates_future_schedule_and_reoptimizes(monkeypatch):
     connection = setup(monkeypatch)
     calls = []
-    monkeypatch.setattr(
-        request_actions,
-        "reoptimize_cluster",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
-    )
-
-    response = client.post("/api/v1/requests/31/cancel")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "CANCELLED"
-    assert calls == [(7, {"trigger_type": "USER_CANCEL"})]
-    assert any("slot_start >= CURRENT_TIMESTAMP" in sql for sql, _ in connection.fake_cursor.executed)
-
-
-def test_cancel_reports_a_failed_reoptimization_without_failing_the_cancel(monkeypatch):
-    setup(monkeypatch)
-    monkeypatch.setattr(
-        request_actions,
-        "reoptimize_cluster",
-        lambda cluster_id, **kwargs: ReoptimizeOutcome(
-            status="FAILED", cluster_id=cluster_id, trigger_type=kwargs["trigger_type"],
-            code="AI_UNAVAILABLE", reason="AI Engine không trả được lịch dùng được.",
-        ),
-    )
+    record_enqueue(monkeypatch, calls)
 
     response = client.post("/api/v1/requests/31/cancel")
 
     assert response.status_code == 200
     assert response.json()["status"] == "CANCELLED"
     assert response.json()["optimization_status"] is None
-    assert response.json()["reoptimize"]["status"] == "FAILED"
-    assert response.json()["reoptimize"]["code"] == "AI_UNAVAILABLE"
+    assert response.json()["job_id"] == 41
+    assert response.json()["reoptimize"]["status"] == "QUEUED"
+    assert calls == [(7, "USER_CANCEL", [31])]
+    assert any("slot_start >= CURRENT_TIMESTAMP" in sql for sql, _ in connection.fake_cursor.executed)
 
 
 def test_late_checkin_creates_in_progress_session_and_reoptimizes(monkeypatch):
     connection = setup(monkeypatch, status="CONFIRMED", late=True)
     calls = []
-    monkeypatch.setattr(
-        request_actions,
-        "reoptimize_cluster",
-        lambda cluster_id, **kwargs: calls.append((cluster_id, kwargs)) or completed(cluster_id, **kwargs),
-    )
+    record_enqueue(monkeypatch, calls)
 
     response = client.post("/api/v1/requests/31/checkin")
 
     assert response.status_code == 200
     assert response.json()["session_id"] == 501
     assert response.json()["port_id"] == 42
-    assert calls == [(7, {"trigger_type": "LATE_CHECKIN"})]
+    assert calls == [(7, "LATE_CHECKIN", [31])]
+    assert response.json()["reoptimize"]["job_id"] == 41
     insert_sql, insert_params = next(item for item in connection.fake_cursor.executed if "INSERT INTO charging_session" in item[0])
     assert "'IN_PROGRESS', FALSE" in insert_sql
     assert insert_params == (31, 42, 20)

@@ -297,9 +297,11 @@ def _clear_overrides():
     app.dependency_overrides.pop(get_current_user, None)
 
 
-def test_cancel_returns_200_and_reports_failed_reoptimize_when_the_ai_is_down(
+def test_cancel_returns_200_with_a_queued_job_and_the_job_reports_the_ai_outage(
     db_conn, cluster, monkeypatch, _clear_overrides
 ):
+    from backend import worker
+
     def broken(snapshot):
         raise AIUpstreamError(503, "AI Engine is unavailable")
 
@@ -314,17 +316,23 @@ def test_cancel_returns_200_and_reports_failed_reoptimize_when_the_ai_is_down(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "CANCELLED"
-    assert body["reoptimize"]["status"] == "FAILED"
-    assert body["reoptimize"]["code"] == "AI_UNAVAILABLE"
-    assert body["reoptimize"]["reason"]
+    assert body["reoptimize"]["status"] == "QUEUED"
+    assert worker.run_once("test-worker") is True
+    job = client.get(f"/api/v1/jobs/{body['job_id']}").json()
+    assert job["status"] == "FAILED"
+    assert job["error"]["code"] == "AI_UNAVAILABLE"
+    assert job["error"]["message"]
+    assert job["retry_at"] is not None
     mine = client.get("/api/v1/requests/me").json()["data"]
     assert [(row["request_id"], row["status"]) for row in mine] == [(cluster["request_id"], "CANCELLED")]
     assert client.post(f"/api/v1/requests/{cluster['request_id']}/cancel").status_code == 409
 
 
-def test_unverifying_the_last_active_station_returns_200_with_reoptimize_status(
+def test_unverifying_the_last_active_station_returns_200_and_the_job_records_why_it_failed(
     db_conn, cluster, monkeypatch, _clear_overrides
 ):
+    from backend import worker
+
     monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: ai_answer(snapshot))
     client = _client_as("ADMIN", 1)
 
@@ -334,6 +342,10 @@ def test_unverifying_the_last_active_station_returns_200_with_reoptimize_status(
     body = response.json()
     assert body["status"] == "PENDING"
     assert body["affected_request_ids"] == [cluster["request_id"]]
-    assert body["reoptimize"]["status"] == "FAILED"
-    assert body["reoptimize"]["code"] == "SNAPSHOT_INVALID"
+    assert body["reoptimize"]["status"] == "QUEUED"
     assert body["optimization_status"] is None
+    assert worker.run_once("test-worker") is True
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT status, error_code FROM optimization_job WHERE job_id = %s", (body["job_id"],))
+        assert cursor.fetchone() == ("FAILED", "SNAPSHOT_INVALID")
+    db_conn.commit()
