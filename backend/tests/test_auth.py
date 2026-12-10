@@ -150,6 +150,7 @@ def test_bad_password_and_unsigned_role_header_are_rejected(monkeypatch):
 
 
 def test_development_bypass_requires_explicit_environment_setting(monkeypatch):
+    monkeypatch.setenv("ENV", "development")
     monkeypatch.setenv("DEV_AUTH_BYPASS", "1")
     monkeypatch.setenv("DEV_AUTH_USER_ID", "3")
     install_auth_db(monkeypatch)

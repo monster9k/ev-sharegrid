@@ -162,8 +162,28 @@ def burn_password_check(password: str) -> None:
     verify_password(password, _DUMMY_HASH)
 
 
+NON_PRODUCTION_ENVS = frozenset({"development", "dev", "local", "test"})
+
+
+def is_production() -> bool:
+    """ENV defaults to production: only an explicit development value relaxes security."""
+    return os.getenv("ENV", "production").strip().lower() not in NON_PRODUCTION_ENVS
+
+
+def dev_auth_bypass_requested() -> bool:
+    return os.getenv("DEV_AUTH_BYPASS", "0").strip() == "1"
+
+
 def dev_auth_bypass_enabled() -> bool:
-    return os.getenv("DEV_AUTH_BYPASS", "0") == "1"
+    return dev_auth_bypass_requested() and not is_production()
+
+
+def check_startup_configuration() -> None:
+    """Refuse to start when the development login bypass is switched on in production."""
+    if dev_auth_bypass_requested():
+        if is_production():
+            raise RuntimeError("DEV_AUTH_BYPASS=1 is not allowed when ENV is production (set ENV=development)")
+        logger.warning("DEV_AUTH_BYPASS is enabled (ENV=%s): every request acts as DEV_AUTH_USER_ID", os.getenv("ENV"))
 
 
 def _fetch_active_user_by_id(user_id: int) -> AuthUser | None:

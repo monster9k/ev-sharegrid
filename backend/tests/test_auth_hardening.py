@@ -124,3 +124,39 @@ def test_login_attempts_do_not_consume_registration_quota(db_conn):
         json={"full_name": "Khách", "email": "guest@example.test", "password": "guest-pass-123"},
     )
     assert registered.status_code == 200
+
+
+@pytest.mark.parametrize("env", [None, "production", "PRODUCTION"])
+def test_dev_bypass_is_ignored_in_production(monkeypatch, db_conn, env):
+    if env is not None:
+        monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "1")
+    user_id = insert_user(db_conn, DEMO_EMAIL, auth.hash_password("real-password-1"), role="ADMIN")
+    monkeypatch.setenv("DEV_AUTH_USER_ID", str(user_id))
+    client = TestClient(app)
+
+    assert client.get("/api/v1/auth/me").status_code == 401
+    assert login(client, DEMO_EMAIL, "any-password").status_code == 401
+
+
+def test_dev_bypass_still_works_in_development(monkeypatch, db_conn):
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "1")
+    user_id = insert_user(db_conn, DEMO_EMAIL, auth.hash_password("real-password-1"))
+    monkeypatch.setenv("DEV_AUTH_USER_ID", str(user_id))
+
+    response = TestClient(app).get("/api/v1/auth/me")
+    assert response.status_code == 200 and response.json()["user_id"] == user_id
+
+
+def test_backend_refuses_to_start_with_dev_bypass_in_production(monkeypatch):
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "1")
+
+    with pytest.raises(RuntimeError, match="DEV_AUTH_BYPASS"):
+        with TestClient(app):
+            pass
+
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "0")
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 200

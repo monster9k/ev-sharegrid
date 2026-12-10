@@ -29,6 +29,14 @@ def test_env_example_documents_compose_auth_values_without_secrets():
     assert "hash_password" in example
 
 
+def test_compose_backend_defaults_to_production_so_dev_bypass_is_refused():
+    backend = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["backend"]
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+
+    assert backend["environment"]["ENV"] == "${ENV:-production}"
+    assert "ENV=production" in example
+
+
 def test_backend_sees_real_client_ip_behind_nginx():
     dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
     nginx = (ROOT / "nginx" / "default.conf").read_text(encoding="utf-8")
