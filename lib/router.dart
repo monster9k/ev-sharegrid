@@ -16,6 +16,7 @@ import 'screens/user/profile_screen.dart';
 import 'screens/host/host_stations_screen.dart';
 import 'screens/host/host_ports_screen.dart';
 import 'screens/host/host_schedule_screen.dart';
+import 'screens/host/host_report_screen.dart';
 import 'screens/admin/admin_clusters_screen.dart';
 import 'screens/admin/admin_review_screen.dart';
 import 'screens/admin/admin_tariff_screen.dart';
@@ -108,6 +109,18 @@ List<RouteBase> _webRoutes(ApiClient client) => [
       child: HostScheduleScreen(
         key: ValueKey(state.uri.toString()),
         stationId: int.tryParse(state.uri.queryParameters['stationId'] ?? ''),
+        client: client,
+      ),
+    ),
+  ),
+  GoRoute(
+    path: '/host/report',
+    pageBuilder: (context, state) => NoTransitionPage(
+      key: state.pageKey,
+      child: HostReportScreen(
+        key: ValueKey(state.uri.toString()),
+        stationId: int.tryParse(state.uri.queryParameters['stationId'] ?? ''),
+        month: state.uri.queryParameters['month'],
         client: client,
       ),
     ),

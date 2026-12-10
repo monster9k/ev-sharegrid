@@ -33,6 +33,7 @@ const _hostItems = [
   _NavItem('/host/stations', AppIcons.station, 'Trạm của tôi'),
   _NavItem('/host/ports', AppIcons.tool, 'Cổng sạc & bảo trì'),
   _NavItem('/host/schedule', AppIcons.calendar, 'Lịch sạc tại trạm'),
+  _NavItem('/host/report', AppIcons.chart, 'Báo cáo tháng'),
 ];
 
 const _adminItems = [

@@ -303,6 +303,40 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> createHostStation(Map<String, dynamic> fields) =>
       postJson('/api/v1/host/stations', body: fields);
 
+  /// Partial edit of an owned station (`PATCH /host/stations/{id}`); only
+  /// the given fields change. A REJECTED station goes back to PENDING.
+  Future<Map<String, dynamic>> updateHostStation(
+    int stationId,
+    Map<String, dynamic> fields,
+  ) => _writeJson('PATCH', '/api/v1/host/stations/$stationId', fields);
+
+  /// Puts a whole approved station into ACTIVE / MAINTENANCE / OFFLINE.
+  /// [expectedBackAt] only applies when it is taken out of service.
+  Future<Map<String, dynamic>> changeHostStationStatus(
+    int stationId,
+    String status, {
+    DateTime? expectedBackAt,
+  }) => _writeJson('PATCH', '/api/v1/host/stations/$stationId/status', {
+    'status': status,
+    if (expectedBackAt != null)
+      'expected_back_at': formatVietnamIso(expectedBackAt),
+  });
+
+  /// Monthly report of an owned station; [month] is `YYYY-MM`.
+  Future<Map<String, dynamic>> getHostMonthlyReport(
+    int stationId,
+    String month,
+  ) => getJson(
+    '/api/v1/host/reports/monthly?station_id=$stationId&month=$month',
+  );
+
+  /// Same report as CSV text (UTF-8 with BOM, CRLF) for Excel.
+  Future<String> getHostMonthlyReportCsv(int stationId, String month) =>
+      getText(
+        '/api/v1/host/reports/monthly'
+        '?station_id=$stationId&month=$month&format=csv',
+      );
+
   Future<Map<String, dynamic>> addHostPort(
     int stationId,
     Map<String, dynamic> fields,
@@ -539,6 +573,27 @@ class ApiClient extends ChangeNotifier {
     final token = _accessToken;
     final response = await _client.get(_uri(path), headers: _headers);
     return _decodeObject(response, token: token);
+  }
+
+  /// GET of a non-JSON body (CSV); errors still follow the JSON contract.
+  Future<String> getText(String path) async {
+    final token = _accessToken;
+    final response = await _client.get(
+      _uri(path),
+      headers: {..._headers, 'Accept': 'text/csv, application/json'},
+    );
+    if (response.statusCode >= 400) {
+      await _decodeObject(response, token: token);
+    }
+    final bytes = response.bodyBytes;
+    final text = utf8.decode(bytes, allowMalformed: true);
+    // utf8.decode drops a leading BOM; keep it so Excel reads UTF-8 CSV.
+    final hasBom =
+        bytes.length >= 3 &&
+        bytes[0] == 0xEF &&
+        bytes[1] == 0xBB &&
+        bytes[2] == 0xBF;
+    return hasBom && !text.startsWith('﻿') ? '﻿$text' : text;
   }
 
   Future<Map<String, dynamic>> postJson(

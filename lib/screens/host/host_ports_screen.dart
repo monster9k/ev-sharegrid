@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
-import '../../data/charging_time.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
 import '../../widgets/web_shell.dart';
 import '../admin/admin_common.dart';
+import 'service_status_dialog.dart';
 
 class HostPortsScreen extends StatefulWidget {
   const HostPortsScreen({super.key, this.stationId, this.client});
@@ -49,10 +49,23 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
   }
 
   Future<void> _change(PortalRow port, String status) async {
-    final confirmed = await showDialog<_PortChange>(
+    final code = '${port['port_code']}';
+    final confirmed = await showDialog<ServiceChange>(
       context: context,
-      builder: (context) =>
-          _PortChangeDialog(portCode: '${port['port_code']}', status: status),
+      builder: (context) => ServiceStatusDialog(
+        title: switch (status) {
+          'ACTIVE' => 'Bật lại cổng $code?',
+          'MAINTENANCE' => 'Đưa cổng $code vào bảo trì?',
+          _ => 'Ngừng cổng $code?',
+        },
+        message: status == 'ACTIVE'
+            ? 'Cổng sẽ nhận xe trở lại. Thao tác này tối ưu lại lịch của '
+                  'cả cụm và có thể đổi lịch của người dùng khác.'
+            : 'Lịch tương lai trên cổng này được chuyển sang cổng khác nếu '
+                  'còn; nếu không, người dùng bị thiếu điện sẽ được báo. '
+                  'Thao tác này tối ưu lại lịch của cả cụm.',
+        askBackIn: status != 'ACTIVE',
+      ),
     );
     if (!mounted || confirmed == null) return;
     final backIn = confirmed.backIn;
@@ -63,17 +76,9 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
         expectedBackAt: backIn == null ? null : DateTime.now().add(backIn),
       ),
       (result) =>
-          'Cổng ${port['port_code']} · ${result['status']} · ${optimizationLabel(result)}',
+          'Cổng $code · ${portStatusLabel('${result['status']}')} · '
+          '${optimizationLabel(result)}',
     );
-  }
-
-  static String? _expectedBack(PortalRow port) {
-    final raw = port['expected_back_at'];
-    final instant = raw is String ? DateTime.tryParse(raw) : null;
-    if (instant == null) return null;
-    final local = vietnamWallTime(instant);
-    return 'Dự kiến hoạt động lại ${formatVietnamTime(instant)} '
-        '${formatChargingDate(local)}';
   }
 
   @override
@@ -145,12 +150,15 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       BoldText(
-                        '${port['port_code']} · ${port['connector_type']} · ${port['status']}',
+                        '${port['port_code']} · ${port['connector_type']} · '
+                        '${portStatusLabel('${port['status']}')}',
                       ),
                       MutedText(
                         '${port['min_power_kw']}–${port['max_power_kw']} kW',
                       ),
-                      if (_expectedBack(port) case final eta?) MutedText(eta),
+                      if (expectedBackLabel(port['expected_back_at'])
+                          case final eta?)
+                        MutedText(eta),
                       Wrap(
                         spacing: 8,
                         children: [
@@ -184,94 +192,6 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
           ],
         );
       }),
-    ],
-  );
-}
-
-class _PortChange {
-  const _PortChange(this.backIn);
-
-  /// Time until the port is expected back; null when unknown or ACTIVE.
-  final Duration? backIn;
-}
-
-/// Asks before a port change, because it re-optimizes the whole cluster.
-/// Taking a port down may also give the expected time it comes back.
-class _PortChangeDialog extends StatefulWidget {
-  const _PortChangeDialog({required this.portCode, required this.status});
-
-  final String portCode;
-  final String status;
-
-  @override
-  State<_PortChangeDialog> createState() => _PortChangeDialogState();
-}
-
-class _PortChangeDialogState extends State<_PortChangeDialog> {
-  static const _backIn = <String, Duration?>{
-    'Chưa rõ': null,
-    'Sau 1 giờ': Duration(hours: 1),
-    'Sau 2 giờ': Duration(hours: 2),
-    'Sau 4 giờ': Duration(hours: 4),
-    'Sau 1 ngày': Duration(days: 1),
-  };
-  String _choice = _backIn.keys.first;
-
-  String get _action => switch (widget.status) {
-    'ACTIVE' => 'Bật lại cổng ${widget.portCode}',
-    'MAINTENANCE' => 'Đưa cổng ${widget.portCode} vào bảo trì',
-    _ => 'Ngừng cổng ${widget.portCode}',
-  };
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('$_action?'),
-    content: SizedBox(
-      width: 380,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            widget.status == 'ACTIVE'
-                ? 'Cổng sẽ nhận xe trở lại. Thao tác này tối ưu lại lịch của '
-                      'cả cụm và có thể đổi lịch của người dùng khác.'
-                : 'Lịch tương lai trên cổng này được chuyển sang cổng khác nếu '
-                      'còn; nếu không, người dùng bị thiếu điện sẽ được báo. '
-                      'Thao tác này tối ưu lại lịch của cả cụm.',
-          ),
-          if (widget.status != 'ACTIVE') ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _choice,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Dự kiến hoạt động lại',
-              ),
-              items: [
-                for (final label in _backIn.keys)
-                  DropdownMenuItem(value: label, child: Text(label)),
-              ],
-              onChanged: (value) {
-                if (value != null) setState(() => _choice = value);
-              },
-            ),
-          ],
-        ],
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Quay lại'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(
-          context,
-          _PortChange(widget.status == 'ACTIVE' ? null : _backIn[_choice]),
-        ),
-        child: const Text('Xác nhận'),
-      ),
     ],
   );
 }

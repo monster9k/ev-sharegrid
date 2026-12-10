@@ -73,7 +73,7 @@ void main() {
     await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Tái tối ưu · OPTIMAL'), findsOneWidget);
-    expect(find.text('P44 · CCS2 · OFFLINE'), findsOneWidget);
+    expect(find.text('P44 · CCS2 · Ngừng hoạt động'), findsOneWidget);
     expect(find.text('Ngừng cổng'), findsNothing);
   });
 
@@ -129,7 +129,7 @@ void main() {
     await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Tái tối ưu · FEASIBLE'), findsOneWidget);
-    expect(find.text('P44 · CCS2 · ACTIVE'), findsOneWidget);
+    expect(find.text('P44 · CCS2 · Hoạt động'), findsOneWidget);
     expect(find.text('Bật lại cổng'), findsNothing);
     expect(find.textContaining('Dự kiến hoạt động lại'), findsNothing);
   });
