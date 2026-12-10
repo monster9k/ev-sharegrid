@@ -46,6 +46,8 @@ CREATE TABLE vehicle (
 );
 -- Biển số duy nhất trong số xe chưa lưu trữ (xe đã bán/xóa có thể được đăng ký lại).
 CREATE UNIQUE INDEX uq_vehicle_plate_active ON vehicle (plate_number) WHERE archived_at IS NULL;
+-- Mỗi người dùng tối đa một xe mặc định trong số xe chưa lưu trữ.
+CREATE UNIQUE INDEX uq_vehicle_default_per_user ON vehicle (user_id) WHERE is_default AND archived_at IS NULL;
 
 -- 4. grid_cluster
 CREATE TABLE grid_cluster (
@@ -102,7 +104,8 @@ CREATE TABLE port (
     port_id BIGSERIAL PRIMARY KEY,
     station_id BIGINT REFERENCES charging_station(station_id) ON DELETE CASCADE,
     port_code VARCHAR(20) NOT NULL,
-    connector_type VARCHAR(20) NOT NULL,
+    connector_type VARCHAR(20) NOT NULL
+        CONSTRAINT chk_port_connector_type CHECK (connector_type IN ('CCS2', 'Type2', 'CHAdeMO', 'AC_HOME')),
     control_type VARCHAR(20) CHECK (control_type IN ('CONTINUOUS', 'ON_OFF_SWITCH')),
     status VARCHAR(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'MAINTENANCE', 'OFFLINE')),
     min_power_kw NUMERIC(10,3) DEFAULT 0.000,
@@ -111,7 +114,9 @@ CREATE TABLE port (
     expected_back_at TIMESTAMPTZ,
     CONSTRAINT uk_station_port_code UNIQUE (station_id, port_code),
     CONSTRAINT ck_port_expected_back_at_inactive
-        CHECK (status <> 'ACTIVE' OR expected_back_at IS NULL)
+        CHECK (status <> 'ACTIVE' OR expected_back_at IS NULL),
+    CONSTRAINT chk_port_power_range
+        CHECK (min_power_kw >= 0 AND max_power_kw > 0 AND min_power_kw <= max_power_kw)
 );
 
 -- 7. tariff_window
@@ -220,7 +225,7 @@ CREATE TABLE schedule (
     request_id BIGINT REFERENCES charging_request(request_id),
     port_id BIGINT REFERENCES port(port_id),
     slot_start TIMESTAMPTZ NOT NULL,
-    power_kw NUMERIC(10,6) NOT NULL,
+    power_kw NUMERIC(10,6) NOT NULL CONSTRAINT chk_schedule_power_positive CHECK (power_kw > 0),
     version INT DEFAULT 1,
     is_active BOOLEAN DEFAULT TRUE
 );
@@ -306,3 +311,14 @@ CREATE TABLE outbox_event (
     attempts INT DEFAULT 0,
     status VARCHAR(20) DEFAULT 'PENDING'
 );
+
+-- Index truy vấn nóng (EV-T09; migration 041_hot_indexes.sql cho volume cũ).
+CREATE INDEX idx_charging_station_cluster_status ON charging_station (cluster_id, status);
+CREATE INDEX idx_charging_request_cluster_status ON charging_request (cluster_id, status);
+CREATE INDEX idx_charging_request_vehicle_arrival ON charging_request (vehicle_id, arrival_time);
+CREATE INDEX idx_charging_request_user ON charging_request (user_id);
+CREATE INDEX idx_run_request_request ON run_request (request_id);
+CREATE INDEX idx_schedule_request_slot ON schedule (request_id, slot_start);
+CREATE INDEX idx_schedule_run ON schedule (run_id);
+CREATE INDEX idx_charging_session_request ON charging_session (request_id);
+CREATE INDEX idx_notification_user_created ON notification (user_id, created_at DESC);

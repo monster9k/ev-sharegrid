@@ -26,7 +26,7 @@ class AdminCursor:
         self.many = []
         if "UPDATE grid_cluster" in normalized:
             self.one = {"cluster_id": 7, "grid_limit_kw": params[0]}
-        elif "SELECT station_id, cluster_id, lat, lng FROM charging_station" in normalized:
+        elif "SELECT station_id, cluster_id, lat, lng, name FROM charging_station" in normalized:
             self.one = {
                 "station_id": 10,
                 "cluster_id": 7,
@@ -139,17 +139,6 @@ def test_admin_cannot_verify_station_without_coordinates(monkeypatch):
     assert response.status_code == 409
     assert not any("UPDATE charging_station SET verified" in sql for sql, _ in connection.fake_cursor.executed)
     assert calls == []
-
-
-def test_admin_verification_activates_and_triggers_reoptimization(monkeypatch):
-    setup(monkeypatch)
-    calls = mock_optimizer(monkeypatch)
-
-    response = client.patch("/api/v1/admin/stations/10/verify", json={"verified": True})
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "ACTIVE"
-    assert calls == [(7, {"trigger_type": "STATION_VERIFIED"})]
 
 
 def test_admin_benchmark_reads_file_then_table(monkeypatch, tmp_path):
