@@ -179,8 +179,10 @@ def test_expired_or_tampered_tokens_are_rejected(monkeypatch):
         pass
 
 @pytest.fixture(autouse=True)
-def reset_limit(monkeypatch):
-    monkeypatch.setattr(auth_route, "_buckets", auth_route.OrderedDict())
+def reset_limit():
+    auth_route.reset_rate_limits()
+    yield
+    auth_route.reset_rate_limits()
 
 
 def test_register_login_and_profile_only_expose_public_fields(monkeypatch):
@@ -253,15 +255,16 @@ def test_null_db_hash_without_seed_denied_and_db_hash_has_priority(monkeypatch):
     assert client.post("/api/v1/auth/login", json={"email": ACTIVE_USER["email"], "password": "correct-password"}).status_code == 401
 
 
-def test_login_and_register_share_ip_limit_and_recover(monkeypatch):
-    monkeypatch.setattr(auth_route, "AUTH_LIMIT", 2)
+def test_login_and_register_limits_are_separate_and_recover(monkeypatch):
+    monkeypatch.setattr(auth_route.LOGIN_PER_ACCOUNT, "limit", 1)
+    monkeypatch.setattr(auth_route.REGISTER_PER_IP, "limit", 1)
     now = [100.]
     monkeypatch.setattr(auth_route, "monotonic", lambda: now[0])
     data = dict(full_name="Test", email=auth.DEMO_EMAILS[0], password=secrets.token_urlsafe(16))
-    assert client.post("/api/v1/auth/register", json=data).status_code == 409
     set_auth_config(monkeypatch)
     install_auth_db(monkeypatch)
     assert client.post("/api/v1/auth/login", json=data).status_code == 401
+    assert client.post("/api/v1/auth/register", json=data).status_code == 409
     for endpoint in ("login", "register"):
         response = client.post(f"/api/v1/auth/{endpoint}", json=data)
         assert response.status_code == 429 and response.headers["Retry-After"] == "60"

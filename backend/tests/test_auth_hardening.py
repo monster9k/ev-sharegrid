@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections import OrderedDict
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,8 +23,9 @@ def auth_env(monkeypatch):
     monkeypatch.setenv("DEV_AUTH_BYPASS", "0")
     monkeypatch.delenv("ENV", raising=False)
     monkeypatch.delenv("AUTH_PASSWORD_HASHES_JSON", raising=False)
-    for name in ("_buckets",):
-        monkeypatch.setattr(auth_route, name, OrderedDict(), raising=False)
+    auth_route.reset_rate_limits()
+    yield
+    auth_route.reset_rate_limits()
 
 
 def seed_env_hashes(monkeypatch, email=DEMO_EMAIL, password=SEED_PASSWORD):
@@ -84,5 +84,43 @@ def test_login_and_register_work_without_env_hashes(db_conn):
     registered = client.post(
         "/api/v1/auth/register",
         json={"full_name": "Chủ xe mới", "email": "new@example.test", "password": "new-user-pass-1"},
+    )
+    assert registered.status_code == 200
+
+
+def test_many_accounts_behind_one_ip_are_not_throttled_but_one_email_is(db_conn):
+    shared_hash = auth.hash_password("shared-pass-123")
+    emails = [f"driver{n}@example.test" for n in range(25)]
+    for email in emails:
+        insert_user(db_conn, email, shared_hash)
+    client = TestClient(app)
+
+    assert [login(client, email, "shared-pass-123").status_code for email in emails] == [200] * 25
+
+    wrong = [login(client, emails[0], "wrong-password").status_code for _ in range(21)]
+    assert wrong == [401] * 20 + [429]
+    assert login(client, emails[1], "shared-pass-123").status_code == 200
+
+
+def test_behind_proxy_headers_each_client_ip_has_its_own_quota(db_conn):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    insert_user(db_conn, "shared@example.test", auth.hash_password("shared-pass-123"))
+    client = TestClient(ProxyHeadersMiddleware(app, trusted_hosts="*"))
+
+    for _ in range(20):
+        login(client, "shared@example.test", "wrong-password", ip="198.51.100.1")
+    assert login(client, "shared@example.test", "wrong-password", ip="198.51.100.1").status_code == 429
+    assert login(client, "shared@example.test", "shared-pass-123", ip="198.51.100.2").status_code == 200
+
+
+def test_login_attempts_do_not_consume_registration_quota(db_conn):
+    client = TestClient(app)
+    for _ in range(21):
+        login(client, "ghost@example.test", "wrong-password")
+
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "Khách", "email": "guest@example.test", "password": "guest-pass-123"},
     )
     assert registered.status_code == 200

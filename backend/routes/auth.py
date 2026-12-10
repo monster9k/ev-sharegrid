@@ -76,24 +76,54 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"], route_class=A
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
-# One fixed window shared by login and registration, per client and per process.
-AUTH_LIMIT = 20
-AUTH_WINDOW = 60
-_buckets: OrderedDict[str, tuple[float, int]] = OrderedDict()
-_bucket_lock = Lock()
+class FixedWindowLimiter:
+    """In-process fixed-window counter per key (per backend process, not shared across replicas)."""
+
+    def __init__(self, limit: int, window: int = 60, max_keys: int = 10_000):
+        self.limit = limit
+        self.window = window
+        self.max_keys = max_keys
+        self._buckets: OrderedDict[str, tuple[float, int]] = OrderedDict()
+        self._lock = Lock()
+
+    def hit(self, key: str) -> None:
+        with self._lock:
+            now = monotonic()
+            while self._buckets and next(iter(self._buckets.values()))[0] <= now:
+                self._buckets.popitem(last=False)
+            until, count = self._buckets.get(key, (now + self.window, 0))
+            if count >= self.limit or (key not in self._buckets and len(self._buckets) >= self.max_keys):
+                raise HTTPException(429, detail="Quá nhiều lần thử. Vui lòng thử lại sau.",
+                                    headers={"Retry-After": str(max(1, math.ceil(until - now)))})
+            self._buckets[key] = (until, count + 1)
+
+    def forget(self, key: str) -> None:
+        with self._lock:
+            self._buckets.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._buckets.clear()
 
 
-def limit_auth(request: Request):
-    ip = request.client.host if request.client else "unknown"
-    with _bucket_lock:
-        now = monotonic()
-        while _buckets and next(iter(_buckets.values()))[0] <= now:
-            _buckets.popitem(last=False)
-        until, count = _buckets.get(ip, (now + AUTH_WINDOW, 0))
-        if count >= AUTH_LIMIT or (ip not in _buckets and len(_buckets) >= 10000):
-            raise HTTPException(429, detail="Quá nhiều lần thử. Vui lòng thử lại sau.",
-                                headers={"Retry-After": str(math.ceil(until - now))})
-        _buckets[ip] = (until, count + 1)
+# The client address is the real one only when uvicorn runs with --proxy-headers behind nginx
+# (backend/Dockerfile, nginx/default.conf); otherwise every user would share nginx's IP.
+LOGIN_PER_ACCOUNT = FixedWindowLimiter(20)   # per (email, IP): guessing one account's password
+LOGIN_PER_IP = FixedWindowLimiter(100)       # per IP: spraying many accounts from one client
+REGISTER_PER_IP = FixedWindowLimiter(20)
+
+
+def reset_rate_limits() -> None:
+    for limiter in (LOGIN_PER_ACCOUNT, LOGIN_PER_IP, REGISTER_PER_IP):
+        limiter.reset()
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def limit_register(request: Request):
+    REGISTER_PER_IP.hit(client_ip(request))
 
 
 class LoginRequest(BaseModel):
@@ -148,8 +178,12 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
-@router.post("/login", dependencies=[Depends(limit_auth)])
-def login(body: LoginRequest):
+@router.post("/login")
+def login(body: LoginRequest, request: Request):
+    ip = client_ip(request)
+    account_key = f"{body.email}|{ip}"
+    LOGIN_PER_ACCOUNT.hit(account_key)
+    LOGIN_PER_IP.hit(ip)
     connection = None
     try:
         connection = connect()
@@ -187,6 +221,7 @@ def login(body: LoginRequest):
     finally:
         if connection is not None:
             connection.close()
+    LOGIN_PER_ACCOUNT.forget(account_key)  # only consecutive failures count towards the lock
     return session_response(row)
 
 
@@ -209,7 +244,7 @@ def session_response(row):
     }
 
 
-@router.post("/register", dependencies=[Depends(limit_auth)])
+@router.post("/register", dependencies=[Depends(limit_register)])
 def register(body: RegisterRequest):
     duplicate = "Email này đã được sử dụng."
     if body.email in DEMO_EMAILS:

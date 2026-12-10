@@ -27,3 +27,15 @@ def test_env_example_documents_compose_auth_values_without_secrets():
     assert "AUTH_PASSWORD_HASHES_JSON=" in example
     assert "secrets.token_urlsafe(48)" in example
     assert "hash_password" in example
+
+
+def test_backend_sees_real_client_ip_behind_nginx():
+    dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    nginx = (ROOT / "nginx" / "default.conf").read_text(encoding="utf-8")
+    backend = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["backend"]
+
+    assert "--proxy-headers" in dockerfile and "--forwarded-allow-ips" in dockerfile
+    assert "FORWARDED_ALLOW_IPS" in backend["environment"]
+    # nginx is the edge: overwrite (not append) so clients cannot spoof the address used for rate limits.
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in nginx
+    assert "$proxy_add_x_forwarded_for" not in nginx

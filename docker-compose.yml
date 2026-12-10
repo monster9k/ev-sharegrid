@@ -66,6 +66,8 @@ services:
       AI_URL: ${AI_URL:-http://ai-engine:8001}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       AUTH_PASSWORD_HASHES_JSON: ${AUTH_PASSWORD_HASHES_JSON:?Set AUTH_PASSWORD_HASHES_JSON in .env}
+      # Private Docker ranges: the web (nginx) container reaches backend from the compose network.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
       CORS_ORIGINS:
       CORS_ORIGIN_REGEX:
       BENCHMARK_REPORT_PATH: ${BENCHMARK_REPORT_PATH:-/app/ai_engine/benchmark_real.json}
