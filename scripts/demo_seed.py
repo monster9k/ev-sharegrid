@@ -161,7 +161,7 @@ DEMO_STATIONS = (
 DEMO_MOTORBIKE = {
     "brand": "VinFast",
     "model_name": "Feliz S (LFP)",
-    "plate_number": "43B1-999.01",
+    "plate_number": "43-B1 999.01",  # dạng chuẩn xe máy (backend/plates.py)
     "nickname": "Feliz S (Mô phỏng)",
 }
 
@@ -265,10 +265,13 @@ def _ensure_demo_motorbike(cursor, user_id):
     cursor.execute(
         """
         INSERT INTO vehicle (user_id, model_id, plate_number, nickname, default_soc_target, is_default)
-        VALUES (%s, %s, %s, %s, 80.00, FALSE)
-        ON CONFLICT (plate_number) DO NOTHING
+        SELECT %s, %s, %s, %s, 80.00, FALSE
+        WHERE NOT EXISTS (
+            SELECT 1 FROM vehicle WHERE plate_number = %s AND archived_at IS NULL
+        )
         """,
-        (user_id, model[0], DEMO_MOTORBIKE["plate_number"], DEMO_MOTORBIKE["nickname"]),
+        (user_id, model[0], DEMO_MOTORBIKE["plate_number"], DEMO_MOTORBIKE["nickname"],
+         DEMO_MOTORBIKE["plate_number"]),
     )
 
 

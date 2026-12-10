@@ -1,4 +1,5 @@
--- NEW-T20: ràng buộc dữ liệu cho port, schedule, vehicle (đồng bộ với schema_19_tables.sql).
+-- NEW-T20: ràng buộc dữ liệu cho port và schedule (đồng bộ với schema_19_tables.sql).
+-- Ràng buộc một xe mặc định/người ở 051 (cần cột vehicle.archived_at của 050).
 -- Áp bằng runner: python -m backend.migrations (cả lượt chạy trong một transaction).
 -- Chạy lại được trên DB mới đã có các ràng buộc này (DROP ... IF EXISTS rồi thêm lại).
 
@@ -33,13 +34,3 @@ BEGIN
         ALTER TABLE schedule VALIDATE CONSTRAINT chk_schedule_power_positive;
     END IF;
 END $$;
-
--- 4. Một xe mặc định mỗi người dùng. Dữ liệu cũ có nhiều xe mặc định (đua giữa hai lần
---    đặt mặc định): giữ xe có vehicle_id nhỏ nhất, các xe khác thành không mặc định.
-UPDATE vehicle v SET is_default = FALSE
-WHERE v.is_default
-  AND EXISTS (
-      SELECT 1 FROM vehicle older
-      WHERE older.user_id = v.user_id AND older.is_default AND older.vehicle_id < v.vehicle_id
-  );
-CREATE UNIQUE INDEX IF NOT EXISTS uq_vehicle_default_per_user ON vehicle (user_id) WHERE is_default;

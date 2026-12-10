@@ -367,3 +367,59 @@ def test_second_default_vehicle_for_same_user_is_rejected(catalog_ids, db_conn):
     assert _db_error(
         db_conn, insert, (user_id, model_id, "43A-000.03", True)
     ) is errors.UniqueViolation
+
+
+def test_old_volume_data_is_normalized_before_constraints_apply(
+    catalog_ids, pg_database_url, db_conn
+):
+    from backend.migrations import apply_migrations
+
+    user_id, model_id = catalog_ids["user_id"], catalog_ids["model_id"]
+    with db_conn.cursor() as cursor:
+        # Volume cũ: chưa có ràng buộc của ticket 12, dữ liệu có alias đầu nối và hai xe mặc định.
+        cursor.execute("ALTER TABLE port DROP CONSTRAINT chk_port_connector_type")
+        cursor.execute("DROP INDEX uq_vehicle_default_per_user")
+        cursor.execute(
+            "DELETE FROM schema_migrations WHERE filename IN "
+            "('040_port_schedule_checks.sql', '051_vehicle_one_default.sql')"
+        )
+        cursor.execute(
+            "INSERT INTO port (station_id, port_code, connector_type, max_power_kw) "
+            "VALUES (%s, 'P1', 'CCS2_DC', 60)",
+            (catalog_ids["station_id"],),
+        )
+        cursor.execute(
+            "INSERT INTO vehicle (user_id, model_id, plate_number, is_default) "
+            "VALUES (%s, %s, '43A-000.01', TRUE), (%s, %s, '43A-000.02', TRUE) "
+            "RETURNING vehicle_id",
+            (user_id, model_id, user_id, model_id),
+        )
+        first_vehicle = min(row[0] for row in cursor.fetchall())
+    db_conn.commit()
+
+    applied = apply_migrations(pg_database_url)
+
+    assert applied == ["040_port_schedule_checks.sql", "051_vehicle_one_default.sql"]
+    port = _rows(db_conn, "SELECT connector_type FROM port")
+    assert port == [{"connector_type": "CCS2"}]
+    defaults = _rows(
+        db_conn, "SELECT vehicle_id FROM vehicle WHERE user_id = %s AND is_default", (user_id,)
+    )
+    assert defaults == [{"vehicle_id": first_vehicle}]
+
+
+def test_archived_default_vehicle_does_not_block_a_new_default(catalog_ids, db_conn):
+    user_id, model_id = catalog_ids["user_id"], catalog_ids["model_id"]
+    assert _db_error(
+        db_conn,
+        "INSERT INTO vehicle (user_id, model_id, plate_number, is_default, archived_at) "
+        "VALUES (%s, %s, '43A-000.01', TRUE, now())",
+        (user_id, model_id),
+    ) is None
+
+    assert _db_error(
+        db_conn,
+        "INSERT INTO vehicle (user_id, model_id, plate_number, is_default) "
+        "VALUES (%s, %s, '43A-000.02', TRUE)",
+        (user_id, model_id),
+    ) is None
