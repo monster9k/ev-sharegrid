@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.auth import AuthUser, get_current_user
 from backend.db import close_pool
 from backend.main import app
+from backend.tests.test_seed_constraints import catalog_frames, seeded_db  # noqa: F401 (fixture)
 from backend.tests.test_tariff_book import add_cluster, add_request, add_slots, add_station_with_port, add_tariffs
 
 
@@ -210,3 +211,104 @@ def test_unverifying_a_station_fails_its_booked_requests_and_notifies_each_owner
     assert CLIENT.get("/api/v1/notifications").json()["notifications"] == []
     as_user(bystander)
     assert all(item["type"] != "STATION_UNAVAILABLE" for item in CLIENT.get("/api/v1/notifications").json()["notifications"])
+
+
+# --- Seed demo: trạm giờ hành chính 06:00–22:00 đã duyệt sẵn -------------------------------
+
+
+def _office_hours_demo_stations(db_conn):
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT station_id, cluster_id, status, verified
+            FROM charging_station
+            WHERE source_type = 'SIMULATED' AND NOT is_24h
+              AND open_time = '06:00' AND close_time = '22:00'
+            ORDER BY station_id
+            """
+        )
+        rows = cursor.fetchall()
+    db_conn.rollback()
+    return rows
+
+
+def _book(user_id, vehicle_id, station_id, key):
+    arrival = (datetime.now(TZ) + timedelta(minutes=15)).replace(second=0, microsecond=0)
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(user_id, "USER", "user1@sharegrid.vn", "Khách")
+    return CLIENT.post("/api/v1/requests", json={
+        "user_id": user_id,
+        "vehicle_id": vehicle_id,
+        "station_id": station_id,
+        "arrival_time": arrival.isoformat(),
+        "departure_time": (arrival + timedelta(hours=20)).isoformat(),
+        "soc_now": 20,
+        "soc_target": 80,
+        "idempotency_key": key,
+    })
+
+
+def test_demo_seed_office_hours_stations_are_active_and_bookings_stay_inside_06_22(
+    seeded_db, db_conn, real_llf
+):
+    offices = _office_hours_demo_stations(db_conn)
+    assert len(offices) >= 2
+    assert all(status == "ACTIVE" and verified for _, _, status, verified in offices)
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT u.user_id, v.vehicle_id FROM app_user u JOIN vehicle v ON v.user_id = u.user_id "
+            "JOIN vehicle_model vm ON vm.model_id = v.model_id "
+            "WHERE u.email = 'user1@sharegrid.vn' AND vm.connector_type = 'CCS2' ORDER BY v.vehicle_id LIMIT 1"
+        )
+        user_id, vehicle_id = cursor.fetchone()
+        vehicles = []
+        for index in range(len(offices)):  # mỗi lượt đặt một xe để không trùng giờ
+            cursor.execute(
+                "INSERT INTO vehicle (user_id, model_id, plate_number) "
+                "SELECT user_id, model_id, %s FROM vehicle WHERE vehicle_id = %s RETURNING vehicle_id",
+                (f"43A-777.{index:02d}", vehicle_id),
+            )
+            vehicles.append(cursor.fetchone()[0])
+        cursor.execute(
+            """
+            SELECT DISTINCT s.station_id
+            FROM charging_station s JOIN port p ON p.station_id = s.station_id
+            WHERE s.station_id = ANY(%s) AND p.connector_type = 'CCS2' AND p.status = 'ACTIVE'
+            ORDER BY s.station_id
+            """,
+            ([station_id for station_id, *_ in offices],),
+        )
+        ccs2_office = [row[0] for row in cursor.fetchall()]
+    db_conn.commit()
+    assert ccs2_office, "cần ít nhất một trạm 06–22 demo có cổng CCS2 cho ô tô trong catalog"
+
+    for index, (station_id, _cluster_id, _, _) in enumerate(offices):
+        # Đặt ở chính trạm (nếu xe cắm được) hoặc ở trạm khác cùng cụm: cụm không còn 502.
+        target = station_id if station_id in ccs2_office else _other_ccs2_station(db_conn, station_id)
+        response = _book(user_id, vehicles[index], target, f"office-hours-{index}")
+        assert response.status_code == 200, response.text
+
+        if target == station_id:
+            schedule = CLIENT.get(f"/api/v1/requests/{response.json()['request_id']}/schedule").json()
+            starts = [datetime.fromisoformat(slot["slot_start"]).astimezone(TZ) for slot in schedule["slots"]]
+            assert starts, "20 giờ tới luôn có giờ mở cửa nên phải có slot"
+            assert all(time(6) <= start.time() < time(22) for start in starts), starts
+
+
+def _other_ccs2_station(db_conn, station_id):
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT s.station_id
+            FROM charging_station s
+            JOIN charging_station office ON office.station_id = %s AND office.cluster_id = s.cluster_id
+            JOIN port p ON p.station_id = s.station_id
+            WHERE s.status = 'ACTIVE' AND s.station_id <> office.station_id
+              AND p.connector_type = 'CCS2' AND p.status = 'ACTIVE'
+            ORDER BY s.station_id LIMIT 1
+            """,
+            (station_id,),
+        )
+        row = cursor.fetchone()
+    db_conn.rollback()
+    assert row is not None
+    return row[0]

@@ -10,9 +10,8 @@ Seed chỉ thêm dòng còn thiếu (khóa tự nhiên: email HOST, `ocpp_id` tr
 trạm, biển số xe), không ghi đè: ADMIN duyệt/khóa trạm demo vẫn giữ sau mỗi lần
 `docker compose up` chạy lại catalog-seed.
 
-Trạm giờ hành chính 06:00–22:00 để PENDING (chưa duyệt): snapshot tối ưu hiện chỉ biểu diễn
-trạm 24h (`backend/ai_contract.py::_station_interval`), duyệt trạm không 24h trước khi có
-ticket 07 sẽ làm lỗi cả cụm.
+Trạm giờ hành chính 06:00–22:00 được duyệt sẵn (ACTIVE/verified): snapshot tối ưu cắt
+cửa sổ lập lịch theo giờ mở cửa gần nhất (`backend/ai_contract.py::_station_interval`, ticket 07).
 """
 
 SOURCE_REF = "DEMO_SEED scripts/demo_seed.py – dữ liệu mô phỏng, không phải khảo sát"
@@ -121,7 +120,7 @@ DEMO_STATIONS = (
         "address": "Đường Nguyễn Văn Linh, Hải Châu, Đà Nẵng",
         "province": "Đà Nẵng",
         "supported_vehicle_type": "CAR",
-        "status": "PENDING",
+        "status": "ACTIVE",
         "lat": 16.054400,
         "lng": 108.202200,
         "open_time": "06:00",
@@ -142,7 +141,7 @@ DEMO_STATIONS = (
         "address": "Đường Lê Văn Hiến, Ngũ Hành Sơn, Đà Nẵng",
         "province": "Đà Nẵng",
         "supported_vehicle_type": "ALL",
-        "status": "PENDING",
+        "status": "ACTIVE",
         "lat": 16.033000,
         "lng": 108.246000,
         "open_time": "06:00",
