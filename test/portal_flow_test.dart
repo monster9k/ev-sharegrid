@@ -75,6 +75,58 @@ void main() {
     expect(find.text('Ngừng cổng'), findsNothing);
   });
 
+  testWidgets('Host bật lại cổng bảo trì và thấy giờ dự kiến trước đó', (
+    tester,
+  ) async {
+    var status = 'MAINTENANCE';
+    String? backAt = '2026-12-10T15:30:00+07:00';
+    final client = _client('HOST', (request) {
+      if (request.url.path == '/api/v1/host/ports/44/status') {
+        expect(request.method, 'PATCH');
+        expect(jsonDecode(request.body), {'status': 'ACTIVE'});
+        status = 'ACTIVE';
+        backAt = null;
+        return {
+          'port_id': 44,
+          'status': status,
+          'expected_back_at': null,
+          'optimization_status': 'FEASIBLE',
+        };
+      }
+      expect(request.url.path, '/api/v1/host/stations');
+      return {
+        'data': [
+          {
+            'station_id': 8,
+            'name': 'Trạm thử',
+            'status': 'ACTIVE',
+            'ports': [
+              {
+                'port_id': 44,
+                'port_code': 'P44',
+                'status': status,
+                'connector_type': 'CCS2',
+                'expected_back_at': backAt,
+              },
+            ],
+          },
+        ],
+      };
+    });
+    await _signIn(client);
+    await tester.pumpWidget(
+      EvShareGridApp(initialLocation: '/host/ports', api: client),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dự kiến hoạt động lại 15:30 10/12/2026'), findsOneWidget);
+    await tester.tap(find.text('Bật lại cổng'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tái tối ưu · FEASIBLE'), findsOneWidget);
+    expect(find.text('P44 · CCS2 · ACTIVE'), findsOneWidget);
+    expect(find.text('Bật lại cổng'), findsNothing);
+    expect(find.textContaining('Dự kiến hoạt động lại'), findsNothing);
+  });
+
   testWidgets('Admin gửi công suất mới và hiển thị trạng thái tái tối ưu', (
     tester,
   ) async {
