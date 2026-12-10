@@ -524,6 +524,29 @@ def _notify_schedule_changes(
         )
 
 
+# Câu giải thích thêm vào explanation khi lịch là FALLBACK (CLAUDE.md §6.7: nêu lý do thực tế).
+FALLBACK_REASON_TEXT = {
+    "THRESHOLD_EXCEEDED": "số request vượt ngưỡng của bộ giải chính",
+    "TIME_BUDGET_EXHAUSTED": "bộ giải chính hết thời gian cho phép",
+    "SEED_NOT_IMPROVED": "bộ giải chính không cải thiện được nghiệm ban đầu",
+    "SOLVER_ERROR": "bộ giải chính gặp lỗi",
+}
+
+
+def fallback_reason_of(response: Mapping[str, Any]) -> str | None:
+    """``fallback_reason`` AI trả (chuỗi enum), None khi NONE/không có."""
+    reason = response.get("fallback_reason")
+    reason = getattr(reason, "value", reason)
+    return None if reason in (None, "", "NONE") else str(reason)
+
+
+def _with_fallback_note(explanation: str | None, status: str, algorithm: str, reason: str | None) -> str | None:
+    if status != "FALLBACK" or reason is None:
+        return explanation
+    note = f"Lịch dự phòng ({algorithm}): {FALLBACK_REASON_TEXT.get(reason, reason)} ({reason})."
+    return f"{explanation} {note}" if explanation else note
+
+
 def save_schedule_version(
     cursor: Any,
     *,
@@ -544,6 +567,7 @@ def save_schedule_version(
     )
     status = str(response["status"])
     algorithm = response.get("algorithm")
+    fallback_reason = fallback_reason_of(response)
     if status == "ERROR" or not algorithm:
         raise AIUpstreamError(502, "AI Engine returned no usable optimization result")
     allowed_statuses = {"OPTIMAL", "FEASIBLE", "FALLBACK", "INFEASIBLE"}
@@ -675,9 +699,9 @@ def save_schedule_version(
     cursor.execute(
         """
         INSERT INTO optimization_run (
-            cluster_id, job_id, algorithm, trigger_type, status, solve_ms,
+            cluster_id, job_id, algorithm, trigger_type, status, fallback_reason, solve_ms,
             seed, slot_minutes, n_requests, input_json, kpi_json
-        ) VALUES (%s, %s, %s, %s, %s, %s, 42, 15, %s, %s::jsonb, %s::jsonb)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 42, 15, %s, %s::jsonb, %s::jsonb)
         RETURNING run_id
         """,
         (
@@ -686,6 +710,7 @@ def save_schedule_version(
             str(algorithm),
             trigger_type,
             status,
+            fallback_reason,
             int(_decimal(response["solve_ms"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
             len(snapshot["requests"]),
             _json({**dict(snapshot), "input_version": input_version}),
@@ -710,7 +735,7 @@ def save_schedule_version(
                 result["shortfall_kwh"],
                 result["expected_soc"],
                 result["estimated_cost_vnd"],
-                result["explanation"],
+                _with_fallback_note(result["explanation"], status, str(algorithm), fallback_reason),
             ),
         )
 

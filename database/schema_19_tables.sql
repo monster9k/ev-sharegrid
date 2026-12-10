@@ -246,7 +246,9 @@ CREATE TABLE optimization_run (
     n_requests INT NOT NULL,
     weights_json JSONB,
     input_json JSONB,
-    kpi_json JSONB
+    kpi_json JSONB,
+    -- FallbackReason AI trả (NULL khi NONE); xem migration 330.
+    fallback_reason VARCHAR(30)
 );
 
 -- 12. run_request

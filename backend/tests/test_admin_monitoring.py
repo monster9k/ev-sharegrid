@@ -99,6 +99,41 @@ def test_runs_report_each_optimization_round_as_the_solver_returned_it(world, mo
     }
 
 
+def test_a_fallback_run_keeps_the_reason_the_solver_gave_and_explains_it_to_the_user(world, monkeypatch):
+    def fallback(snapshot):
+        body = answer(snapshot, solve_ms=900, status="FALLBACK", algorithm="LLF").model_dump(mode="json")
+        return OptimizeResponse.model_validate({**body, "fallback_reason": "TIME_BUDGET_EXHAUSTED"})
+
+    monkeypatch.setattr(ai_contract, "_call_ai", fallback)
+    alice = world["alice"]
+    created = post_booking(alice, booking(alice, world["station_id"], "a-fallback")).json()
+    worker.run_until_idle("test-worker")
+
+    as_admin()
+    [run] = CLIENT.get("/api/v1/admin/runs", params={"cluster_id": world["cluster_id"]}).json()["runs"]
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(alice[0], "USER", "alice@sharegrid.vn", "Alice")
+    schedule = CLIENT.get(f"/api/v1/requests/{created['request_id']}/schedule").json()
+
+    assert (run["status"], run["algorithm"], run["fallback"], run["fallback_reason"]) == (
+        "FALLBACK", "LLF", True, "TIME_BUDGET_EXHAUSTED",
+    )
+    assert schedule["solver_status"] == "FALLBACK"
+    assert schedule["explanation"].startswith("AI giả trong test.")
+    assert "Lịch dự phòng (LLF): bộ giải chính hết thời gian cho phép" in schedule["explanation"]
+
+
+def test_an_optimal_run_has_no_fallback_reason(world, monkeypatch):
+    monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: answer(snapshot, solve_ms=5))
+    alice = world["alice"]
+    post_booking(alice, booking(alice, world["station_id"], "a-optimal"))
+    worker.run_until_idle("test-worker")
+
+    as_admin()
+    [run] = CLIENT.get("/api/v1/admin/runs", params={"cluster_id": world["cluster_id"]}).json()["runs"]
+
+    assert (run["status"], run["fallback_reason"]) == ("OPTIMAL", None)
+
+
 def test_monitoring_is_for_admins_only(world):
     app.dependency_overrides[get_current_user] = lambda: AuthUser(2, "USER", "u@sharegrid.vn", "Khách")
 

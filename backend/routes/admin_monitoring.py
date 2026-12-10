@@ -53,7 +53,7 @@ def _runs(cursor: Any, cluster_id: int | None, status: str | None, algorithm: st
     params = {"cluster_id": cluster_id, "status": status, "algorithm": algorithm, "limit": limit}
     cursor.execute(
         f"""
-        SELECT r.run_id, r.job_id, r.cluster_id, c.name AS cluster_name, r.algorithm, r.status,
+        SELECT r.run_id, r.job_id, r.cluster_id, c.name AS cluster_name, r.algorithm, r.status, r.fallback_reason,
                r.trigger_type, r.solve_ms, r.n_requests, r.started_at, r.kpi_json,
                COALESCE((r.input_json ->> 'input_version')::bigint, j.target_version) AS version
         FROM optimization_run r
@@ -75,6 +75,7 @@ def _runs(cursor: Any, cluster_id: int | None, status: str | None, algorithm: st
             "algorithm": row["algorithm"],
             "status": row["status"],
             "fallback": row["status"] == "FALLBACK",
+            "fallback_reason": row["fallback_reason"],
             "trigger_type": row["trigger_type"],
             "solve_ms": int(row["solve_ms"]),
             "n_requests": int(row["n_requests"]),
