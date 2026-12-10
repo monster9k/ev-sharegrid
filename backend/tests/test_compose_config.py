@@ -69,3 +69,19 @@ def test_compose_runs_a_separate_optimization_worker_on_the_backend_image():
     assert "ports" not in worker
     assert worker["depends_on"]["catalog-seed"]["condition"] == "service_completed_successfully"
     assert worker["depends_on"]["ai-engine"]["condition"] == "service_healthy"
+
+
+def test_ci_runs_the_whole_python_suite_with_postgis_and_a_real_ai_engine():
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-check.yml").read_text(encoding="utf-8"))
+    steps = [step.get("run", "") for step in workflow["jobs"]["python"]["steps"]]
+    assert "sh scripts/test.sh" in steps  # không tham số: backend + AI
+
+    harness = yaml.safe_load((ROOT / "docker-compose.test.yml").read_text(encoding="utf-8"))["services"]
+    backend_tests = harness["backend-tests"]
+    assert harness["test-db"]["image"].startswith("postgis/postgis:")
+    assert backend_tests["depends_on"]["test-db"]["condition"] == "service_healthy"
+    # 9 case kiểm chứng (test_verification_cases.py) gọi AI Engine thật qua HTTP.
+    assert backend_tests["depends_on"]["ai-engine"]["condition"] == "service_healthy"
+    assert backend_tests["environment"]["TEST_AI_URL"] == "http://ai-engine:8001"
+    assert "ai_engine.main:app" in harness["ai-engine"]["entrypoint"]
+    assert "ports" not in harness["ai-engine"]
