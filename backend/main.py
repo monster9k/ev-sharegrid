@@ -18,6 +18,7 @@ from backend.routes.admin import router as admin_router
 from backend.routes.admin_monitoring import router as admin_monitoring_router
 from backend.routes.clusters import router as clusters_router
 from backend.routes.host import router as host_router
+from backend import notification_stream
 from backend.routes.jobs import router as jobs_router
 from backend.routes.notifications import router as notifications_router
 from backend.routes.request_actions import router as request_actions_router
@@ -30,6 +31,7 @@ from backend.routes.vehicles import router as vehicles_router
 async def lifespan(_app: FastAPI):
     check_startup_configuration()
     yield
+    notification_stream.HUB.stop()  # đóng kết nối LISTEN của SSE
 
 
 app = FastAPI(title="EV ShareGrid Backend API", version="1.0.0", lifespan=lifespan)

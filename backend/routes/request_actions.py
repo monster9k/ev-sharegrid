@@ -7,7 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from backend import commitment
+from backend import commitment, walkin
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
@@ -71,7 +71,8 @@ def cancel_request(
         with connection:
             with dict_cursor(connection) as cursor:
                 cursor.execute(
-                    "SELECT cluster_id, status FROM charging_request WHERE request_id = %s AND user_id = %s FOR UPDATE",
+                    "SELECT cluster_id, status, station_id, CURRENT_TIMESTAMP AS now FROM charging_request "
+                    "WHERE request_id = %s AND user_id = %s FOR UPDATE",
                     (request_id, user.user_id),
                 )
                 row = cursor.fetchone()
@@ -91,6 +92,8 @@ def cancel_request(
                 )
                 # Cùng transaction với việc hủy: cụm vào hàng đợi, worker xếp lại phần còn lại.
                 job_id = enqueue_optimization(cursor, cluster_id, "USER_CANCEL", request_ids=[request_id])
+                # Cổng có thể vừa rảnh (kể cả cổng walk-in này đang giữ): người chờ kế tiếp được giữ cổng.
+                walkin.promote(cursor, int(_row_value(row, "station_id", 2)), at=_row_value(row, "now", 3))
     except HTTPException:
         raise
     except Exception as exc:
@@ -172,8 +175,15 @@ def checkin_request(
                 )
                 session = cursor.fetchone()
                 session_id = int(_row_value(session, "session_id", 0))
+                # Walk-in đang chờ/giữ cổng đã ngồi vào cổng: rời hàng chờ ảo (ticket 19).
                 cursor.execute(
-                    "UPDATE charging_request SET status = 'CHARGING' WHERE request_id = %s AND user_id = %s",
+                    """
+                    UPDATE charging_request
+                    SET status = 'CHARGING',
+                        walkin_status = CASE WHEN is_walk_in THEN 'SEATED' END,
+                        held_port_id = NULL, hold_expires_at = NULL
+                    WHERE request_id = %s AND user_id = %s
+                    """,
                     (request_id, user.user_id),
                 )
                 is_late = checked_at > arrival_time

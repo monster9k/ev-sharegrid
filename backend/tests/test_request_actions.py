@@ -48,9 +48,10 @@ class ActionCursor:
                     "soc_now": 20,
                     "checked_at": self.checked_at,
                 }
-        elif "SELECT cluster_id, status FROM charging_request" in normalized:
+        elif "SELECT cluster_id, status, station_id" in normalized:
             if self.found:
-                self.one = {"cluster_id": 7, "status": self.status}
+                self.one = {"cluster_id": 7, "status": self.status, "station_id": 10,
+                            "now": self.checked_at}
         elif "SELECT session_id FROM charging_session" in normalized:
             self.one = None
         elif "SELECT port_id FROM schedule" in normalized:
@@ -96,6 +97,8 @@ def setup(monkeypatch, *, status="SCHEDULED", late=True, found=True):
     connection = ActionConnection(status=status, late=late, found=found)
     monkeypatch.setattr(request_actions, "connect", lambda: connection)
     monkeypatch.setattr(request_actions, "dict_cursor", lambda conn: conn.cursor())
+    # Hàng chờ walk-in có test riêng trên DB thật (test_walkin.py).
+    monkeypatch.setattr(request_actions.walkin, "promote", lambda cursor, station_id, *, at: [])
     monkeypatch.setitem(
         app.dependency_overrides,
         get_current_user,

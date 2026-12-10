@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from backend import tariff_book
+from backend import tariff_book, walkin
 from backend.db import dict_cursor, transaction
 from backend.jobs import enqueue_optimization
 from backend.tariff_book import VN_TZ
@@ -48,6 +48,8 @@ TRANSITIONS: dict[str, tuple[frozenset[str], str | None]] = {
     "DEPARTURE_REACHED": (_CHARGING, "DONE"),
     "ENERGY_DELIVERED": (_CHARGING, "DONE"),
     "NO_SHOW": (_BOOKED, "NO_SHOW"),
+    # Walk-in được giữ cổng nhưng không check-in trước hold_expires_at (ticket 19)
+    "HOLD_EXPIRED": (frozenset({"PENDING", "SCHEDULED", "CONFIRMED"}), "NO_SHOW"),
     "EXPIRE": (frozenset({"PENDING"}), "FAILED"),
     # ADMIN hủy duyệt trạm khi xe đang sạc
     "STATION_UNAVAILABLE": (_CHARGING, "DONE"),
@@ -236,7 +238,7 @@ def _session_energy(cursor: Any, request: Mapping[str, Any], session: Mapping[st
 def _lock_request(cursor: Any, request_id: int, user_id: int | None) -> dict[str, Any]:
     query = """
         SELECT request_id, user_id, cluster_id, station_id, status, arrival_time, departure_time,
-               soc_now, soc_target, battery_kwh_snapshot, eta, energy_needed_kwh
+               soc_now, soc_target, battery_kwh_snapshot, eta, energy_needed_kwh, walkin_status
         FROM charging_request WHERE request_id = %s
     """
     params: tuple[Any, ...] = (request_id,)
@@ -427,6 +429,20 @@ def transition(
             f"mà chưa check-in nên lịch từ {_hhmm(at)} đã được nhả cho xe khác. "
             "Hãy đặt lại nếu bạn vẫn cần sạc.",
         )
+    elif event == "HOLD_EXPIRED":
+        result.freed_slots = _retire_slots(
+            cursor, result.request_id, "slot_start + INTERVAL '15 minutes' > %s", (at,),
+        )
+        cursor.execute(
+            "UPDATE charging_request SET status = 'NO_SHOW', walkin_status = 'EXPIRED' WHERE request_id = %s",
+            (result.request_id,),
+        )
+        _notify(
+            cursor, request, "NO_SHOW", "Đã hết giờ giữ cổng",
+            f"Yêu cầu sạc #{result.request_id}: quá giờ giữ cổng lúc {_hhmm(at)} mà chưa check-in "
+            "nên cổng đã được nhường cho người kế tiếp trong hàng chờ. "
+            "Hãy quét lại mã QR tại trạm nếu bạn vẫn cần sạc.",
+        )
     elif event == "EXPIRE":
         result.freed_slots = _retire_slots(
             cursor, result.request_id, "slot_start + INTERVAL '15 minutes' > %s", (at,),
@@ -437,6 +453,10 @@ def transition(
             f"Yêu cầu sạc #{result.request_id} chưa được xếp lịch trước giờ rời "
             f"{_hhmm(request['departure_time'])} nên đã đóng.",
         )
+
+    # Cổng có thể vừa rảnh: người đầu hàng chờ walk-in của trạm được giữ cổng (ticket 19).
+    if target in {"DONE", "NO_SHOW", "FAILED"}:
+        result.extra["walkin_held"] = walkin.promote(cursor, int(request["station_id"]), at=at)
 
     # Báo trễ luôn xếp job: cửa sổ sạc đã đổi dù chưa có slot nào bị nhả.
     if enqueue and event in TRIGGERS and (result.freed_slots or event == "REPORT_LATE"):
@@ -565,6 +585,7 @@ class SweepReport:
     expired: list[int] = field(default_factory=list)
     energy_updated: int = 0
     job_ids: dict[int, int] = field(default_factory=dict)
+    walkin_held: list[int] = field(default_factory=list)
 
 
 def grace_period(minutes: int | None = None) -> timedelta:
@@ -601,10 +622,18 @@ def simulate_energy(cursor: Any, now: datetime) -> int:
 
 def _sweep_event(cursor: Any, request: Mapping[str, Any], now: datetime, grace: timedelta) -> str | None:
     status = str(request["status"])
+    walkin_status = request.get("walkin_status")
+    if (walkin_status == "HELD" and status in {"PENDING", *_BOOKED}
+            and min(request["hold_expires_at"], request["departure_time"]) <= now):
+        return "HOLD_EXPIRED"
     if status == "PENDING":
         return "EXPIRE" if request["departure_time"] <= now else None
     if status in _BOOKED:
-        due = min(request["arrival_time"] + grace, request["departure_time"])
+        # Walk-in còn trong hàng chờ ảo đang đợi cổng, không phải vắng mặt: chỉ đóng khi tới giờ rời.
+        if walkin_status == "WAITING":
+            due = request["departure_time"]
+        else:
+            due = min(request["arrival_time"] + grace, request["departure_time"])
         return "NO_SHOW" if due <= now else None
     if status != "CHARGING":
         return None
@@ -630,7 +659,10 @@ def sweep(now: datetime | None = None, *, grace_minutes: int | None = None) -> S
     1. simulator cập nhật ``energy_kwh`` của phiên đang mở;
     2. CHARGING quá giờ rời → DONE (``DEPARTURE_REACHED``); đủ điện → DONE (``ENERGY_DELIVERED``);
     3. SCHEDULED/CONFIRMED quá ``arrival + grace`` (hoặc tới giờ rời) chưa check-in → NO_SHOW;
-    4. PENDING tới giờ rời mà chưa có lịch → FAILED.
+       walk-in đang chờ chỉ khi tới giờ rời; walk-in được giữ cổng quá ``hold_expires_at`` →
+       NO_SHOW (``HOLD_EXPIRED``, cổng sang người kế tiếp);
+    4. PENDING tới giờ rời mà chưa có lịch → FAILED;
+    5. cấp cổng rảnh cho người chờ walk-in ở mọi trạm.
 
     Request bị khóa bởi route khác được bỏ qua (SKIP LOCKED), lượt sau xử lý. Mỗi cụm có slot
     được nhả nhận một job ``SWEEP``.
@@ -643,19 +675,22 @@ def sweep(now: datetime | None = None, *, grace_minutes: int | None = None) -> S
         candidates = _all(
             cursor,
             """
-            SELECT request_id, cluster_id, status, arrival_time, departure_time, energy_needed_kwh
+            SELECT request_id, cluster_id, status, arrival_time, departure_time, energy_needed_kwh,
+                   walkin_status, hold_expires_at
             FROM charging_request
             WHERE status = 'CHARGING'
                OR (status IN ('SCHEDULED', 'CONFIRMED')
                    AND LEAST(arrival_time + %s, departure_time) <= %s)
                OR (status = 'PENDING' AND departure_time <= %s)
+               OR (walkin_status = 'HELD' AND status IN ('PENDING', 'SCHEDULED', 'CONFIRMED')
+                   AND hold_expires_at <= %s)
             ORDER BY request_id
             FOR UPDATE SKIP LOCKED
             """,
-            (grace, now, now),
+            (grace, now, now, now),
         )
         freed: dict[int, list[int]] = {}
-        buckets = {"NO_SHOW": report.no_show, "EXPIRE": report.expired}
+        buckets = {"NO_SHOW": report.no_show, "HOLD_EXPIRED": report.no_show, "EXPIRE": report.expired}
         for candidate in candidates:
             event = _sweep_event(cursor, candidate, now, grace)
             if event is None:
@@ -675,6 +710,8 @@ def sweep(now: datetime | None = None, *, grace_minutes: int | None = None) -> S
             report.job_ids[cluster_id] = enqueue_optimization(
                 cursor, cluster_id, "SWEEP", request_ids=request_ids,
             )
+        # Cổng rảnh vì lý do khác (đổi lịch, sửa xong cổng): cấp cho người chờ walk-in.
+        report.walkin_held = walkin.promote_all(cursor, at=now)
     return report
 
 
