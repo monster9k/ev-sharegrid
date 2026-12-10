@@ -8,19 +8,23 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from ai_engine.schemas import (
     Algorithm, BenchmarkRequest, BenchmarkResponse, ForecastModel, ForecastRequest, ForecastResponse,
 )
-from backend.ai_contract import AI_TIMEOUT_SECONDS, build_cluster_snapshot
+from backend.ai_contract import AI_TIMEOUT_SECONDS
+from backend.station_lifecycle import (
+    StationEdit, dry_run_cluster_snapshot, edit_station, fail_requests_at_station, notify_station_owner,
+)
 from backend.jobs import enqueue_optimization, queued_fields
-from backend import tariff_book
+from backend import audit, tariff_book
 from backend.auth import AuthUser, require_roles
-from backend.db import connect, dict_cursor
+from backend.db import connect, dict_cursor, transaction
 
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin Portal"])
@@ -29,8 +33,46 @@ DEFAULT_BENCHMARK_REPORT_PATH = "/app/ai_engine/benchmark_real.json"
 CLOCK_PATTERN = re.compile(r"^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$")
 
 
-class ClusterGridLimitPatch(BaseModel):
-    grid_limit_kw: float = Field(gt=0, le=1_000_000)
+class ClusterPatch(BaseModel):
+    """Sửa một phần cụm: chỉ trường có trong body được đổi (h3_index/centroid gửi null để xóa)."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    province: str | None = Field(default=None, min_length=1, max_length=50)
+    grid_limit_kw: float | None = Field(default=None, gt=0, le=1_000_000)
+    timezone: str | None = Field(default=None, max_length=50)
+    status: Literal["ACTIVE", "INACTIVE"] | None = None
+    h3_index: str | None = Field(default=None, max_length=20)
+    centroid_lat: float | None = Field(default=None, ge=-90, le=90)
+    centroid_lng: float | None = Field(default=None, ge=-180, le=180)
+
+    @field_validator("name", "province")
+    @classmethod
+    def _nonblank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("value must not be blank")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str | None) -> str | None:
+        return None if value is None else _valid_timezone(value)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        given = self.model_fields_set
+        if not given:
+            raise ValueError("gửi ít nhất một trường cần sửa")
+        for name in ("name", "province", "grid_limit_kw", "timezone", "status"):
+            if name in given and getattr(self, name) is None:
+                raise ValueError(f"{name} không được null")
+        if ("centroid_lat" in given) != ("centroid_lng" in given) or (
+            (self.centroid_lat is None) != (self.centroid_lng is None)
+        ):
+            raise ValueError("centroid_lat and centroid_lng must be supplied together")
+        return self
 
 
 class StationVerifyPatch(BaseModel):
@@ -132,114 +174,79 @@ def get_admin_stations(
 
 
 @router.patch("/clusters/{cluster_id}")
-def update_cluster_grid_limit(
+def update_cluster(
     cluster_id: int,
-    body: ClusterGridLimitPatch,
-    _admin: AuthUser = Depends(require_roles("ADMIN")),
+    body: ClusterPatch,
+    admin: AuthUser = Depends(require_roles("ADMIN")),
 ):
+    """Sửa một phần thông tin cụm. Đổi trần cụm hoặc múi giờ của cụm ACTIVE → xếp job tối ưu lại;
+    đổi tên/tỉnh/tọa độ thì không. Không cho ngừng cụm còn trạm ACTIVE hoặc request đang mở."""
+    changes = body.model_dump(exclude_unset=True)
+    job_id = None
     try:
-        connection = connect()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
-    try:
-        with connection:
-            with dict_cursor(connection) as cursor:
-                cursor.execute(
-                    "UPDATE grid_cluster SET grid_limit_kw = %s WHERE cluster_id = %s AND status = 'ACTIVE' RETURNING cluster_id, grid_limit_kw",
-                    (body.grid_limit_kw, cluster_id),
-                )
-                row = cursor.fetchone()
-                if row is None:
-                    raise HTTPException(status_code=404, detail="Active grid cluster not found")
-                result = {"cluster_id": int(row["cluster_id"]), "grid_limit_kw": float(row["grid_limit_kw"])}
-                result.update(queued_fields(enqueue_optimization(cursor, cluster_id, "GRID_LIMIT_CHANGED")))
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            cursor.execute(
+                f"SELECT {', '.join(CLUSTER_COLUMNS)} FROM grid_cluster WHERE cluster_id = %s FOR UPDATE",
+                (cluster_id,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise _error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối.", {"cluster_id": cluster_id})
+            before = _cluster_json(row)
+            if "name" in changes and _cluster_name_taken(cursor, changes["name"], cluster_id):
+                raise _cluster_name_conflict(changes["name"])
+            if changes.get("status") == "INACTIVE" and before["status"] != "INACTIVE":
+                _ensure_cluster_can_stop(cursor, cluster_id)
+            assignments = ", ".join(f"{column} = %({column})s" for column in changes)
+            cursor.execute(
+                f"UPDATE grid_cluster SET {assignments} WHERE cluster_id = %(cluster_id)s "
+                f"RETURNING {', '.join(CLUSTER_COLUMNS)}",
+                {**changes, "cluster_id": cluster_id},
+            )
+            after = _cluster_json(cursor.fetchone())
+            old, new = audit.changed(before, after)
+            audit.record(cursor, admin, "CLUSTER_UPDATED", "grid_cluster", cluster_id, old=old, new=new)
+            if after["status"] == "ACTIVE" and {"grid_limit_kw", "timezone"} & set(new):
+                trigger = "GRID_LIMIT_CHANGED" if "grid_limit_kw" in new else "CLUSTER_UPDATED"
+                job_id = enqueue_optimization(cursor, cluster_id, trigger)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update grid cluster") from exc
-    finally:
-        connection.close()
-    return result
+    if job_id is None:
+        return {**after, "optimization_status": None, "job_id": None, "reoptimize": None}
+    return {**after, **queued_fields(job_id)}
 
 
-def _dry_run_cluster_snapshot(cursor, cluster_id: int, station_id: int) -> None:
-    """Dựng thử snapshot AI của cụm (đã thấy trạm vừa ACTIVE) trong cùng transaction.
-
-    Lỗi → 409 và transaction rollback, nên trạm giữ PENDING và các thao tác khác
-    trong cụm không bị một trạm cấu hình hỏng làm sập.
-    """
-    try:
-        build_cluster_snapshot(cursor, cluster_id, 0)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "STATION_SNAPSHOT_INVALID",
-                "message": "Không thể duyệt trạm: dữ liệu cụm sau khi thêm trạm không lập lịch được. "
-                           f"Chi tiết: {exc}",
-                "details": {"station_id": station_id, "cluster_id": cluster_id, "reason": str(exc)},
-                "suggestions": [
-                    "Kiểm tra biểu giá của cụm phủ kín 24 giờ tới",
-                    "Kiểm tra giờ mở cửa, đầu nối và công suất cổng của trạm",
-                ],
-            },
-        ) from exc
-
-
-WITHDRAWN_REQUEST_STATUSES = ("PENDING", "SCHEDULED", "CONFIRMED")
-
-
-def _fail_requests_of_withdrawn_station(cursor, station_id: int, station_name: str | None) -> list[int]:
-    """Trạm bị hủy duyệt không còn trong snapshot: request đặt ở đó không thể xếp lại.
-
-    Đánh dấu FAILED, ngừng các slot chưa chạy xong và gửi mỗi chủ request một thông báo
-    nêu lý do, trong cùng transaction với việc hủy duyệt (không mất lịch âm thầm).
-    Request CHARGING không đổi ở đây.
-    """
+def _ensure_cluster_can_stop(cursor, cluster_id: int) -> None:
+    cursor.execute(
+        "SELECT station_id FROM charging_station WHERE cluster_id = %s AND status = 'ACTIVE' ORDER BY station_id",
+        (cluster_id,),
+    )
+    station_ids = [int(row["station_id"]) for row in cursor.fetchall()]
     cursor.execute(
         """
-        UPDATE charging_request SET status = 'FAILED'
-        WHERE station_id = %s AND status = ANY(%s)
-        RETURNING request_id, user_id
+        SELECT request_id FROM charging_request
+        WHERE cluster_id = %s AND status IN ('PENDING', 'SCHEDULED', 'CONFIRMED', 'CHARGING')
+        ORDER BY request_id
         """,
-        (station_id, list(WITHDRAWN_REQUEST_STATUSES)),
+        (cluster_id,),
     )
-    rows = sorted(cursor.fetchall(), key=lambda row: row["request_id"])
-    if not rows:
-        return []
-    request_ids = [int(row["request_id"]) for row in rows]
-    cursor.execute(
-        """
-        UPDATE schedule SET is_active = FALSE
-        WHERE request_id = ANY(%s) AND is_active
-          AND slot_start + INTERVAL '15 minutes' > CURRENT_TIMESTAMP
-        """,
-        (request_ids,),
-    )
-    name = station_name or f"#{station_id}"
-    for row in rows:
-        cursor.execute(
-            """
-            INSERT INTO notification (user_id, request_id, type, title, body)
-            VALUES (%s, %s, 'STATION_UNAVAILABLE', %s, %s)
-            """,
-            (
-                row["user_id"],
-                row["request_id"],
-                "Trạm sạc tạm ngừng – lịch đã bị hủy",
-                f"Trạm {name} vừa bị quản trị viên hủy duyệt nên tạm ngừng nhận xe. "
-                f"Yêu cầu sạc #{row['request_id']} không còn được xếp lịch; "
-                "vui lòng đặt lại ở trạm khác.",
-            ),
+    request_ids = [int(row["request_id"]) for row in cursor.fetchall()]
+    if station_ids or request_ids:
+        raise _error(
+            409, "CLUSTER_IN_USE",
+            "Không thể ngừng cụm khi còn trạm đang hoạt động hoặc yêu cầu sạc đang mở.",
+            {"cluster_id": cluster_id, "active_station_ids": station_ids, "open_request_ids": request_ids},
+            ["Khóa hoặc đưa các trạm về bảo trì trước", "Chờ các yêu cầu đang mở kết thúc"],
         )
-    return request_ids
 
 
 @router.patch("/stations/{station_id}/verify")
 def verify_station(
     station_id: int,
     body: StationVerifyPatch,
-    _admin: AuthUser = Depends(require_roles("ADMIN")),
+    admin: AuthUser = Depends(require_roles("ADMIN")),
 ):
     try:
         connection = connect()
@@ -251,7 +258,8 @@ def verify_station(
         with connection:
             with dict_cursor(connection) as cursor:
                 cursor.execute(
-                    "SELECT station_id, cluster_id, lat, lng, name FROM charging_station WHERE station_id = %s FOR UPDATE",
+                    "SELECT station_id, cluster_id, lat, lng, name, status, verified "
+                    "FROM charging_station WHERE station_id = %s FOR UPDATE",
                     (station_id,),
                 )
                 station = cursor.fetchone()
@@ -260,16 +268,27 @@ def verify_station(
                 if body.verified and (station["lat"] is None or station["lng"] is None):
                     raise HTTPException(status_code=409, detail="A station needs both latitude and longitude before verification")
                 cursor.execute(
-                    "UPDATE charging_station SET verified = %s, status = %s WHERE station_id = %s RETURNING status",
+                    "UPDATE charging_station SET verified = %s, status = %s, expected_back_at = NULL "
+                    "WHERE station_id = %s RETURNING status",
                     (body.verified, "ACTIVE" if body.verified else "PENDING", station_id),
                 )
                 row = cursor.fetchone()
                 cluster_id = int(station["cluster_id"])
                 status = row["status"]
                 if body.verified:
-                    _dry_run_cluster_snapshot(cursor, cluster_id, station_id)
+                    dry_run_cluster_snapshot(cursor, cluster_id, station_id, "duyệt trạm")
                 else:
-                    affected = _fail_requests_of_withdrawn_station(cursor, station_id, station["name"])
+                    affected = fail_requests_at_station(
+                        cursor, station_id, station["name"], "bị quản trị viên hủy duyệt",
+                    )
+                new_state = {"status": status, "verified": body.verified}
+                if not body.verified:
+                    new_state["affected_request_ids"] = affected
+                audit.record(
+                    cursor, admin, "STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED",
+                    "charging_station", station_id,
+                    old={"status": station.get("status"), "verified": station.get("verified")}, new=new_state,
+                )
                 job_id = enqueue_optimization(
                     cursor, cluster_id, "STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED",
                 )
@@ -288,11 +307,326 @@ def verify_station(
     }
 
 
+@router.patch("/stations/{station_id}")
+def edit_any_station(
+    station_id: int,
+    body: StationEdit,
+    admin: AuthUser = Depends(require_roles("ADMIN")),
+):
+    """ADMIN sửa thông tin trạm bất kỳ (ví dụ chỉnh trần công suất khi kiểm duyệt)."""
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            station, job_id = edit_station(cursor, admin, station_id, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not update station") from exc
+    if job_id is None:
+        return {**station, "optimization_status": None, "job_id": None, "reoptimize": None}
+    return {**station, **queued_fields(job_id)}
+
+
+class StationModeration(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _nonblank(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("reason phải có ít nhất 3 ký tự")
+        return value
+
+
+def _lock_station_row(cursor, station_id: int):
+    cursor.execute(
+        """
+        SELECT station_id, cluster_id, owner_id, name, status, verified
+        FROM charging_station WHERE station_id = %s FOR UPDATE
+        """,
+        (station_id,),
+    )
+    station = cursor.fetchone()
+    if station is None:
+        raise _error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", {"station_id": station_id})
+    return station
+
+
+@router.patch("/stations/{station_id}/reject")
+def reject_station(
+    station_id: int,
+    body: StationModeration,
+    admin: AuthUser = Depends(require_roles("ADMIN")),
+):
+    """Từ chối trạm đang chờ duyệt (PENDING → REJECTED) và báo HOST lý do. HOST sửa trạm
+    (``PATCH /host/stations/{id}``) thì trạm quay lại PENDING để duyệt lại."""
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            station = _lock_station_row(cursor, station_id)
+            if station["status"] != "PENDING":
+                raise _error(
+                    409, "STATION_NOT_PENDING",
+                    "Chỉ từ chối được trạm đang chờ duyệt; trạm đã hoạt động thì dùng khóa trạm.",
+                    {"station_id": station_id, "status": station["status"]},
+                )
+            cursor.execute(
+                "UPDATE charging_station SET status = 'REJECTED', verified = FALSE WHERE station_id = %s",
+                (station_id,),
+            )
+            notify_station_owner(
+                cursor, station["owner_id"], "STATION_REJECTED", "Trạm sạc chưa được duyệt",
+                f"Trạm {station['name']} bị từ chối: {body.reason}. "
+                "Hãy sửa thông tin trạm rồi gửi lại để quản trị viên duyệt.",
+            )
+            audit.record(
+                cursor, admin, "STATION_REJECTED", "charging_station", station_id,
+                old={"status": station["status"]}, new={"status": "REJECTED", "reason": body.reason},
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not reject station") from exc
+    return {"station_id": station_id, "status": "REJECTED", "verified": False, "reason": body.reason}
+
+
+@router.patch("/stations/{station_id}/lock")
+def lock_station(
+    station_id: int,
+    body: StationModeration,
+    admin: AuthUser = Depends(require_roles("ADMIN")),
+):
+    """Khóa trạm (mọi trạng thái → LOCKED): rút khỏi lập lịch, request đã đặt FAILED kèm
+    thông báo, báo HOST lý do. Mở khóa = ``PATCH /admin/stations/{id}/verify`` ``verified=true``."""
+    affected: list[int] = []
+    job_id = None
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            station = _lock_station_row(cursor, station_id)
+            if station["status"] == "LOCKED":
+                raise _error(409, "STATION_ALREADY_LOCKED", "Trạm đã bị khóa.", {"station_id": station_id})
+            cursor.execute(
+                """
+                UPDATE charging_station SET status = 'LOCKED', verified = FALSE, expected_back_at = NULL
+                WHERE station_id = %s
+                """,
+                (station_id,),
+            )
+            affected = fail_requests_at_station(cursor, station_id, station["name"], "bị quản trị viên khóa")
+            notify_station_owner(
+                cursor, station["owner_id"], "STATION_LOCKED", "Trạm sạc bị khóa",
+                f"Trạm {station['name']} bị quản trị viên khóa: {body.reason}. "
+                "Trạm ngừng nhận đặt lịch cho tới khi được duyệt lại.",
+            )
+            audit.record(
+                cursor, admin, "STATION_LOCKED", "charging_station", station_id,
+                old={"status": station["status"], "verified": station["verified"]},
+                new={"status": "LOCKED", "verified": False, "reason": body.reason,
+                     "affected_request_ids": affected},
+            )
+            if station["status"] == "ACTIVE":
+                job_id = enqueue_optimization(cursor, int(station["cluster_id"]), "STATION_LOCKED")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not lock station") from exc
+    result = {
+        "station_id": station_id, "status": "LOCKED", "verified": False, "reason": body.reason,
+        "affected_request_ids": affected,
+    }
+    if job_id is None:
+        return {**result, "optimization_status": None, "job_id": None, "reoptimize": None}
+    return {**result, **queued_fields(job_id)}
+
+
+# --- Ticket 17: tạo cụm, nhật ký thao tác ----------------------------------------------------
+
+
+def _error(status_code: int, code: str, message: str, details: dict | None = None,
+           suggestions: list | None = None) -> HTTPException:
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message, "details": details or {}, "suggestions": suggestions or []},
+    )
+
+
+def _valid_timezone(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("timezone phải là tên múi giờ IANA, ví dụ Asia/Ho_Chi_Minh") from exc
+    return value
+
+
+class ClusterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    province: str = Field(min_length=1, max_length=50)
+    grid_limit_kw: float = Field(gt=0, le=1_000_000)
+    timezone: str = Field(default="Asia/Ho_Chi_Minh", max_length=50)
+    status: Literal["ACTIVE", "INACTIVE"] = "ACTIVE"
+    h3_index: str | None = Field(default=None, max_length=20)
+    centroid_lat: float | None = Field(default=None, ge=-90, le=90)
+    centroid_lng: float | None = Field(default=None, ge=-180, le=180)
+
+    @field_validator("name", "province")
+    @classmethod
+    def _nonblank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("value must not be blank")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str) -> str:
+        return _valid_timezone(value)
+
+    @model_validator(mode="after")
+    def _centroid_pair(self):
+        if (self.centroid_lat is None) != (self.centroid_lng is None):
+            raise ValueError("centroid_lat and centroid_lng must be supplied together")
+        return self
+
+
+CLUSTER_COLUMNS = (
+    "cluster_id", "name", "province", "timezone", "status", "h3_index",
+    "centroid_lat", "centroid_lng", "grid_limit_kw",
+)
+
+
+def _cluster_json(row) -> dict:
+    result = {column: row[column] for column in CLUSTER_COLUMNS}
+    result["cluster_id"] = int(result["cluster_id"])
+    for column in ("centroid_lat", "centroid_lng", "grid_limit_kw"):
+        if result[column] is not None:
+            result[column] = float(result[column])
+    return result
+
+
+def _cluster_name_taken(cursor, name: str, except_id: int | None = None) -> bool:
+    cursor.execute(
+        "SELECT 1 FROM grid_cluster WHERE lower(name) = lower(%s) AND cluster_id IS DISTINCT FROM %s",
+        (name, except_id),
+    )
+    return cursor.fetchone() is not None
+
+
+def _cluster_name_conflict(name: str) -> HTTPException:
+    return _error(409, "CLUSTER_NAME_TAKEN", f"Đã có cụm tên \"{name}\".", {"name": name},
+                  ["Đặt tên khác cho cụm"])
+
+
+@router.post("/clusters", status_code=201)
+def create_cluster(body: ClusterCreate, admin: AuthUser = Depends(require_roles("ADMIN"))):
+    """Tạo cụm điều phối; ID lấy từ sequence (không đụng ID seed). Cụm mới chưa có biểu giá:
+    đặt bằng ``PUT /admin/clusters/{id}/tariffs`` trước khi duyệt trạm trong cụm."""
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            if _cluster_name_taken(cursor, body.name):
+                raise _cluster_name_conflict(body.name)
+            cursor.execute(
+                f"""
+                INSERT INTO grid_cluster (name, province, timezone, status, h3_index,
+                                          centroid_lat, centroid_lng, grid_limit_kw)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING {", ".join(CLUSTER_COLUMNS)}
+                """,
+                (body.name, body.province, body.timezone, body.status, body.h3_index,
+                 body.centroid_lat, body.centroid_lng, body.grid_limit_kw),
+            )
+            created = _cluster_json(cursor.fetchone())
+            audit.record(cursor, admin, "CLUSTER_CREATED", "grid_cluster", created["cluster_id"], new=created)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not create grid cluster") from exc
+    return {**created, "tariff_configured": False}
+
+
+def _local_iso(value: datetime | None) -> str | None:
+    return value.astimezone(VN_TZ).isoformat() if value is not None else None
+
+
+@router.get("/audit-logs")
+def get_audit_logs(
+    actor_user_id: int | None = Query(default=None, gt=0),
+    actor_role: Literal["ADMIN", "HOST"] | None = None,
+    action: str | None = Query(default=None, max_length=50),
+    entity_type: str | None = Query(default=None, max_length=50),
+    entity_id: int | None = Query(default=None, gt=0),
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    _admin: AuthUser = Depends(require_roles("ADMIN")),
+):
+    """Nhật ký thao tác, mới nhất trước; lọc theo người làm, hành động, đối tượng, thời gian."""
+    where = """
+        (%(actor_user_id)s::bigint IS NULL OR a.actor_user_id = %(actor_user_id)s)
+        AND (%(actor_role)s::text IS NULL OR a.actor_role = %(actor_role)s)
+        AND (%(action)s::text IS NULL OR a.action = %(action)s)
+        AND (%(entity_type)s::text IS NULL OR a.entity_type = %(entity_type)s)
+        AND (%(entity_id)s::bigint IS NULL OR a.entity_id = %(entity_id)s)
+        AND (%(since)s::timestamptz IS NULL OR a.created_at >= %(since)s)
+        AND (%(until)s::timestamptz IS NULL OR a.created_at < %(until)s)
+    """
+    params = {
+        "actor_user_id": actor_user_id, "actor_role": actor_role, "action": action,
+        "entity_type": entity_type, "entity_id": entity_id, "since": since, "until": until,
+        "limit": limit, "offset": offset,
+    }
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            cursor.execute(f"SELECT count(*) AS total FROM audit_log a WHERE {where}", params)
+            total = int(cursor.fetchone()["total"])
+            cursor.execute(
+                f"""
+                SELECT a.audit_id, a.created_at, a.actor_user_id, a.actor_role, a.actor_email,
+                       u.full_name AS actor_name, a.action, a.entity_type, a.entity_id,
+                       a.old_value, a.new_value
+                FROM audit_log a
+                LEFT JOIN app_user u ON u.user_id = a.actor_user_id
+                WHERE {where}
+                ORDER BY a.created_at DESC, a.audit_id DESC
+                LIMIT %(limit)s OFFSET %(offset)s
+                """,
+                params,
+            )
+            rows = cursor.fetchall()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not load audit log") from exc
+    data = [
+        {
+            **row,
+            "audit_id": int(row["audit_id"]),
+            "actor_user_id": int(row["actor_user_id"]),
+            "entity_id": int(row["entity_id"]) if row["entity_id"] is not None else None,
+            "created_at": _local_iso(row["created_at"]),
+        }
+        for row in rows
+    ]
+    return {"count": len(data), "total": total, "limit": limit, "offset": offset, "data": data}
+
+
+def _tariffs_in_force(cursor, cluster_id: int, day: date) -> list[dict]:
+    """Bộ khung giá của cụm đang hiệu lực vào ``day`` (để ghi "cũ" vào audit_log)."""
+    cursor.execute(
+        """
+        SELECT day_type, band, left(start_time::text, 5) AS start_time,
+               left(end_time::text, 5) AS end_time, price_vnd_kwh
+        FROM tariff_window
+        WHERE cluster_id = %s AND %s::date BETWEEN valid_from AND valid_to
+        ORDER BY day_type, start_time
+        """,
+        (cluster_id, day),
+    )
+    return [{**row, "price_vnd_kwh": float(row["price_vnd_kwh"])} for row in cursor.fetchall()]
+
+
 @router.put("/clusters/{cluster_id}/tariffs")
 def replace_cluster_tariffs(
     cluster_id: int,
     body: TariffSet,
-    _admin: AuthUser = Depends(require_roles("ADMIN")),
+    admin: AuthUser = Depends(require_roles("ADMIN")),
 ):
     """Thay biểu giá của cụm từ ``valid_from`` (mặc định hôm nay) mà không xóa lịch sử.
 
@@ -317,6 +651,7 @@ def replace_cluster_tariffs(
                 cursor.execute("SELECT cluster_id FROM grid_cluster WHERE cluster_id = %s FOR UPDATE", (cluster_id,))
                 if cursor.fetchone() is None:
                     raise HTTPException(status_code=404, detail="Grid cluster not found")
+                previous = _tariffs_in_force(cursor, cluster_id, valid_from)
                 # Bộ có valid_from >= ngày hiệu lực mới (sửa lần hai cùng ngày, hoặc bộ
                 # tương lai) bị thay hẳn: đóng nó sẽ để lại hàng valid_to < valid_from.
                 cursor.execute(
@@ -343,6 +678,11 @@ def replace_cluster_tariffs(
                         (cluster_id, tariff.day_type, tariff.band, tariff.start_time, tariff.end_time,
                          tariff.price_vnd_kwh, valid_from),
                     )
+                audit.record(
+                    cursor, admin, "TARIFFS_REPLACED", "grid_cluster", cluster_id,
+                    old={"tariffs": previous},
+                    new={"valid_from": valid_from, "tariffs": [item.model_dump() for item in body.tariffs]},
+                )
                 job_id = enqueue_optimization(cursor, cluster_id, "TARIFF_CHANGED")
     except HTTPException:
         raise
