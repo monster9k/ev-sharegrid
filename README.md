@@ -8,22 +8,37 @@ Trong chủ đề WEFE, dự án tập trung vào năng lượng và giao thông
 
 | Thành phần | Trạng thái hiện tại |
 |---|---|
-| Flutter | Các màn USER (đăng nhập, garage, trang chủ, bản đồ, chi tiết trạm, đặt lịch, kết quả lịch, phiên sạc, thông báo, hồ sơ), HOST (trạm, cổng, lịch tại trạm) và ADMIN (cụm, duyệt trạm, biểu giá, benchmark, dự báo) đều gọi API. Còn số liệu mẫu ở hai chỗ: màn Giám sát solver (nhãn Mô phỏng) và dải màu giá trên biểu đồ slot của màn kết quả lịch. Màn Dự báo gắn nhãn Thử nghiệm. Nút chạy trong Benchmark Lab chỉ chạy ca mẫu Trang 20 và không lưu kết quả. |
-| Admin Benchmark | Màn ADMIN đọc `GET /api/v1/admin/benchmark` từ bảng `benchmark_result`; `POST /api/v1/admin/benchmark/run` lưu kết quả thật của AI kèm `code_version` và nhãn mô phỏng. Khi bảng còn rỗng, backend trả [báo cáo benchmark](ai_engine/benchmark_real.json) (mount chỉ đọc) với `source = benchmark_real.json`. |
-| Backend FastAPI | JWT và phân quyền USER/HOST/ADMIN. CORS mặc định cho hai domain Firebase của dự án, localhost và 127.0.0.1. Dùng `CORS_ORIGINS` cho domain riêng và `CORS_ORIGIN_REGEX` cho mẫu origin bổ sung. `POST /api/v1/requests` trả HTTP 422 nếu khung sạc vượt cửa sổ tối ưu 24 giờ và HTTP 409 nếu trùng `idempotency_key`. |
-| AI Engine FastAPI | Backend gửi snapshot qua `/ai/optimize`. Solver dùng OR-Tools SCIP cho biến nguyên, GLOP cho bài toán đủ điều kiện tuyến tính và LLF khi cần fallback. [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) trả `MILP_MPC / OPTIMAL`, chi phí 5.500 đ, thiếu điện 0 kWh. |
-| PostgreSQL/PostGIS | [Schema 19 bảng](database/schema_19_tables.sql). Backend lưu yêu cầu, lần tối ưu và lịch theo slot 15 phút, rồi trả lịch cho Flutter. |
+| Flutter | Mọi màn USER, HOST, ADMIN đều gọi API; không còn file dữ liệu mẫu trong `lib/`. Phần mô phỏng, ước tính và chưa làm được liệt kê ở mục [Tính năng thật và mô phỏng](#tính-năng-thật-và-mô-phỏng). |
+| Backend FastAPI | JWT và phân quyền USER/HOST/ADMIN. `POST /api/v1/requests` ghi request, `outbox_event` và job tối ưu của cụm trong cùng một transaction, rồi trả **202** `{request_id, job_id, status: "QUEUED"}`. App poll `GET /api/v1/jobs/{job_id}` tới khi job `COMPLETED`, sau đó đọc lịch ở `GET /api/v1/requests/{id}/schedule`. Gửi lại cùng `idempotency_key` và cùng nội dung trả lại đúng phản hồi đầu. Cùng khóa nhưng nội dung khác trả 422 `IDEMPOTENCY_KEY_REUSED`. Khung sạc vượt cửa sổ tối ưu 24 giờ trả 422. Lỗi nghiệp vụ mới có dạng `{"detail": {"code", "message", "details", "suggestions"}}`. CORS mặc định cho hai domain Firebase của dự án, localhost và 127.0.0.1. Dùng `CORS_ORIGINS` cho domain riêng và `CORS_ORIGIN_REGEX` cho mẫu origin bổ sung. |
+| Worker | Service `worker` (`python -m backend.worker`) dùng bảng `optimization_job` làm hàng đợi, không dùng Kafka. Worker nhận job bằng `FOR UPDATE SKIP LOCKED` với lease và fencing token, gọi AI Engine rồi commit lịch version mới. Event lỗi được thử lại theo backoff. Mỗi phút worker chạy bảo trì: simulator ghi kWh ước tính của phiên đang mở (`is_simulated`), rồi đóng request DONE, NO_SHOW hoặc hết hạn. Mỗi slot 15 phút worker xếp một job `PERIODIC` cho cụm còn request hoạt động. |
+| AI Engine FastAPI | Worker gửi snapshot cụm qua `/ai/optimize`. Solver dùng OR-Tools SCIP cho biến nguyên, GLOP cho bài toán đủ điều kiện tuyến tính. Khi vượt 250 request/cụm (`DECOMPOSE_THRESHOLD`) hoặc hết ngân sách, solver chuyển sang LLF với trạng thái `FALLBACK`. [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) trả `MILP_MPC / OPTIMAL`, chi phí 5.500 đ, thiếu điện 0 kWh. Master LP + Station workers (CLAUDE.md §6.3) chưa có code. |
+| PostgreSQL/PostGIS | [Schema](database/schema_19_tables.sql) gồm 20 bảng: 19 bảng gốc và `audit_log`. Runner migration tạo thêm bảng hạ tầng `schema_migrations`. Thông báo mới phát `pg_notify` để đẩy qua SSE `GET /api/v1/notifications/stream`. |
+| Admin Benchmark | `GET /api/v1/admin/benchmark` đọc bảng `benchmark_result`. `POST /api/v1/admin/benchmark/run` chạy kịch bản có `runnable = true` rồi lưu kết quả thật của AI kèm `code_version` và nhãn mô phỏng. Khi bảng còn rỗng, backend trả [báo cáo benchmark](ai_engine/benchmark_real.json) (mount chỉ đọc) với `source = benchmark_real.json`. |
 
-Khi worker tối ưu hết hạn, AI Engine dừng worker nếu còn chạy và thử LLF trong tiến trình phục vụ API. Nếu lịch qua kiểm tra, API trả `FALLBACK` kèm `TIME_BUDGET_EXHAUSTED`. Trường hợp này chỉ trả `ERROR` nếu LLF thất bại hoặc lịch không qua kiểm tra. [Hành vi của AI Engine](ai_engine/README.md#gọi-api-bằng-curl-bash)
+Khi worker tối ưu của AI Engine hết hạn, AI Engine dừng worker đó nếu còn chạy và thử LLF trong tiến trình phục vụ API. Nếu lịch qua kiểm tra, API trả `FALLBACK` kèm `TIME_BUDGET_EXHAUSTED`. Trường hợp này chỉ trả `ERROR` nếu LLF thất bại hoặc lịch không qua kiểm tra. [Hành vi của AI Engine](ai_engine/README.md#gọi-api-bằng-curl-bash)
 
 ```mermaid
 flowchart LR
-    U["Flutter Web / Mobile"] -->|"JWT, REST"| B["Backend FastAPI · 8000"]
-    B -->|"POST /ai/optimize · snapshot cụm"| A["AI Engine FastAPI · 8001"]
-    A -->|"Lịch, KPI, trạng thái solver"| B
-    B <-->|"Yêu cầu, lịch 15 phút, phân quyền"| D[("PostgreSQL / PostGIS · 19 bảng")]
+    U["Flutter Web / Mobile"] -->|"JWT, REST, SSE"| B["Backend FastAPI · 8000"]
+    B <-->|"Request, outbox, job QUEUED, lịch 15 phút"| D[("PostgreSQL / PostGIS · 20 bảng")]
+    W["Worker · SKIP LOCKED"] <-->|"Claim job, commit lịch version mới"| D
+    W -->|"POST /ai/optimize · snapshot cụm"| A["AI Engine FastAPI · 8001"]
+    A -->|"Lịch, KPI, trạng thái solver"| W
+    D -->|"pg_notify → SSE thông báo"| B
     R["benchmark_real.json"] -->|"Mount chỉ đọc"| B
 ```
+
+### Tính năng thật và mô phỏng
+
+Cột "Thật" nghĩa là màn hình đọc và ghi dữ liệu qua API vào PostgreSQL. Cột "Mô phỏng / ước tính" là phần giao diện gắn nhãn **Mô phỏng**, **Ước tính** hoặc **Thử nghiệm**.
+
+| Vai trò | Thật | Mô phỏng / ước tính | Chưa có |
+|---|---|---|---|
+| USER | Đăng nhập email, garage (biển số chuẩn hóa), bản đồ lọc loại xe/đầu nối/giờ mở/khoảng cách, chi tiết trạm và biểu giá cụm, đặt lịch 202 + polling job, gợi ý giờ/trạm khi 422, kết quả lịch (trạng thái solver, cổng, Gantt 15 phút, shortfall, chi phí, tiết kiệm so với Sạc ngay, version), xác nhận lịch kèm cam kết năng lượng, hủy và đặt lại, thông báo SSE (rơi về polling) có diff lịch cũ → mới, sạc không đặt trước bằng mã trạm | Tiến độ phiên sạc (kWh và % pin do simulator tính), các nút Check-in / Báo trễ / Dừng / Hoàn tất (không điều khiển trạm thật), ETA hàng chờ walk-in, khoảng cách tính từ trung tâm Đà Nẵng | Đăng nhập Google, quét QR, GPS |
+| HOST | Đăng ký và sửa trạm (chờ ADMIN duyệt), quản lý cổng, bảo trì cổng hoặc cả trạm kèm giờ dự kiến (tái tối ưu cụm), lịch tại trạm, báo cáo tháng và tải CSV | Đỉnh kW trong báo cáo lấy từ lịch, không phải số đo | Phí dịch vụ trong báo cáo (`null` cho tới khi chốt cách tính) |
+| ADMIN | Tạo/sửa cụm và trần công suất, duyệt/gỡ duyệt/từ chối/khóa/mở khóa trạm, sửa biểu giá (kiểm tra không hở, không chồng), giám sát `optimization_job` và `optimization_run`, audit log có lọc và phân trang, Benchmark Lab chạy kịch bản và lưu `benchmark_result` | Dữ liệu benchmark là kịch bản mô phỏng; màn Dự báo dùng `HOURLY_MEAN` gắn nhãn Thử nghiệm | Áp giá ngày lễ (`HOLIDAY` lưu được nhưng chưa dùng), 6 kịch bản seed chỉ có mô tả nên chưa chạy được, biểu đồ hàng đợi theo thời gian |
+
+Chưa có phép đo nào cho 10.000 người dùng đồng thời. Không có adapter OCPP, nên hệ thống không gửi lệnh tới trạm thật.
 
 ## Deployment
 
@@ -38,6 +53,8 @@ cp .env.example .env
 docker compose up -d --build
 docker compose ps -a
 ```
+
+Stack gồm `postgres`, `ai-engine`, `catalog-seed` (áp migration rồi nạp catalog, thoát mã 0), `backend`, `worker` và `web`. Nếu thiếu `worker`, đặt lịch vẫn nhận 202 nhưng job đứng ở `QUEUED`. Chạy nhiều bản worker bằng `docker compose up -d --scale worker=2`.
 
 File `ai_engine/benchmark_real.json` đã có trong Git và được backend mount chỉ đọc. Với server đã cấu hình, giữ `.env` hiện tại. Mở `http://localhost` và chạy trên cùng máy Ubuntu (đã cài `cloudflared`):
 
@@ -69,7 +86,7 @@ Nếu Python local chưa có [thư viện backend](backend/requirements.txt), c�
 python scripts/make_demo_env.py
 ```
 
-Script sinh cấu hình PostgreSQL và JWT, hỏi mật khẩu ẩn rồi ghi hash vào `.env`. Dùng `--generate-passwords` nếu muốn script sinh và in mật khẩu demo một lần. Git bỏ qua `.env`. Giữ `.env` đã dùng để khởi tạo volume PostgreSQL hiện có vì tạo mật khẩu mới trong file không đổi mật khẩu của DB.
+Script sinh cấu hình PostgreSQL và JWT, hỏi mật khẩu ẩn rồi ghi hash vào `.env`. Dùng `--generate-passwords` nếu muốn script sinh và in mật khẩu demo một lần. Đổi mật khẩu một tài khoản demo bằng `python scripts/make_demo_env.py --set-password user1@sharegrid.vn` (script sao lưu `.env` cũ ra `.env.bak`). Git bỏ qua `.env`. Giữ `.env` đã dùng để khởi tạo volume PostgreSQL hiện có vì tạo mật khẩu mới trong file không đổi mật khẩu của DB.
 
 Script nạp catalog tạo các tài khoản sau. Dùng mật khẩu đã chọn hoặc do script tạo lúc chuẩn bị `.env`.
 
@@ -82,14 +99,14 @@ Script nạp catalog tạo các tài khoản sau. Dùng mật khẩu đã chọn
 Nút demo chỉ điền email. Nhập mật khẩu bằng tay trên màn đăng nhập. Trình duyệt khôi phục JWT và xác thực lại qua `/api/v1/auth/me` khi tải lại trang. Đăng xuất hoặc HTTP 401 sẽ xóa phiên đã lưu.
 
 - Chạy `.\scripts\demo.ps1` trong PowerShell và mở [http://localhost:7357](http://localhost:7357) khi Flutter sẵn sàng.
-- Script chờ PostgreSQL, AI Engine và backend healthy, kiểm tra catalog nạp xong, rồi lấy cổng backend từ Compose.
+- Script chờ PostgreSQL, AI Engine và backend healthy, kiểm tra worker đang chạy và catalog nạp xong, rồi lấy cổng backend từ Compose.
 - Nếu đã build image, dùng `.\scripts\demo.ps1 -SkipBuild`. Nếu cổng Flutter đang bận, dùng `.\scripts\demo.ps1 -Port 7358`.
 - Sau `git pull` hoặc khi đổi nhánh, chạy `.\scripts\demo.ps1` để Compose build lại image. Image backend cũ có thể thiếu `/api/v1/requests/me` và làm các màn lịch sạc báo 404.
 - Để dừng, nhấn `q` trong terminal Flutter và chạy `.\scripts\demo-stop.ps1`. Dữ liệu PostgreSQL được giữ nguyên.
 
 ### Migration trên volume PostgreSQL cũ
 
-`schema_19_tables.sql` chỉ chạy khi volume còn trống. Thay đổi schema về sau nằm trong `database/migrations/NNN_<mô tả>.sql` và được runner `backend/migrations.py` áp tự động: service `catalog-seed` chạy `python -m backend.migrations` trước khi nạp catalog, nên `docker compose up` (hoặc `.\scripts\demo.ps1`) cập nhật volume cũ mà không cần xóa dữ liệu. Runner ghi file đã áp vào bảng `schema_migrations`; chạy lại không đổi gì.
+`schema_19_tables.sql` (tên file giữ nguyên, nay gồm 20 bảng) chỉ chạy khi volume còn trống. Thay đổi schema về sau nằm trong `database/migrations/NNN_<mô tả>.sql` và được runner `backend/migrations.py` áp tự động: service `catalog-seed` chạy `python -m backend.migrations` trước khi nạp catalog, nên `docker compose up` (hoặc `.\scripts\demo.ps1`) cập nhật volume cũ mà không cần xóa dữ liệu. Runner ghi file đã áp vào bảng `schema_migrations`; chạy lại không đổi gì.
 
 Chạy tay sau khi build lại image: `docker compose run --rm catalog-seed python -m backend.migrations`.
 
@@ -164,29 +181,66 @@ Chi phí và đỉnh lấy từ [benchmark_real.json](ai_engine/benchmark_real.j
 
 ### Test Python trong Docker (một lệnh)
 
-Chạy toàn bộ test backend + AI Engine trong container, kèm PostgreSQL/PostGIS thật (`postgis/postgis:15-3.3` áp `database/schema_19_tables.sql`). Chỉ cần Docker, không cài package Python lên máy.
+Chạy toàn bộ test backend + AI Engine trong container, kèm PostgreSQL/PostGIS thật (`postgis/postgis:15-3.3` áp `database/schema_19_tables.sql` và mọi migration). Chỉ cần Docker, không cài package Python lên máy.
 
 | Hệ điều hành | Lệnh tại thư mục gốc |
 |---|---|
 | Windows (PowerShell) | `.\scripts\test.ps1` |
 | Linux/macOS/Git Bash | `sh scripts/test.sh` |
 
-- Chạy riêng một phần: `scripts/test.sh backend` hoặc `scripts/test.sh ai`; thêm tham số pytest sau tên phần, ví dụ `scripts/test.sh backend backend/tests/test_db_harness.py -q`.
+- Chạy riêng một phần: `sh scripts/test.sh backend backend/tests -q` hoặc `sh scripts/test.sh ai`. Tham số pytest đặt sau tên phần, ví dụ `sh scripts/test.sh backend backend/tests/test_db_harness.py -q`. Khi chỉ truyền `-q` sau `backend`, pytest gom cả `ai_engine/tests`, nên luôn ghi rõ `backend/tests`.
 - Harness dùng [docker-compose.test.yml](docker-compose.test.yml): không publish cổng ra host, tên project compose suy từ tên thư mục (`evsg-test-<thư mục>`, ghi đè bằng `EVSG_TEST_PROJECT`), nên nhiều worktree chạy song song được. Dữ liệu DB nằm trên tmpfs và bị xóa khi lệnh kết thúc.
+- 9 case kiểm chứng (CLAUDE.md §9) trong [test_verification_cases.py](backend/tests/test_verification_cases.py) gọi AI Engine thật qua service `ai-engine` của harness.
 - Test tích hợp DB dùng fixture `pg_database_url` hoặc `db_conn` trong [backend/tests/conftest.py](backend/tests/conftest.py): mỗi test nhận một database sạch clone từ schema, `backend.db.connect()` trỏ vào database đó. Ngoài harness (không có `TEST_DATABASE_URL`), các test này được bỏ qua.
 - CI: job `python` trong [pr-check.yml](.github/workflows/pr-check.yml) chạy cùng lệnh `sh scripts/test.sh`.
 
-### Kết quả chạy tay trước đây
+### Flutter
 
-Kết quả chạy ngày 20/11/2026 trên Windows với mã nguồn bản demo local.
+```sh
+flutter pub get
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze
+flutter test
+```
 
-| Thành phần | Lệnh tại thư mục gốc | Kết quả |
+Luồng ba vai trò có widget test qua toàn bộ app (router + màn hình, HTTP giả):
+
+| Luồng | File test |
+|---|---|
+| USER đặt lịch, polling job, 422 có gợi ý, gửi lại cùng khóa | [booking_flow_test.dart](test/booking_flow_test.dart) |
+| USER check-in, báo trễ, dừng sạc | [session_lifecycle_test.dart](test/session_lifecycle_test.dart) |
+| HOST đăng ký trạm, bảo trì cổng | [portal_flow_test.dart](test/portal_flow_test.dart) |
+| HOST sửa trạm, bảo trì cả trạm, báo cáo tháng | [host_portal_test.dart](test/host_portal_test.dart) |
+| ADMIN từ chối/khóa/mở khóa trạm, tạo cụm, audit log | [admin_portal_test.dart](test/admin_portal_test.dart) |
+| ADMIN sửa biểu giá, USER thấy giá mới | [admin_tariff_editor_test.dart](test/admin_tariff_editor_test.dart) |
+| HOST đăng ký trạm → ADMIN duyệt → USER thấy trạm trên bản đồ; gỡ duyệt; trạm thiếu tọa độ không duyệt được | [three_role_flow_test.dart](test/three_role_flow_test.dart) |
+
+### Kết quả chạy ngày 11/12/2026
+
+Chạy trên Windows 11, Docker Desktop, nhánh `feature/tk-32-fe-tests-readme`.
+
+| Thành phần | Lệnh | Kết quả |
 |---|---|---:|
-| AI Engine | `python -m pytest ai_engine/tests -q` | 208 đạt |
-| Backend | `python -m pytest backend/tests -q` | 58 đạt |
-| Flutter | `flutter test` | 95 đạt (chạy lại 09/12/2026) |
+| Backend | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `backend-tests`) | 318 đạt, 1 lỗi |
+| AI Engine | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `ai-tests`) | 208 đạt |
+| Flutter | `flutter test` | 197 đạt |
 
-Cài dependency theo [requirements AI Engine](ai_engine/requirements.txt) và [requirements backend](backend/requirements.txt) trong hai môi trường Python riêng, cùng với `pytest`. Với Flutter, chạy `flutter pub get` trước khi kiểm tra. `dart format --output=none --set-exit-if-changed lib test` kiểm tra 51 file, không đổi file. `flutter analyze` báo `No issues found!`.
+`test_verification_cases.py::test_solver_timeout` đặt ngân sách 1 ms nên phụ thuộc tốc độ máy. Test này đang đỏ và sẽ được sửa ở vòng sau. `dart format` không đổi file nào và `flutter analyze` báo `No issues found!`.
+
+### Lệnh trong README đã chạy thử (11/12/2026)
+
+| Lệnh | Kết quả |
+|---|---|
+| `python scripts/make_demo_env.py --generate-passwords`, `./scripts/check-env.sh` | Tạo `.env`, kiểm tra đạt |
+| `docker compose up -d --build` (các service `postgres ai-engine catalog-seed backend worker`, volume mới) | Đủ service healthy/running, `catalog-seed` thoát mã 0. Chạy kèm file override bỏ cổng cố định vì máy đang chạy một demo khác. |
+| Đặt lịch qua API trên stack đó (`POST /requests` → 202, `GET /jobs/{id}` → `COMPLETED`, `GET /requests/{id}/schedule` → `SCHEDULED`) | Đạt. Gửi lại cùng khóa trả cùng `request_id`. |
+| `docker compose up -d --scale worker=2` | Hai worker chạy |
+| `docker compose run --rm catalog-seed python -m backend.migrations` | "Schema đã cập nhật, không có migration mới." |
+| `docker compose run --rm --no-deps catalog-seed python scripts/import_catalog.py --tariffs-only` | Nạp 24 khung biểu giá |
+| `sh scripts/test.sh`, `.\scripts\test.ps1`, các lệnh Flutter ở trên | Xem bảng kết quả. Hai script test cho cùng số liệu và thoát mã 1 vì test đỏ đã biết. |
+| `flutter build web --release --dart-define=API_BASE_URL=…` | Build xong `build/web` |
+
+Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần cổng cố định 8000/8001/5432 đang bận, mới kiểm cú pháp PowerShell), service `web` (Nginx, cổng 80), `cloudflared`, `firebase deploy` (cần tài khoản Firebase), `python -m ai_engine.scripts.benchmark_real` (bảng benchmark giữ nguyên số đo cũ).
 
 ## Giới hạn đã biết và nguồn dữ liệu
 
@@ -195,7 +249,7 @@ Cài dependency theo [requirements AI Engine](ai_engine/requirements.txt) và [r
 - Cửa sổ tối ưu dài **24 giờ**, gồm 96 slot 15 phút tính từ mốc 15 phút ngay trước hoặc bằng thời điểm lập snapshot. Toàn bộ khung sạc phải nằm trong cửa sổ này. Lịch vượt mốc kết thúc nhận HTTP 422 trước bước ghi yêu cầu.
 - Cụm demo **1–4** dùng giả định hạ áp `UP_TO_1KV`. Giá trước VAT từ 01/11/2026 là **1.620 / 2.700 / 4.212 đ/kWh** theo thứ tự thấp điểm, bình thường và cao điểm. Theo giờ Việt Nam, thấp điểm là 00:00–06:00 mỗi ngày. `MON_SAT` (thứ Hai đến thứ Bảy) có cao điểm từ 17:30 đến 22:30, các giờ còn lại là bình thường. `SUNDAY` (Chủ nhật) dùng giá bình thường từ 06:00 đến 24:00. Backend dùng `WEEKDAY` hoặc `WEEKEND` khi thiếu biểu giá EVN có hiệu lực cho ngày cần tính. Cấp điện áp và hợp đồng tại điểm đo cần được xác minh trước khi áp dụng ngoài demo. [Biểu giá đã nạp](data/tariff_window_cleaned.csv) · [Khung giờ của EVN](https://evn.com.vn/d/vi-VN/news/Ap-dung-bieu-gia-ban-le-dien-rieng-cho-sac-xe-dien-60-3557-510231)
 - AI Engine mặc định dùng `HOURLY_MEAN` cho cụm có dưới 336 giờ quan sát (14 ngày) hoặc chưa có mô hình đã huấn luyện phù hợp.
-- Màn Giám sát solver của ADMIN và dải màu giá trên biểu đồ slot của màn kết quả lịch vẫn dùng số liệu mẫu. Các KPI benchmark lấy từ báo cáo JSON của AI Engine.
+- Bảng KPI ở mục Benchmark thực đo lấy từ báo cáo JSON của AI Engine. Kết quả chạy từ Benchmark Lab được lưu riêng trong bảng `benchmark_result`.
 
 ## Ảnh chụp màn hình
 
