@@ -16,6 +16,7 @@ from backend.auth import check_startup_configuration
 from backend.routes.auth import router as auth_router
 from backend.routes.admin import router as admin_router
 from backend.routes.admin_monitoring import router as admin_monitoring_router
+from backend.routes.admin_benchmark import router as admin_benchmark_router
 from backend.routes.clusters import router as clusters_router
 from backend.routes.host import router as host_router
 from backend.routes.jobs import router as jobs_router
@@ -63,6 +64,7 @@ app.include_router(auth_router)
 app.include_router(host_router)
 app.include_router(admin_router)
 app.include_router(admin_monitoring_router)
+app.include_router(admin_benchmark_router)
 app.include_router(clusters_router)
 app.include_router(notifications_router)
 app.include_router(vehicles_router)
