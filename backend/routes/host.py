@@ -113,8 +113,17 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
         with dict_cursor(connection) as cursor:
             cursor.execute(
                 """
-                SELECT s.station_id, s.cluster_id, s.name, s.address, s.status, s.verified,
-                       s.lat, s.lng, s.station_power_kw, COALESCE(p.ports, '[]') AS ports
+                SELECT s.station_id, s.cluster_id, s.name, s.address, s.province, s.area_label,
+                       s.status, s.verified, s.lat, s.lng, s.station_power_kw,
+                       s.supported_vehicle_type, s.is_24h,
+                       to_char(s.open_time, 'HH24:MI') AS open_time,
+                       to_char(s.close_time, 'HH24:MI') AS close_time,
+                       s.service_fee_vnd, s.max_session_minutes,
+                       to_char(
+                           s.expected_back_at AT TIME ZONE 'Asia/Ho_Chi_Minh',
+                           'YYYY-MM-DD"T"HH24:MI:SS"+07:00"'
+                       ) AS expected_back_at,
+                       COALESCE(p.ports, '[]') AS ports
                 FROM charging_station s
                 LEFT JOIN LATERAL (
                     SELECT jsonb_agg(jsonb_build_object(

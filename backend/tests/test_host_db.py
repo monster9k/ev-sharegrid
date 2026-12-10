@@ -88,6 +88,29 @@ def test_host_creates_five_stations_in_a_row(host_db):
         assert cursor.fetchone() == pytest.approx((108.22, 16.06))
 
 
+def test_host_station_list_carries_every_editable_field(host_db):
+    """Form sửa trạm (ticket 31) điền sẵn từ danh sách: giờ, 24h, loại xe, phí, max_session."""
+    _, ids = host_db
+    payload = _station_payload(ids["cluster_id"], 7) | {
+        "is_24h": False, "open_time": "06:00", "close_time": "22:30",
+        "supported_vehicle_type": "CAR", "service_fee_vnd": 15000, "area_label": "Ven sông",
+    }
+    created = client.post("/api/v1/host/stations", json=payload)
+    assert created.status_code == 201, created.text
+
+    station = client.get("/api/v1/host/stations").json()["data"][0]
+
+    assert station["open_time"] == "06:00"
+    assert station["close_time"] == "22:30"
+    assert station["is_24h"] is False
+    assert station["supported_vehicle_type"] == "CAR"
+    assert float(station["service_fee_vnd"]) == 15000
+    assert station["province"] == "Đà Nẵng"
+    assert station["area_label"] == "Ven sông"
+    assert station["max_session_minutes"] == 360
+    assert station["expected_back_at"] is None
+
+
 def db_conn_cursor(host_db):
     return host_db[0].cursor()
 
