@@ -38,7 +38,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    command: ["python", "scripts/import_catalog.py"]
+    # Áp database/migrations chưa chạy (volume cũ) rồi mới nạp catalog.
+    command: ["sh", "-c", "python -m backend.migrations && python scripts/import_catalog.py"]
     restart: "no"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ev_sharegrid}

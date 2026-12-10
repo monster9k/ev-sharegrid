@@ -8,6 +8,7 @@ RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY backend /app/backend
 COPY ai_engine/*.py /app/ai_engine/
+COPY database/migrations /app/database/migrations
 COPY data /app/data
 COPY scripts /app/scripts
 COPY docs/dataofanh /app/docs/dataofanh

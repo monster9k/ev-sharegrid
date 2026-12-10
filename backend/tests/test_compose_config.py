@@ -19,6 +19,15 @@ def test_compose_backend_has_required_ai_auth_and_seed_dependencies():
     assert backend["depends_on"]["ai-engine"]["condition"] == "service_healthy"
 
 
+def test_catalog_seed_applies_migrations_before_seeding_existing_volume():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    command = " ".join(compose["services"]["catalog-seed"]["command"])
+
+    assert command.index("python -m backend.migrations") < command.index("scripts/import_catalog.py")
+    dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY database/migrations /app/database/migrations" in dockerfile
+
+
 def test_env_example_documents_compose_auth_values_without_secrets():
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
 

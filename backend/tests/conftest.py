@@ -2,7 +2,8 @@
 
 Harness (scripts/test.sh, docker-compose.test.yml) đặt TEST_DATABASE_URL trỏ tới
 database quản trị của container postgis và TEST_DATABASE_TEMPLATE là database đã
-áp database/schema_19_tables.sql. Mỗi test dùng fixture nhận một database sạch
+áp database/schema_19_tables.sql; fixture áp thêm database/migrations một lần mỗi phiên
+(bảng schema_migrations). Mỗi test dùng fixture nhận một database sạch
 clone từ template, xóa khi test kết thúc. Không có TEST_DATABASE_URL thì test bị bỏ qua.
 """
 
@@ -36,13 +37,28 @@ def _admin_execute(admin_dsn: str, statement: Any) -> None:
         connection.close()
 
 
+@pytest.fixture(scope="session")
+def _pg_template(_pg_admin_dsn: str) -> str:
+    """Tên database mẫu, đã áp mọi file database/migrations (một lần mỗi phiên pytest)."""
+    from psycopg2.extensions import make_dsn
+
+    from backend.migrations import apply_migrations
+
+    template = os.getenv("TEST_DATABASE_TEMPLATE", "ev_sharegrid_template")
+    # Runner đóng kết nối khi xong: CREATE DATABASE ... TEMPLATE cần mẫu không còn ai nối.
+    apply_migrations(make_dsn(_pg_admin_dsn, dbname=template))
+    return template
+
+
 @pytest.fixture
-def pg_database_url(_pg_admin_dsn: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def pg_database_url(
+    _pg_admin_dsn: str, _pg_template: str, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[str]:
     """DSN của một database sạch có đủ schema; backend.db.connect() cũng trỏ vào đây."""
     from psycopg2 import sql
     from psycopg2.extensions import make_dsn
 
-    template = os.getenv("TEST_DATABASE_TEMPLATE", "ev_sharegrid_template")
+    template = _pg_template
     name = f"evsg_test_{uuid.uuid4().hex[:12]}"
     _admin_execute(
         _pg_admin_dsn,
