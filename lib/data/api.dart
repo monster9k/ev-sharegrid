@@ -254,6 +254,22 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> getBenchmark() =>
       getJson('/api/v1/admin/benchmark').timeout(const Duration(seconds: 10));
 
+  /// Queue per cluster, totals and latest optimization jobs (ADMIN).
+  Future<Map<String, dynamic>> getAdminJobs({int limit = 50}) =>
+      _getMonitoring('/api/v1/admin/jobs?limit=$limit', 'jobs');
+
+  /// Latest operational optimization runs and their summary (ADMIN).
+  Future<Map<String, dynamic>> getAdminRuns({int limit = 50}) =>
+      _getMonitoring('/api/v1/admin/runs?limit=$limit', 'runs');
+
+  Future<Map<String, dynamic>> _getMonitoring(String path, String key) async {
+    final result = await getJson(path).timeout(const Duration(seconds: 10));
+    if (result[key] is! List) {
+      throw FormatException('Máy chủ không trả danh sách $key hợp lệ.');
+    }
+    return result;
+  }
+
   Future<List<Map<String, dynamic>>> getMyRequests({int limit = 50}) =>
       _getRows('/api/v1/requests/me?limit=$limit');
 
