@@ -8,8 +8,11 @@ PROJECT_DIR = BASE_DIR.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from backend.auth import check_startup_configuration
 from backend.routes.auth import router as auth_router
 from backend.routes.admin import router as admin_router
 from backend.routes.host import router as host_router
@@ -18,7 +21,14 @@ from backend.routes.request_actions import router as request_actions_router
 from backend.routes.requests import router as requests_router
 from backend.routes.vehicles import router as vehicles_router
 
-app = FastAPI(title="EV ShareGrid Backend API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    check_startup_configuration()
+    yield
+
+
+app = FastAPI(title="EV ShareGrid Backend API", version="1.0.0", lifespan=lifespan)
 
 cors_origins = [
     origin.strip()
