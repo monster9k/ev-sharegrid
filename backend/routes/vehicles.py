@@ -15,10 +15,12 @@ from pydantic import BaseModel, Field
 try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
+    from backend.errors import api_error
     from backend.plates import InvalidPlateError, normalize_plate, plate_examples
 except ModuleNotFoundError:
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
+    from errors import api_error
     from plates import InvalidPlateError, normalize_plate, plate_examples
 
 router = APIRouter(prefix="/api/v1/vehicles", tags=["Vehicles"])
@@ -61,29 +63,11 @@ class VehicleUpdateSchema(BaseModel):
         return self.license_plate if self.license_plate is not None else self.plate_number
 
 
-def _api_error(
-    status_code: int,
-    code: str,
-    message: str,
-    details: Optional[dict[str, Any]] = None,
-    suggestions: Optional[list[str]] = None,
-) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={
-            "code": code,
-            "message": message,
-            "details": details or {},
-            "suggestions": suggestions or [],
-        },
-    )
-
-
 def _plate_or_422(raw: Optional[str], vehicle_type: Optional[str]) -> str:
     try:
         return normalize_plate(raw, vehicle_type)
     except InvalidPlateError as err:
-        raise _api_error(
+        raise api_error(
             422,
             "INVALID_LICENSE_PLATE",
             str(err),
@@ -98,7 +82,7 @@ def _duplicate_plate_or_none(exc: Exception, plate: Optional[str]) -> Optional[H
     constraint = getattr(getattr(exc, "diag", None), "constraint_name", None) or ""
     if "plate" not in constraint:
         return None
-    return _api_error(
+    return api_error(
         409,
         "PLATE_ALREADY_REGISTERED",
         f"Biển số xe '{plate}' đã được đăng ký trên hệ thống.",
@@ -111,7 +95,7 @@ def _vehicle_type(cursor, model_id: int) -> Optional[str]:
     cursor.execute("SELECT vehicle_type FROM vehicle_model WHERE model_id = %s;", (model_id,))
     row = cursor.fetchone()
     if not row:
-        raise HTTPException(status_code=400, detail="Mẫu xe không tồn tại trên hệ thống")
+        raise api_error(400, "VEHICLE_MODEL_NOT_FOUND", "Mẫu xe không tồn tại trên hệ thống.")
     return row["vehicle_type"]
 
 
@@ -129,7 +113,7 @@ def _lock_own_vehicle(cursor, vehicle_id: int, user_id: int) -> dict[str, Any]:
     )
     existing = cursor.fetchone()
     if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy xe")
+        raise api_error(404, "VEHICLE_NOT_FOUND", "Không tìm thấy xe.")
     return existing
 
 
@@ -145,7 +129,7 @@ def _reject_if_active_request(cursor, vehicle_id: int, action: str) -> None:
     )
     active = cursor.fetchone()
     if active:
-        raise _api_error(
+        raise api_error(
             409,
             "VEHICLE_HAS_ACTIVE_REQUEST",
             f"Không thể {action} khi xe còn yêu cầu sạc đang hoạt động "
@@ -159,7 +143,7 @@ def _open_connection():
     try:
         return connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Cơ sở dữ liệu không khả dụng") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu không khả dụng. Vui lòng thử lại sau.") from exc
 
 
 @router.get("")
@@ -235,7 +219,7 @@ def create_vehicle(
         duplicate = _duplicate_plate_or_none(exc, plate)
         if duplicate:
             raise duplicate from exc
-        raise HTTPException(status_code=500, detail="Không thể tạo xe mới") from exc
+        raise api_error(500, "VEHICLE_CREATE_FAILED", "Không thể tạo xe mới.") from exc
     finally:
         connection.close()
 
@@ -305,7 +289,7 @@ def update_vehicle(
         duplicate = _duplicate_plate_or_none(exc, plate)
         if duplicate:
             raise duplicate from exc
-        raise HTTPException(status_code=500, detail="Không thể cập nhật xe") from exc
+        raise api_error(500, "VEHICLE_UPDATE_FAILED", "Không thể cập nhật xe.") from exc
     finally:
         connection.close()
 
@@ -353,6 +337,6 @@ def delete_vehicle(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail="Không thể xóa xe") from exc
+        raise api_error(500, "VEHICLE_DELETE_FAILED", "Không thể xóa xe.") from exc
     finally:
         connection.close()

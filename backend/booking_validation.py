@@ -26,9 +26,11 @@ from fastapi import HTTPException
 try:
     from backend.ai_contract import station_open_windows
     from backend.db import dict_cursor, transaction
+    from backend.errors import api_error
 except ModuleNotFoundError:  # `python backend/main.py`
     from ai_contract import station_open_windows
     from db import dict_cursor, transaction
+    from errors import api_error
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 MIN_WINDOW = timedelta(minutes=15)
@@ -64,14 +66,8 @@ def validate_booking_request(req: Any, horizon_end: datetime) -> None:
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "DATABASE_UNAVAILABLE",
-                "message": "Không kiểm tra được yêu cầu đặt lịch vì cơ sở dữ liệu không sẵn sàng",
-                "details": {},
-                "suggestions": [],
-            },
+        raise api_error(
+            503, "DATABASE_UNAVAILABLE", "Không kiểm tra được yêu cầu đặt lịch vì cơ sở dữ liệu không sẵn sàng",
         ) from exc
 
 

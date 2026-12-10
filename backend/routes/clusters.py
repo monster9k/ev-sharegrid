@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
+from backend.errors import api_error
 
 
 router = APIRouter(prefix="/api/v1/clusters", tags=["Clusters"])
@@ -25,11 +26,7 @@ def list_active_clusters(_user: AuthUser = Depends(require_roles("HOST", "ADMIN"
             )
             rows = cursor.fetchall()
     except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "DATABASE_UNAVAILABLE", "message": "Không tải được danh sách cụm.",
-                    "details": {}, "suggestions": []},
-        ) from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được danh sách cụm.") from exc
     data = [
         {
             "cluster_id": int(row["cluster_id"]),

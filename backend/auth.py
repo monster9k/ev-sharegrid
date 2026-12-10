@@ -13,9 +13,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Request
 
 from backend.db import connect, dict_cursor
+from backend.errors import api_error
 
 
 logger = logging.getLogger(__name__)
@@ -206,31 +207,31 @@ def get_current_user(request: Request) -> AuthUser:
         try:
             user_id = int(os.getenv("DEV_AUTH_USER_ID", "3"))
         except ValueError as exc:
-            raise HTTPException(status_code=503, detail="DEV_AUTH_USER_ID must be an integer") from exc
+            raise api_error(503, "AUTH_MISCONFIGURED", "Cấu hình DEV_AUTH_USER_ID phải là số nguyên.") from exc
         try:
             user = _fetch_active_user_by_id(user_id)
         except Exception as exc:
-            raise HTTPException(status_code=503, detail="Authentication user store is unavailable") from exc
+            raise api_error(503, "AUTH_STORE_UNAVAILABLE", "Không truy cập được dữ liệu tài khoản. Vui lòng thử lại sau.") from exc
         if user is None:
-            raise HTTPException(status_code=401, detail="Development user is not active")
+            raise api_error(401, "AUTH_INVALID", "Tài khoản phát triển không còn hoạt động.")
         return user
 
     authorization = request.headers.get("Authorization", "")
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
-        raise HTTPException(status_code=401, detail="Bearer access token is required")
+        raise api_error(401, "AUTH_REQUIRED", "Cần đăng nhập để thực hiện thao tác này.")
     try:
         claims = decode_access_token(token)
     except AuthConfigurationError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise api_error(503, "AUTH_MISCONFIGURED", "Máy chủ chưa cấu hình xác thực đúng.", {"reason": str(exc)}) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=401, detail="Invalid or expired access token") from exc
+        raise api_error(401, "AUTH_INVALID", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.") from exc
     try:
         user = _fetch_active_user_by_id(claims["sub"])
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Authentication user store is unavailable") from exc
+        raise api_error(503, "AUTH_STORE_UNAVAILABLE", "Không truy cập được dữ liệu tài khoản. Vui lòng thử lại sau.") from exc
     if user is None or user.role != claims["role"]:
-        raise HTTPException(status_code=401, detail="Account is inactive or token role is no longer valid")
+        raise api_error(401, "AUTH_INVALID", "Tài khoản đã bị khóa hoặc vai trò đã thay đổi. Vui lòng đăng nhập lại.")
     return user
 
 
@@ -239,7 +240,7 @@ def require_roles(*roles: str):
 
     def dependency(user: AuthUser = Depends(get_current_user)) -> AuthUser:
         if user.role not in allowed:
-            raise HTTPException(status_code=403, detail="This account is not allowed to perform this action")
+            raise api_error(403, "FORBIDDEN", "Tài khoản này không có quyền thực hiện thao tác này.")
         return user
 
     return dependency

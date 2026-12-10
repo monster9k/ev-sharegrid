@@ -311,7 +311,8 @@ def test_overlapping_vehicle_request_returns_409(monkeypatch):
     response = CLIENT.post("/api/v1/requests", json=payload)
 
     assert response.status_code == 409
-    assert "overlapping" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "VEHICLE_REQUEST_OVERLAP"
+    assert "trùng khung giờ" in response.json()["detail"]["message"]
     assert booking_db.commits == 0
 
 
@@ -333,7 +334,8 @@ def test_booking_outside_optimization_horizon_is_rejected_without_saving_or_queu
     response = CLIENT.post("/api/v1/requests", json=payload)
 
     assert response.status_code == 422
-    assert "24 giờ tới" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "OUTSIDE_HORIZON"
+    assert "24 giờ tới" in response.json()["detail"]["message"]
     # Khóa idempotency được tra trước (gửi lại muộn vẫn nhận phản hồi cũ), rồi mới kiểm horizon.
     executed = [sql for sql, _ in booking_db.fake_cursor.executed]
     assert any("idempotency_key = %s" in sql for sql in executed)

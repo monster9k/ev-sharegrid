@@ -16,6 +16,7 @@ import pandas as pd
 try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
+    from backend.errors import api_error
     from backend import commitment, tariff_book
     from backend.ai_contract import optimization_horizon
     from backend.booking_validation import check_booking
@@ -24,6 +25,7 @@ try:
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
+    from errors import api_error
     import commitment
     import tariff_book
     from ai_contract import optimization_horizon
@@ -82,14 +84,7 @@ def get_vehicle_models():
         if os.path.exists(csv_path):
             df = pd.read_csv(csv_path)
             return {"status": "success", "count": len(df), "data": df.to_dict("records")}
-        raise HTTPException(status_code=500, detail="Không thể truy vấn danh mục mẫu xe điện")
-
-
-def _api_error(status_code: int, code: str, message: str, **details) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={"code": code, "message": message, "details": details, "suggestions": []},
-    )
+        raise api_error(500, "CATALOG_UNAVAILABLE", "Không thể truy vấn danh mục mẫu xe điện.")
 
 
 @router.get("/tariffs")
@@ -107,23 +102,23 @@ def get_tariffs(
     try:
         connection = connect()
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu biểu giá") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu biểu giá") from exc
     try:
         with dict_cursor(connection) as cursor:
             if cluster_id is None:
                 cluster_id = tariff_book.default_cluster_id(cursor)
                 if cluster_id is None:
-                    raise _api_error(404, "CLUSTER_NOT_FOUND", "Chưa có cụm điều phối nào đang hoạt động")
+                    raise api_error(404, "CLUSTER_NOT_FOUND", "Chưa có cụm điều phối nào đang hoạt động")
             elif not tariff_book.cluster_exists(cursor, cluster_id):
-                raise _api_error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối", cluster_id=cluster_id)
+                raise api_error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối", cluster_id=cluster_id)
             start = datetime.combine(day, datetime.min.time(), VN_TZ)
             intervals = tariff_book.timeline(cursor, cluster_id, start, start + timedelta(days=1))
     except tariff_book.TariffUnavailableError as exc:
-        raise _api_error(409, "TARIFF_UNAVAILABLE", str(exc), cluster_id=cluster_id, date=day.isoformat()) from exc
+        raise api_error(409, "TARIFF_UNAVAILABLE", str(exc), cluster_id=cluster_id, date=day.isoformat()) from exc
     except HTTPException:
         raise
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được biểu giá") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được biểu giá") from exc
     finally:
         connection.close()
 
@@ -281,14 +276,14 @@ def get_stations(
     try:
         connection = connect()
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu trạm sạc") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu trạm sạc") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(query, params)
             stations = [dict(row) for row in cursor.fetchall()]
             _add_current_price(cursor, stations, now)
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được danh sách trạm sạc") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được danh sách trạm sạc") from exc
     finally:
         connection.close()
     return {"status": "success", "as_of": now.isoformat(), "count": len(stations), "data": stations}
@@ -304,7 +299,7 @@ def get_station_detail(station_id: int):
     try:
         connection = connect()
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu trạm sạc") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu trạm sạc") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -319,7 +314,7 @@ def get_station_detail(station_id: int):
             )
             station = cursor.fetchone()
             if station is None:
-                raise _api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc", station_id=station_id)
+                raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc", station_id=station_id)
             station = dict(station)
             cursor.execute(
                 """
@@ -334,7 +329,7 @@ def get_station_detail(station_id: int):
     except HTTPException:
         raise
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không tải được chi tiết trạm sạc") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được chi tiết trạm sạc") from exc
     finally:
         connection.close()
     for port in station["ports"]:
@@ -401,12 +396,11 @@ def _check_horizon(req: BookingRequestSchema) -> datetime:
         or req.arrival_time >= horizon_end
         or req.departure_time > horizon_end
     ):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Chỉ nhận đặt lịch có toàn bộ khung sạc trong vòng 24 giờ tới; "
-                f"horizon tối ưu hiện tại kết thúc lúc {horizon_end.isoformat(timespec='minutes')}."
-            ),
+        raise api_error(
+            422, "OUTSIDE_HORIZON",
+            "Chỉ nhận đặt lịch có toàn bộ khung sạc trong vòng 24 giờ tới; "
+            f"horizon tối ưu hiện tại kết thúc lúc {horizon_end.isoformat(timespec='minutes')}.",
+            horizon_start=horizon_start.isoformat(), horizon_end=horizon_end.isoformat(),
         )
     return horizon_end
 
@@ -496,7 +490,7 @@ def create_walk_in_request(
     """
     now = datetime.now(VN_TZ)
     if body.departure_time <= now:
-        raise _api_error(
+        raise api_error(
             422, "DEPARTURE_IN_PAST", "Giờ rời phải sau thời điểm hiện tại.",
             departure_time=body.departure_time.isoformat(),
         )
@@ -519,7 +513,7 @@ def get_walk_in_status(request_id: int, user: AuthUser = Depends(require_roles("
     try:
         connection = connect()
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.") from exc
     try:
         with connection:
             with dict_cursor(connection) as cursor:
@@ -528,13 +522,13 @@ def get_walk_in_status(request_id: int, user: AuthUser = Depends(require_roles("
                     (request_id, user.user_id),
                 )
                 if cursor.fetchone() is None:
-                    raise _api_error(404, "WALK_IN_NOT_FOUND", "Không tìm thấy yêu cầu walk-in.",
-                                     request_id=request_id)
+                    raise api_error(404, "WALK_IN_NOT_FOUND", "Không tìm thấy yêu cầu walk-in.",
+                                    request_id=request_id)
                 result = walkin.state(cursor, request_id, at=datetime.now(VN_TZ))
     except HTTPException:
         raise
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.") from exc
     finally:
         connection.close()
     return {"request_id": request_id, "walk_in": result}
@@ -548,11 +542,11 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
     transaction, gửi lại cùng khóa trả trạng thái hàng chờ hiện tại.
     """
     if req.user_id != user.user_id:
-        raise HTTPException(status_code=403, detail="A user can only create requests for their own account")
+        raise api_error(403, "FORBIDDEN", "Chỉ được tạo yêu cầu sạc cho tài khoản của chính mình.")
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Request database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu yêu cầu sạc. Vui lòng thử lại sau.") from exc
     walk_in_state = None
     try:
         with connection:
@@ -561,7 +555,7 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
                 existing = _find_idempotent_request(cursor, req.user_id, req.idempotency_key)
                 if existing is not None:
                     if _column(existing, "request_hash", 3) != request_hash:
-                        raise _api_error(
+                        raise api_error(
                             422,
                             "IDEMPOTENCY_KEY_REUSED",
                             "Khóa idempotency này đã dùng cho một yêu cầu đặt lịch khác. "
@@ -592,7 +586,7 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail="Could not create charging request") from exc
+        raise api_error(500, "REQUEST_CREATE_FAILED", "Không tạo được yêu cầu sạc.") from exc
     finally:
         connection.close()
     return request_id, job_id, walk_in_state
@@ -612,7 +606,7 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
     )
     vehicle = cursor.fetchone()
     if vehicle is None:
-        raise HTTPException(status_code=404, detail="Vehicle not found for this user")
+        raise api_error(404, "VEHICLE_NOT_FOUND", "Không tìm thấy xe của tài khoản này.")
     battery_kwh = _column(vehicle, "battery_kwh", 2)
     max_kw = _column(vehicle, "max_kw", 3)
 
@@ -627,7 +621,7 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
     )
     station = cursor.fetchone()
     if station is None:
-        raise HTTPException(status_code=404, detail="Active charging station not found")
+        raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc đang hoạt động.")
     cluster_id = int(_column(station, "cluster_id", 1))
 
     cursor.execute(
@@ -643,9 +637,9 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
         (req.vehicle_id, req.departure_time, req.arrival_time),
     )
     if cursor.fetchone() is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="This vehicle already has a charging request overlapping that time window",
+        raise api_error(
+            409, "VEHICLE_REQUEST_OVERLAP", "Xe này đã có yêu cầu sạc trùng khung giờ. Hãy sửa hoặc hủy yêu cầu cũ.",
+            vehicle_id=req.vehicle_id,
         )
 
     soc_now = Decimal(str(req.soc_now))
@@ -714,7 +708,7 @@ def get_my_requests(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Request database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu yêu cầu sạc. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -732,7 +726,7 @@ def get_my_requests(
             rows = cursor.fetchall()
             return {"count": len(rows), "data": rows}
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load charging requests") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được danh sách yêu cầu sạc.") from exc
     finally:
         connection.close()
 
@@ -810,7 +804,7 @@ def get_request_schedule(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Request database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu yêu cầu sạc. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -845,7 +839,7 @@ def get_request_schedule(
             )
             rows = cursor.fetchall()
             if not rows:
-                raise HTTPException(status_code=404, detail="Charging request not found")
+                raise api_error(404, "REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu sạc.")
             first = rows[0]
             slot_rows = [row for row in rows if row["slot_start"] is not None]
             energy_needed = float(first.get("energy_needed_kwh") or 0.0)
@@ -853,7 +847,7 @@ def get_request_schedule(
             try:
                 pricing = _price_schedule(cursor, first, slot_rows, energy_needed - shortfall)
             except tariff_book.TariffUnavailableError as exc:
-                raise _api_error(409, "TARIFF_UNAVAILABLE", str(exc), request_id=request_id) from exc
+                raise api_error(409, "TARIFF_UNAVAILABLE", str(exc), request_id=request_id) from exc
             slots, total_slot_cost, reference_cost = pricing
 
             if energy_needed > 0:

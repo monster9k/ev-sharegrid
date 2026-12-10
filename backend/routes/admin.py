@@ -16,6 +16,7 @@ from ai_engine.schemas import (
     ForecastModel, ForecastRequest, ForecastResponse,
 )
 from backend.ai_contract import AI_TIMEOUT_SECONDS
+from backend.errors import api_error
 from backend.station_lifecycle import (
     StationEdit, dry_run_cluster_snapshot, edit_station, fail_requests_at_station, notify_station_owner,
 )
@@ -104,28 +105,20 @@ class TariffSet(BaseModel):
 
 
 def _tariff_invalid(errors: list[str]) -> HTTPException:
-    return HTTPException(
-        status_code=422,
-        detail={
-            "code": "TARIFF_INVALID",
-            "message": "Biểu giá không hợp lệ: " + "; ".join(errors),
-            "details": {"errors": errors},
-            "suggestions": [],
-        },
-    )
+    return api_error(422, "TARIFF_INVALID", "Biểu giá không hợp lệ: " + "; ".join(errors), {"errors": errors})
 
 
 def _admin_rows(sql, params=()):
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu quản trị. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(sql, params)
             return cursor.fetchall()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load admin data") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được dữ liệu quản trị.") from exc
     finally:
         connection.close()
 
@@ -183,7 +176,7 @@ def update_cluster(
             )
             row = cursor.fetchone()
             if row is None:
-                raise _error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối.", {"cluster_id": cluster_id})
+                raise api_error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối.", {"cluster_id": cluster_id})
             before = _cluster_json(row)
             if "name" in changes and _cluster_name_taken(cursor, changes["name"], cluster_id):
                 raise _cluster_name_conflict(changes["name"])
@@ -204,7 +197,7 @@ def update_cluster(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not update grid cluster") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không cập nhật được cụm điều phối.") from exc
     if job_id is None:
         return {**after, "optimization_status": None, "job_id": None, "reoptimize": None}
     return {**after, **queued_fields(job_id)}
@@ -226,7 +219,7 @@ def _ensure_cluster_can_stop(cursor, cluster_id: int) -> None:
     )
     request_ids = [int(row["request_id"]) for row in cursor.fetchall()]
     if station_ids or request_ids:
-        raise _error(
+        raise api_error(
             409, "CLUSTER_IN_USE",
             "Không thể ngừng cụm khi còn trạm đang hoạt động hoặc yêu cầu sạc đang mở.",
             {"cluster_id": cluster_id, "active_station_ids": station_ids, "open_request_ids": request_ids},
@@ -243,7 +236,7 @@ def verify_station(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu quản trị. Vui lòng thử lại sau.") from exc
     cluster_id = None
     affected: list[int] = []
     stopped: list[int] = []
@@ -257,9 +250,9 @@ def verify_station(
                 )
                 station = cursor.fetchone()
                 if station is None:
-                    raise HTTPException(status_code=404, detail="Charging station not found")
+                    raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.")
                 if body.verified and (station["lat"] is None or station["lng"] is None):
-                    raise HTTPException(status_code=409, detail="A station needs both latitude and longitude before verification")
+                    raise api_error(409, "STATION_LOCATION_MISSING", "Trạm cần có đủ vĩ độ và kinh độ trước khi duyệt.")
                 cursor.execute(
                     "UPDATE charging_station SET verified = %s, status = %s, expected_back_at = NULL "
                     "WHERE station_id = %s RETURNING status",
@@ -290,7 +283,7 @@ def verify_station(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not update station verification") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không cập nhật được trạng thái duyệt trạm.") from exc
     finally:
         connection.close()
     return {
@@ -316,7 +309,7 @@ def edit_any_station(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not update station") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không cập nhật được trạm.") from exc
     if job_id is None:
         return {**station, "optimization_status": None, "job_id": None, "reoptimize": None}
     return {**station, **queued_fields(job_id)}
@@ -344,7 +337,7 @@ def _lock_station_row(cursor, station_id: int):
     )
     station = cursor.fetchone()
     if station is None:
-        raise _error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", {"station_id": station_id})
+        raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", {"station_id": station_id})
     return station
 
 
@@ -360,7 +353,7 @@ def reject_station(
         with transaction() as connection, dict_cursor(connection) as cursor:
             station = _lock_station_row(cursor, station_id)
             if station["status"] != "PENDING":
-                raise _error(
+                raise api_error(
                     409, "STATION_NOT_PENDING",
                     "Chỉ từ chối được trạm đang chờ duyệt; trạm đã hoạt động thì dùng khóa trạm.",
                     {"station_id": station_id, "status": station["status"]},
@@ -381,7 +374,7 @@ def reject_station(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not reject station") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không từ chối được trạm.") from exc
     return {"station_id": station_id, "status": "REJECTED", "verified": False, "reason": body.reason}
 
 
@@ -399,7 +392,7 @@ def lock_station(
         with transaction() as connection, dict_cursor(connection) as cursor:
             station = _lock_station_row(cursor, station_id)
             if station["status"] == "LOCKED":
-                raise _error(409, "STATION_ALREADY_LOCKED", "Trạm đã bị khóa.", {"station_id": station_id})
+                raise api_error(409, "STATION_ALREADY_LOCKED", "Trạm đã bị khóa.", {"station_id": station_id})
             cursor.execute(
                 """
                 UPDATE charging_station SET status = 'LOCKED', verified = FALSE, expected_back_at = NULL
@@ -424,7 +417,7 @@ def lock_station(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not lock station") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không khóa được trạm.") from exc
     result = {
         "station_id": station_id, "status": "LOCKED", "verified": False, "reason": body.reason,
         "affected_request_ids": affected,
@@ -435,14 +428,6 @@ def lock_station(
 
 
 # --- Ticket 17: tạo cụm, nhật ký thao tác ----------------------------------------------------
-
-
-def _error(status_code: int, code: str, message: str, details: dict | None = None,
-           suggestions: list | None = None) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={"code": code, "message": message, "details": details or {}, "suggestions": suggestions or []},
-    )
 
 
 def _valid_timezone(value: str) -> str:
@@ -507,8 +492,8 @@ def _cluster_name_taken(cursor, name: str, except_id: int | None = None) -> bool
 
 
 def _cluster_name_conflict(name: str) -> HTTPException:
-    return _error(409, "CLUSTER_NAME_TAKEN", f"Đã có cụm tên \"{name}\".", {"name": name},
-                  ["Đặt tên khác cho cụm"])
+    return api_error(409, "CLUSTER_NAME_TAKEN", f"Đã có cụm tên \"{name}\".", {"name": name},
+                     ["Đặt tên khác cho cụm"])
 
 
 @router.post("/clusters", status_code=201)
@@ -534,7 +519,7 @@ def create_cluster(body: ClusterCreate, admin: AuthUser = Depends(require_roles(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not create grid cluster") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tạo được cụm điều phối.") from exc
     return {**created, "tariff_configured": False}
 
 
@@ -589,7 +574,7 @@ def get_audit_logs(
             )
             rows = cursor.fetchall()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load audit log") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được nhật ký thao tác.") from exc
     data = [
         {
             **row,
@@ -640,13 +625,13 @@ def replace_cluster_tariffs(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu quản trị. Vui lòng thử lại sau.") from exc
     try:
         with connection:
             with dict_cursor(connection) as cursor:
                 cursor.execute("SELECT cluster_id FROM grid_cluster WHERE cluster_id = %s FOR UPDATE", (cluster_id,))
                 if cursor.fetchone() is None:
-                    raise HTTPException(status_code=404, detail="Grid cluster not found")
+                    raise api_error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối.")
                 previous = _tariffs_in_force(cursor, cluster_id, valid_from)
                 # Bộ có valid_from >= ngày hiệu lực mới (sửa lần hai cùng ngày, hoặc bộ
                 # tương lai) bị thay hẳn: đóng nó sẽ để lại hàng valid_to < valid_from.
@@ -683,7 +668,7 @@ def replace_cluster_tariffs(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not replace cluster tariffs") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không thay được biểu giá của cụm.") from exc
     finally:
         connection.close()
     return {
@@ -703,7 +688,7 @@ def run_forecast(
 ):
     ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
     if not ai_url:
-        raise HTTPException(status_code=503, detail="AI_URL is not configured")
+        raise api_error(503, "AI_UNAVAILABLE", "Máy chủ chưa cấu hình địa chỉ AI Engine (AI_URL).")
     history = _admin_rows("""
         SELECT date_trunc('hour', s.start_time) AS hour_start, count(*) AS arrivals
         FROM charging_session s JOIN charging_request r ON r.request_id = s.request_id
@@ -713,7 +698,7 @@ def run_forecast(
         LIMIT 672
     """, (body.cluster_id,))
     if not history:
-        raise HTTPException(status_code=409, detail="Cụm chưa có lịch sử check-in để dự báo.")
+        raise api_error(409, "FORECAST_NO_HISTORY", "Cụm chưa có lịch sử check-in để dự báo.")
     vietnam = timezone(timedelta(hours=7))
     request = ForecastRequest(
         cluster_id=str(body.cluster_id),
@@ -730,17 +715,19 @@ def run_forecast(
             timeout=AI_TIMEOUT_SECONDS,
         )
     except httpx.TimeoutException as exc:
-        raise HTTPException(status_code=503, detail="AI Engine forecast timed out") from exc
+        raise api_error(503, "AI_TIMEOUT", "AI Engine dự báo quá thời gian chờ. Vui lòng thử lại sau.") from exc
     except httpx.RequestError as exc:
-        raise HTTPException(status_code=503, detail="AI Engine is unavailable") from exc
+        raise api_error(503, "AI_UNAVAILABLE", "Không kết nối được AI Engine. Vui lòng thử lại sau.") from exc
     if response.status_code >= 500 or response.status_code == 429:
-        raise HTTPException(status_code=503, detail=f"AI Engine returned HTTP {response.status_code}")
+        raise api_error(503, "AI_UNAVAILABLE", f"AI Engine đang lỗi (HTTP {response.status_code}). Vui lòng thử lại sau.",
+                        {"upstream_status": response.status_code})
     if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"AI Engine forecast returned HTTP {response.status_code}")
+        raise api_error(502, "AI_BAD_RESPONSE", f"AI Engine dự báo trả lỗi HTTP {response.status_code}.",
+                        {"upstream_status": response.status_code})
     try:
         return ForecastResponse.model_validate(response.json())
     except ValueError as exc:
-        raise HTTPException(status_code=502, detail="AI Engine returned an invalid forecast response") from exc
+        raise api_error(502, "AI_BAD_RESPONSE", "AI Engine trả kết quả dự báo không hợp lệ.") from exc
 
 
 @router.get("/forecast")
@@ -750,11 +737,11 @@ def get_forecast(
     _admin: AuthUser = Depends(require_roles("ADMIN")),
 ):
     if not 1 <= limit <= 1000:
-        raise HTTPException(status_code=422, detail="limit must be between 1 and 1000")
+        raise api_error(422, "INVALID_LIMIT", "limit phải nằm trong khoảng 1 đến 1000.")
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu quản trị. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -772,7 +759,7 @@ def get_forecast(
             )
             rows = cursor.fetchall()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load forecast data") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được dữ liệu dự báo.") from exc
     finally:
         connection.close()
     return {"count": len(rows), "forecasts": rows}

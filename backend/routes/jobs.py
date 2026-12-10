@@ -2,21 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from backend.auth import AuthUser, require_roles
 from backend.db import connect
+from backend.errors import api_error
 from backend.jobs import job_status_for_user
 
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Optimization Jobs"])
-
-
-def _api_error(status_code: int, code: str, message: str, **details) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={"code": code, "message": message, "details": details, "suggestions": []},
-    )
 
 
 @router.get("/{job_id}")
@@ -28,15 +22,15 @@ def get_job(job_id: int, user: AuthUser = Depends(require_roles("USER"))):
     try:
         connection = connect()
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu") from exc
     try:
         with connection.cursor() as cursor:
             status = job_status_for_user(cursor, job_id, user.user_id)
         connection.rollback()
     except Exception as exc:
-        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được trạng thái job") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được trạng thái job") from exc
     finally:
         connection.close()
     if status is None:
-        raise _api_error(404, "JOB_NOT_FOUND", "Không tìm thấy job tối ưu của bạn", job_id=job_id)
+        raise api_error(404, "JOB_NOT_FOUND", "Không tìm thấy job tối ưu của bạn", job_id=job_id)
     return status

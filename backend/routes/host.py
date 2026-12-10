@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from backend import audit, host_report, tariff_book
+from backend.errors import api_error
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor, transaction
@@ -108,7 +109,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Station database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu trạm. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -146,7 +147,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
             rows = cursor.fetchall()
             return {"count": len(rows), "data": rows}
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load host stations") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được danh sách trạm.") from exc
     finally:
         connection.close()
 
@@ -159,7 +160,7 @@ def create_host_station(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Station database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu trạm. Vui lòng thử lại sau.") from exc
     try:
         with connection:
             with dict_cursor(connection) as cursor:
@@ -168,7 +169,7 @@ def create_host_station(
                     (body.cluster_id,),
                 )
                 if cursor.fetchone() is None:
-                    raise HTTPException(status_code=404, detail="Active grid cluster not found")
+                    raise api_error(404, "CLUSTER_NOT_FOUND", "Không tìm thấy cụm điều phối đang hoạt động.")
                 cursor.execute(
                     """
                     INSERT INTO charging_station (
@@ -207,7 +208,7 @@ def create_host_station(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not create station") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tạo được trạm.") from exc
     finally:
         connection.close()
 
@@ -231,7 +232,7 @@ def edit_host_station(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not update station") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không cập nhật được trạm.") from exc
     return _with_job(station, job_id)
 
 
@@ -250,7 +251,7 @@ def update_host_station_status(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not update station status") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không cập nhật được trạng thái trạm.") from exc
     return _with_job({**station, "affected_request_ids": affected}, job_id)
 
 
@@ -263,7 +264,7 @@ def add_host_port(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Station database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu trạm. Vui lòng thử lại sau.") from exc
     try:
         with connection:
             with dict_cursor(connection) as cursor:
@@ -272,7 +273,7 @@ def add_host_port(
                     (station_id, user.user_id),
                 )
                 if cursor.fetchone() is None:
-                    raise HTTPException(status_code=404, detail="Station not found")
+                    raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.")
                 cursor.execute(
                     """
                     INSERT INTO port (station_id, port_code, connector_type, control_type, status, min_power_kw, max_power_kw)
@@ -295,8 +296,8 @@ def add_host_port(
         raise
     except Exception as exc:
         if getattr(exc, "pgcode", None) == "23505":
-            raise HTTPException(status_code=409, detail="port_code already exists at this station") from exc
-        raise HTTPException(status_code=503, detail="Could not add station port") from exc
+            raise api_error(409, "PORT_CODE_TAKEN", "Mã cổng đã tồn tại ở trạm này.") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không thêm được cổng.") from exc
     finally:
         connection.close()
 
@@ -310,7 +311,7 @@ def update_host_port_status(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Station database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu trạm. Vui lòng thử lại sau.") from exc
     cluster_id = None
     try:
         with connection:
@@ -328,7 +329,7 @@ def update_host_port_status(
                 )
                 row = cursor.fetchone()
                 if row is None:
-                    raise HTTPException(status_code=404, detail="Port not found")
+                    raise api_error(404, "PORT_NOT_FOUND", "Không tìm thấy cổng.")
                 cluster_id = int(_value(row, "cluster_id", 3))
                 status = _value(row, "status", 1)
                 expected_back_at = _value(row, "expected_back_at", 2)
@@ -344,7 +345,7 @@ def update_host_port_status(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not update port status") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không cập nhật được trạng thái cổng.") from exc
     finally:
         connection.close()
     return {
@@ -363,7 +364,7 @@ def get_host_station_schedule(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Station database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu trạm. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -371,7 +372,7 @@ def get_host_station_schedule(
                 (station_id, user.user_id),
             )
             if cursor.fetchone() is None:
-                raise HTTPException(status_code=404, detail="Station not found")
+                raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.")
             cursor.execute(
                 """
                 SELECT sc.schedule_id, sc.request_id, sc.port_id, sc.slot_start,
@@ -400,16 +401,9 @@ def get_host_station_schedule(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load station schedule") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được lịch của trạm.") from exc
     finally:
         connection.close()
-
-
-def _report_error(status_code: int, code: str, message: str, **details) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={"code": code, "message": message, "details": details, "suggestions": []},
-    )
 
 
 @router.get("/reports/monthly")
@@ -423,20 +417,20 @@ def get_host_monthly_report(
     try:
         connection = connect()
     except Exception as exc:
-        raise _report_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu đang tạm không truy cập được.") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu đang tạm không truy cập được.") from exc
     try:
         with dict_cursor(connection) as cursor:
             try:
                 report = host_report.monthly(cursor, station_id, user.user_id, month)
             except tariff_book.TariffUnavailableError as exc:
-                raise _report_error(
+                raise api_error(
                     409, "TARIFF_UNAVAILABLE", f"Không tính được tiền điện: {exc}",
                     station_id=station_id, month=month,
                 ) from exc
     finally:
         connection.close()
     if report is None:
-        raise _report_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", station_id=station_id)
+        raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", station_id=station_id)
     if format == "csv":
         filename = f"bao-cao-tram-{station_id}-{month}.csv"
         return Response(

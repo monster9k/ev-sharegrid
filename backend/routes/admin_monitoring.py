@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
+from backend.errors import database_unavailable
 from backend.tariff_book import VN_TZ
 
 
@@ -31,15 +32,7 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _database_unavailable(exc: Exception) -> HTTPException:
-    return HTTPException(
-        status_code=503,
-        detail={
-            "code": "DATABASE_UNAVAILABLE",
-            "message": "Không đọc được dữ liệu giám sát. Vui lòng thử lại sau.",
-            "details": {"error": type(exc).__name__},
-            "suggestions": [],
-        },
-    )
+    return database_unavailable("Không đọc được dữ liệu giám sát. Vui lòng thử lại sau.", exc)
 
 
 def _read(query: Any) -> Any:

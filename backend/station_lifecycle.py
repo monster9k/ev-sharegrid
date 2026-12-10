@@ -11,12 +11,12 @@ from datetime import datetime, time
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend import audit, tariff_book
 from backend.ai_contract import build_cluster_snapshot
 from backend.auth import AuthUser
+from backend.errors import api_error
 from backend.jobs import enqueue_optimization
 
 
@@ -32,13 +32,6 @@ SCHEDULING_COLUMNS = frozenset({
     "station_power_kw", "open_time", "close_time", "is_24h", "supported_vehicle_type", "max_session_minutes",
 })
 STATION_COLUMNS = ("station_id", "cluster_id", "owner_id", "status", "verified", "expected_back_at") + EDITABLE_COLUMNS
-
-
-def _error(status_code: int, code: str, message: str, details: dict) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={"code": code, "message": message, "details": details, "suggestions": []},
-    )
 
 
 class StationEdit(BaseModel):
@@ -108,7 +101,7 @@ def _locked_station(cursor: Any, station_id: int, owner_id: int | None) -> dict:
     )
     row = cursor.fetchone()
     if row is None:
-        raise _error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", {"station_id": station_id})
+        raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", {"station_id": station_id})
     return row
 
 
@@ -124,15 +117,15 @@ def edit_station(
     row = _locked_station(cursor, station_id, owner_id)
     before = station_json(row)
     if before["status"] == "LOCKED" and actor.role != "ADMIN":
-        raise _error(409, "STATION_LOCKED", "Trạm đang bị quản trị viên khóa, không sửa được.",
-                     {"station_id": station_id})
+        raise api_error(409, "STATION_LOCKED", "Trạm đang bị quản trị viên khóa, không sửa được.",
+                        {"station_id": station_id})
     changes = body.model_dump(exclude_unset=True)
     is_24h = changes.get("is_24h", row["is_24h"])
     opens = changes.get("open_time", row["open_time"])
     closes = changes.get("close_time", row["close_time"])
     if not is_24h and opens == closes:
-        raise _error(422, "STATION_HOURS_INVALID", "Trạm không mở 24h thì giờ mở và giờ đóng phải khác nhau.",
-                     {"open_time": str(opens)[:5], "close_time": str(closes)[:5]})
+        raise api_error(422, "STATION_HOURS_INVALID", "Trạm không mở 24h thì giờ mở và giờ đóng phải khác nhau.",
+                        {"open_time": str(opens)[:5], "close_time": str(closes)[:5]})
     if before["status"] == "REJECTED" and actor.role == "HOST":
         changes["status"] = "PENDING"
     assignments = [f"{column} = %({column})s" for column in changes]
@@ -173,7 +166,7 @@ def set_station_status(
             ("STATION_LOCKED", "Trạm đang bị quản trị viên khóa.") if before["status"] == "LOCKED"
             else ("STATION_NOT_APPROVED", "Trạm chưa được duyệt nên chưa đổi trạng thái vận hành được.")
         )
-        raise _error(409, code, message, {"station_id": station_id, "status": before["status"]})
+        raise api_error(409, code, message, {"station_id": station_id, "status": before["status"]})
     cursor.execute(
         f"""
         UPDATE charging_station SET status = %s, expected_back_at = %s
@@ -263,16 +256,12 @@ def dry_run_cluster_snapshot(cursor: Any, cluster_id: int, station_id: int, acti
     try:
         build_cluster_snapshot(cursor, cluster_id, 0)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "STATION_SNAPSHOT_INVALID",
-                "message": f"Không thể {action}: dữ liệu cụm sau khi thêm trạm không lập lịch được. "
-                           f"Chi tiết: {exc}",
-                "details": {"station_id": station_id, "cluster_id": cluster_id, "reason": str(exc)},
-                "suggestions": [
-                    "Kiểm tra biểu giá của cụm phủ kín 24 giờ tới",
-                    "Kiểm tra giờ mở cửa, đầu nối và công suất cổng của trạm",
-                ],
-            },
+        raise api_error(
+            409, "STATION_SNAPSHOT_INVALID",
+            f"Không thể {action}: dữ liệu cụm sau khi thêm trạm không lập lịch được. Chi tiết: {exc}",
+            {"station_id": station_id, "cluster_id": cluster_id, "reason": str(exc)},
+            [
+                "Kiểm tra biểu giá của cụm phủ kín 24 giờ tới",
+                "Kiểm tra giờ mở cửa, đầu nối và công suất cổng của trạm",
+            ],
         ) from exc

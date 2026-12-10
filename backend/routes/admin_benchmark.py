@@ -33,6 +33,7 @@ from ai_engine.schemas import Algorithm, BenchmarkResponse, OptimizeRequest
 from backend import audit
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
+from backend.errors import api_error, database_unavailable
 from backend.tariff_book import VN_TZ
 
 
@@ -48,16 +49,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ScenarioKey = Annotated[str, StringConstraints(strict=True, pattern=r"^[A-Za-z0-9_-]{1,50}$")]
 
 
-def _error(status: int, code: str, message: str, details: dict | None = None,
-           suggestions: list[str] | None = None) -> HTTPException:
-    return HTTPException(status_code=status, detail={
-        "code": code, "message": message, "details": details or {}, "suggestions": suggestions or [],
-    })
-
-
 def _database_unavailable(exc: Exception) -> HTTPException:
-    return _error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu benchmark. Vui lòng thử lại sau.",
-                  {"error": type(exc).__name__})
+    return database_unavailable("Không truy cập được dữ liệu benchmark. Vui lòng thử lại sau.", exc)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -119,14 +112,14 @@ def _resolve_db_scenario(scenario_id: int) -> dict:
     except Exception as exc:  # noqa: BLE001
         raise _database_unavailable(exc) from exc
     if row is None:
-        raise _error(404, "BENCHMARK_SCENARIO_NOT_FOUND", f"Không tìm thấy kịch bản {scenario_id}.",
-                     {"scenario_id": scenario_id}, ["Chọn kịch bản từ GET /api/v1/admin/benchmark/scenarios."])
+        raise api_error(404, "BENCHMARK_SCENARIO_NOT_FOUND", f"Không tìm thấy kịch bản {scenario_id}.",
+                        {"scenario_id": scenario_id}, ["Chọn kịch bản từ GET /api/v1/admin/benchmark/scenarios."])
     runnable, _ = _scenario_kind(row["config_json"])
     if not runnable:
-        raise _error(409, "BENCHMARK_SCENARIO_NOT_RUNNABLE",
-                     f"Kịch bản {scenario_id} chỉ có mô tả, chưa có dữ liệu đầu vào để chạy benchmark.",
-                     {"scenario_id": scenario_id},
-                     ["Chọn kịch bản có runnable = true."])
+        raise api_error(409, "BENCHMARK_SCENARIO_NOT_RUNNABLE",
+                        f"Kịch bản {scenario_id} chỉ có mô tả, chưa có dữ liệu đầu vào để chạy benchmark.",
+                        {"scenario_id": scenario_id},
+                        ["Chọn kịch bản có runnable = true."])
     return dict(row)
 
 
@@ -144,8 +137,8 @@ def _plan(body: BenchmarkRunBody) -> dict:
         }
     if body.snapshot is None:
         if body.scenario_id == "inline":
-            raise _error(422, "BENCHMARK_INPUT_REQUIRED",
-                         "Chọn một kịch bản có sẵn hoặc gửi kèm snapshot để chạy benchmark.")
+            raise api_error(422, "BENCHMARK_INPUT_REQUIRED",
+                            "Chọn một kịch bản có sẵn hoặc gửi kèm snapshot để chạy benchmark.")
         return {"scenario_id": None, "seed": 42 if body.seed is None else body.seed,
                 "ai_scenario_id": body.scenario_id, "snapshot": None,
                 "match": {"ai_scenario_id": body.scenario_id},
@@ -163,26 +156,26 @@ def _plan(body: BenchmarkRunBody) -> dict:
 def _call_ai(payload: dict) -> BenchmarkResponse:
     ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
     if not ai_url:
-        raise _error(503, "AI_UNAVAILABLE", "Chưa cấu hình địa chỉ AI Engine (AI_URL).")
+        raise api_error(503, "AI_UNAVAILABLE", "Chưa cấu hình địa chỉ AI Engine (AI_URL).")
     try:
         response = httpx.post(f"{ai_url}/ai/benchmark", json=payload, timeout=AI_BENCHMARK_TIMEOUT_SECONDS)
     except httpx.TimeoutException as exc:
-        raise _error(503, "AI_TIMEOUT", "AI Engine chạy benchmark quá thời gian cho phép; chưa lưu kết quả nào.",
-                     {"timeout_seconds": AI_BENCHMARK_TIMEOUT_SECONDS},
-                     ["Giảm số thuật toán hoặc số lần lặp rồi chạy lại."]) from exc
+        raise api_error(503, "AI_TIMEOUT", "AI Engine chạy benchmark quá thời gian cho phép; chưa lưu kết quả nào.",
+                        {"timeout_seconds": AI_BENCHMARK_TIMEOUT_SECONDS},
+                        ["Giảm số thuật toán hoặc số lần lặp rồi chạy lại."]) from exc
     except httpx.RequestError as exc:
-        raise _error(503, "AI_UNAVAILABLE", "Không kết nối được AI Engine; chưa lưu kết quả nào.") from exc
+        raise api_error(503, "AI_UNAVAILABLE", "Không kết nối được AI Engine; chưa lưu kết quả nào.") from exc
     if response.status_code == 404:
-        raise _error(404, "BENCHMARK_SCENARIO_NOT_FOUND",
-                     f"AI Engine không có kịch bản '{payload['scenario_id']}'.",
-                     {"ai_scenario_id": payload["scenario_id"]})
+        raise api_error(404, "BENCHMARK_SCENARIO_NOT_FOUND",
+                        f"AI Engine không có kịch bản '{payload['scenario_id']}'.",
+                        {"ai_scenario_id": payload["scenario_id"]})
     if response.status_code >= 400:
-        raise _error(502, "AI_BAD_RESPONSE", f"AI Engine trả lỗi HTTP {response.status_code}; chưa lưu kết quả nào.",
-                     {"ai_status": response.status_code})
+        raise api_error(502, "AI_BAD_RESPONSE", f"AI Engine trả lỗi HTTP {response.status_code}; chưa lưu kết quả nào.",
+                        {"ai_status": response.status_code})
     try:
         return BenchmarkResponse.model_validate(response.json())
     except Exception as exc:  # noqa: BLE001
-        raise _error(502, "AI_BAD_RESPONSE", "AI Engine trả kết quả benchmark không hợp lệ; chưa lưu kết quả nào.") \
+        raise api_error(502, "AI_BAD_RESPONSE", "AI Engine trả kết quả benchmark không hợp lệ; chưa lưu kết quả nào.") \
             from exc
 
 
@@ -192,7 +185,7 @@ def _lock_or_register(cursor: Any, plan: dict, n_requests: int) -> tuple[dict, b
                        (plan["scenario_id"],))
         row = cursor.fetchone()
         if row is None:
-            raise _error(404, "BENCHMARK_SCENARIO_NOT_FOUND", f"Kịch bản {plan['scenario_id']} vừa bị xóa.")
+            raise api_error(404, "BENCHMARK_SCENARIO_NOT_FOUND", f"Kịch bản {plan['scenario_id']} vừa bị xóa.")
         return dict(row), False
     match = json.dumps(plan["match"], sort_keys=True)
     # Khóa theo khóa nhận diện để hai lượt chạy đầu tiên cùng lúc không tạo hai kịch bản trùng.
@@ -242,8 +235,8 @@ def run_benchmark(body: BenchmarkRunBody, admin: AuthUser = Depends(ADMIN)):
     result = _call_ai(ai_payload)
     not_implemented = [s.algorithm.value for s in result.summary if s.status == "NOT_IMPLEMENTED"]
     if not result.results:
-        raise _error(409, "BENCHMARK_NO_RESULTS", "AI Engine không chạy được thuật toán nào đã chọn; không có gì để lưu.",
-                     {"not_implemented": not_implemented}, ["Chọn thuật toán khác (xem GET /health của AI Engine)."])
+        raise api_error(409, "BENCHMARK_NO_RESULTS", "AI Engine không chạy được thuật toán nào đã chọn; không có gì để lưu.",
+                        {"not_implemented": not_implemented}, ["Chọn thuật toán khác (xem GET /health của AI Engine)."])
 
     version = code_version()
     n_requests = len(result.results[0].result.request_results)
@@ -345,8 +338,8 @@ def get_benchmark(
             try:
                 payload = json.loads(report_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
-                raise _error(503, "BENCHMARK_REPORT_UNREADABLE",
-                             "Bảng benchmark_result còn rỗng và không đọc được file benchmark_real.json.") from exc
+                raise api_error(503, "BENCHMARK_REPORT_UNREADABLE",
+                                "Bảng benchmark_result còn rỗng và không đọc được file benchmark_real.json.") from exc
             return {"source": "benchmark_real.json", "data": payload}
     return {"source": "benchmark_result", "count": len(rows), "results": [_history_row(row) for row in rows]}
 

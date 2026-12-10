@@ -145,7 +145,8 @@ def test_bad_password_and_unsigned_role_header_are_rejected(monkeypatch):
     no_token_response = client.get("/api/v1/auth/me", headers={"X-User-Role": "ADMIN"})
 
     assert login_response.status_code == 401
-    assert login_response.json()["detail"] == "Invalid email or password"
+    assert login_response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
+    assert login_response.json()["detail"]["message"] == "Email hoặc mật khẩu không đúng."
     assert no_token_response.status_code == 401
 
 
@@ -331,7 +332,8 @@ def test_update_profile_and_change_password(monkeypatch):
         json={"current_password": "wrong-password", "new_password": "new-password-123"},
     )
     assert bad_pw.status_code == 400
-    assert "Mật khẩu hiện tại không chính xác" in bad_pw.json()["detail"]
+    assert bad_pw.json()["detail"]["code"] == "WRONG_PASSWORD"
+    assert "Mật khẩu hiện tại không chính xác" in bad_pw.json()["detail"]["message"]
 
     # 3. Change password - success
     good_pw = client.post(

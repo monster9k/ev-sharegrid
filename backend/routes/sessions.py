@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from backend import sessions
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
+from backend.errors import api_error
 from backend.jobs import queued_fields
 
 
@@ -23,11 +24,7 @@ router = APIRouter(prefix="/api/v1/requests", tags=["Charging Session"])
 
 
 def _unavailable() -> HTTPException:
-    return HTTPException(
-        status_code=503,
-        detail={"code": "DATABASE_UNAVAILABLE", "message": "Cơ sở dữ liệu tạm thời không phản hồi.",
-                "details": {}, "suggestions": []},
-    )
+    return api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.")
 
 
 def _number(value: Any) -> float | None:

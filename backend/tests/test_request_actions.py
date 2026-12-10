@@ -160,4 +160,4 @@ def test_request_actions_do_not_reveal_other_users_requests(monkeypatch):
     response = client.post("/api/v1/requests/99/confirm")
 
     assert response.status_code == 404
-    assert response.json()["detail"] == "Charging request not found"
+    assert response.json()["detail"]["code"] == "REQUEST_NOT_FOUND"

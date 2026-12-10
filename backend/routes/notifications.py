@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from backend import notification_stream
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
+from backend.errors import api_error
 
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["Notifications"])
@@ -22,7 +23,7 @@ def list_notifications(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Notification database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu thông báo. Vui lòng thử lại sau.") from exc
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
@@ -38,7 +39,7 @@ def list_notifications(
             )
             rows = cursor.fetchall()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not load notifications") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được thông báo.") from exc
     finally:
         connection.close()
     return {"count": len(rows), "notifications": rows}
@@ -75,7 +76,7 @@ def mark_notification_read(
     try:
         connection = connect()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Notification database is unavailable") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu thông báo. Vui lòng thử lại sau.") from exc
     try:
         with connection:
             with dict_cursor(connection) as cursor:
@@ -90,12 +91,12 @@ def mark_notification_read(
                 )
                 row = cursor.fetchone()
                 if row is None:
-                    raise HTTPException(status_code=404, detail="Notification not found")
+                    raise api_error(404, "NOTIFICATION_NOT_FOUND", "Không tìm thấy thông báo.")
                 result = {"notification_id": int(row["notif_id"]), "read_at": row["read_at"]}
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not mark notification as read") from exc
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không đánh dấu được thông báo đã đọc.") from exc
     finally:
         connection.close()
     return result
