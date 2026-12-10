@@ -7,10 +7,10 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from backend import audit
+from backend import audit, host_report, tariff_book
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor, transaction
@@ -394,3 +394,45 @@ def get_host_station_schedule(
         raise HTTPException(status_code=503, detail="Could not load station schedule") from exc
     finally:
         connection.close()
+
+
+def _report_error(status_code: int, code: str, message: str, **details) -> HTTPException:
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message, "details": details, "suggestions": []},
+    )
+
+
+@router.get("/reports/monthly")
+def get_host_monthly_report(
+    station_id: int = Query(gt=0),
+    month: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    format: Literal["json", "csv"] = "json",
+    user: AuthUser = Depends(require_roles("HOST")),
+):
+    """Báo cáo tháng của một trạm thuộc HOST (chỉ đọc); ``format=csv`` trả file CSV."""
+    try:
+        connection = connect()
+    except Exception as exc:
+        raise _report_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu đang tạm không truy cập được.") from exc
+    try:
+        with dict_cursor(connection) as cursor:
+            try:
+                report = host_report.monthly(cursor, station_id, user.user_id, month)
+            except tariff_book.TariffUnavailableError as exc:
+                raise _report_error(
+                    409, "TARIFF_UNAVAILABLE", f"Không tính được tiền điện: {exc}",
+                    station_id=station_id, month=month,
+                ) from exc
+    finally:
+        connection.close()
+    if report is None:
+        raise _report_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.", station_id=station_id)
+    if format == "csv":
+        filename = f"bao-cao-tram-{station_id}-{month}.csv"
+        return Response(
+            content="﻿" + host_report.to_csv(report),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    return report
