@@ -19,21 +19,21 @@ import math
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
 try:
     from backend.ai_contract import station_open_windows
+    from backend.clock import SLOT, VN_TZ
     from backend.db import dict_cursor, transaction
     from backend.errors import api_error
 except ModuleNotFoundError:  # `python backend/main.py`
     from ai_contract import station_open_windows
+    from clock import SLOT, VN_TZ
     from db import dict_cursor, transaction
     from errors import api_error
 
-VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
-MIN_WINDOW = timedelta(minutes=15)
+MIN_WINDOW = SLOT
 MAX_STATION_SUGGESTIONS = 3
 
 

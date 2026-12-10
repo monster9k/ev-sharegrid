@@ -28,10 +28,9 @@ from decimal import Decimal
 from typing import Any
 
 from backend.jobs import enqueue_optimization
-from backend.tariff_book import VN_TZ
+from backend.clock import SLOT, SLOT_HOURS, VN_TZ, vn_iso
 
 
-SLOT = timedelta(minutes=15)
 DEFAULT_HOLD_MINUTES = 15
 MIN_HOLD_MINUTES, MAX_HOLD_MINUTES = 15, 20
 ACTIVE_STATUSES = ("PENDING", "SCHEDULED", "CONFIRMED", "CHARGING")
@@ -64,10 +63,6 @@ def _one(cursor: Any, query: str, params: Any = ()) -> dict[str, Any] | None:
 def _all(cursor: Any, query: str, params: Any = ()) -> list[dict[str, Any]]:
     cursor.execute(query, params)
     return _dicts(cursor)
-
-
-def _iso(instant: datetime | None) -> str | None:
-    return None if instant is None else instant.astimezone(VN_TZ).isoformat()
 
 
 def _lock_station(cursor: Any, station_id: int) -> None:
@@ -188,7 +183,7 @@ def promote(cursor: Any, station_id: int, *, at: datetime) -> list[int]:
                 json.dumps({
                     "request_id": request_id, "station_id": station_id,
                     "port_id": int(port["port_id"]), "port_code": port["port_code"],
-                    "hold_expires_at": _iso(expires),
+                    "hold_expires_at": vn_iso(expires),
                 }),
             ),
         )
@@ -219,7 +214,7 @@ def _charge_duration(walker: Mapping[str, Any], port_kw: Decimal) -> timedelta:
     power = min(Decimal(walker["max_kw_snapshot"]), port_kw)
     if power <= 0:
         return SLOT
-    slots = math.ceil(Decimal(walker["energy_needed_kwh"]) / (power * Decimal("0.25")))
+    slots = math.ceil(Decimal(walker["energy_needed_kwh"]) / (power * SLOT_HOURS))
     return SLOT * max(1, slots)
 
 
@@ -278,7 +273,7 @@ def state(cursor: Any, request_id: int, *, at: datetime) -> dict[str, Any] | Non
         "state": walker["walkin_status"],
         "request_status": walker["status"],
         "station_id": int(walker["station_id"]),
-        "queued_at": _iso(walker["walkin_queued_at"]),
+        "queued_at": vn_iso(walker["walkin_queued_at"]),
         "position": None,
         "queue_length": 0,
         "eta": None,
@@ -303,11 +298,11 @@ def state(cursor: Any, request_id: int, *, at: datetime) -> dict[str, Any] | Non
         if request_id in ids:
             index = ids.index(request_id)
             body["position"] = index + 1
-            body["eta"] = _iso(_estimate_eta(cursor, walker, queue[:index], at))
+            body["eta"] = vn_iso(_estimate_eta(cursor, walker, queue[:index], at))
             body["eta_source"] = "ESTIMATE"
     elif walker["walkin_status"] == "HELD":
         port = _one(cursor, "SELECT port_code FROM port WHERE port_id = %s", (walker["held_port_id"],))
         body["held_port_id"] = int(walker["held_port_id"])
         body["port_code"] = port["port_code"] if port else None
-        body["hold_expires_at"] = _iso(walker["hold_expires_at"])
+        body["hold_expires_at"] = vn_iso(walker["hold_expires_at"])
     return body

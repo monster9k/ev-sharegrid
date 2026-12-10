@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timezone
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from backend import audit, host_report, tariff_book
+from backend.clock import SLOT, vn_iso
 from backend.errors import api_error
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
@@ -21,7 +21,6 @@ from backend.station_lifecycle import MAX_STATION_POWER_KW, StationEdit, edit_st
 router = APIRouter(prefix="/api/v1/host", tags=["Host Portal"])
 Connector = Literal["CCS2", "Type2", "CHAdeMO", "AC_HOME"]
 ControlType = Literal["CONTINUOUS", "ON_OFF_SWITCH"]
-LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def _value(row, name: str, index: int):
@@ -98,10 +97,6 @@ class PortStatusPatch(BaseModel):
         if self.expected_back_at <= datetime.now(timezone.utc):
             raise ValueError("expected_back_at phải ở tương lai")
         return self
-
-
-def _local_iso(value: datetime | None) -> str | None:
-    return value.astimezone(LOCAL_TZ).isoformat() if value is not None else None
 
 
 @router.get("/stations")
@@ -336,8 +331,8 @@ def update_host_port_status(
                 audit.record(
                     cursor, user, "PORT_STATUS_CHANGED", "port", port_id,
                     old={"status": _value(row, "old_status", 4),
-                         "expected_back_at": _local_iso(_value(row, "old_expected_back_at", 5))},
-                    new={"status": status, "expected_back_at": _local_iso(expected_back_at)},
+                         "expected_back_at": vn_iso(_value(row, "old_expected_back_at", 5))},
+                    new={"status": status, "expected_back_at": vn_iso(expected_back_at)},
                 )
                 job_id = enqueue_optimization(
                     cursor, cluster_id, "PORT_RESTORED" if status == "ACTIVE" else "PORT_FAULT",
@@ -351,7 +346,7 @@ def update_host_port_status(
     return {
         "port_id": port_id,
         "status": status,
-        "expected_back_at": _local_iso(expected_back_at),
+        "expected_back_at": vn_iso(expected_back_at),
         **queued_fields(job_id),
     }
 
@@ -391,7 +386,7 @@ def get_host_station_schedule(
                     "request_id": int(row["request_id"]),
                     "port_id": int(row["port_id"]),
                     "slot_start": row["slot_start"].isoformat(),
-                    "slot_end": (row["slot_start"] + timedelta(minutes=15)).isoformat(),
+                    "slot_end": (row["slot_start"] + SLOT).isoformat(),
                     "power_kw": float(row["power_kw"]),
                     "version": int(row["version"]),
                 }

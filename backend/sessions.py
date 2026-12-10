@@ -23,12 +23,11 @@ from typing import Any
 from backend import tariff_book, walkin
 from backend.db import dict_cursor, transaction
 from backend.jobs import enqueue_optimization
-from backend.tariff_book import VN_TZ
+from backend.clock import SLOT, VN_TZ
 
 
 logger = logging.getLogger(__name__)
 
-SLOT = timedelta(minutes=15)
 KWH = Decimal("0.000001")
 # Thời gian chờ check-in sau giờ đến trước khi đánh dấu NO_SHOW (env NO_SHOW_GRACE_MINUTES).
 DEFAULT_GRACE_MINUTES = 15

@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from zoneinfo import ZoneInfo
+
+from backend.clock import VN_TZ
 
 
 COMMIT_MARGIN = timedelta(minutes=15)
 # Sai số so sánh kWh (NUMERIC(14,6)); nhỏ hơn mức này coi như không đổi.
 TOLERANCE_KWH = Decimal("0.000001")
-VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 COMMITMENT_STATUSES = ("CONFIRMED", "CHARGING")
 
 # kWh đã xếp trong lịch hiện hành của request ``cr`` kết thúc trước cr.commit_until.

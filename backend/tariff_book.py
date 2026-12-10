@@ -26,15 +26,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
-from zoneinfo import ZoneInfo
-
+from backend.clock import VN_TZ
 from backend.money import dec, money
 
 
 DAY_TYPES = ("MON_SAT", "SUNDAY", "HOLIDAY", "WEEKDAY", "WEEKEND")
 BANDS = ("OFF_PEAK", "NORMAL", "PEAK")
 MINUTES_PER_DAY = 24 * 60
-VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 class TariffUnavailableError(ValueError):

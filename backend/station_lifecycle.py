@@ -13,9 +13,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from backend import audit, tariff_book
+from backend import audit
 from backend.ai_contract import build_cluster_snapshot
 from backend.auth import AuthUser
+from backend.clock import vn_iso
 from backend.errors import api_error
 from backend.jobs import enqueue_optimization
 
@@ -84,7 +85,7 @@ def station_json(row: Any) -> dict:
         elif isinstance(value, time):
             result[column] = value.strftime("%H:%M")
         elif isinstance(value, datetime):
-            result[column] = value.astimezone(tariff_book.VN_TZ).isoformat()
+            result[column] = vn_iso(value)
     for column in ("station_id", "cluster_id", "owner_id"):
         if result[column] is not None:
             result[column] = int(result[column])

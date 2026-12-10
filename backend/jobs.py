@@ -26,7 +26,7 @@ from datetime import datetime
 from typing import Any
 
 from backend.db import transaction
-from backend.tariff_book import VN_TZ
+from backend.clock import vn_iso
 
 
 # Lease của một lần claim; ``reoptimize`` gia hạn mỗi lượt thử (timeout AI + biên).
@@ -321,10 +321,6 @@ def job_for_request(cursor: Any, request_id: int) -> int | None:
     return int(value) if value is not None else None
 
 
-def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(VN_TZ).isoformat() if value is not None else None
-
-
 _JOB_COLUMNS = (
     "job_id", "cluster_id", "status", "target_version", "attempt_count", "events_count",
     "request_ids", "event_ids", "error_code", "error_message", "superseded_by_job_id",
@@ -397,10 +393,10 @@ def job_status_for_user(cursor: Any, job_id: int, user_id: int) -> dict[str, Any
         "attempt_count": int(current["attempt_count"] or 0),
         "events_count": int(current["events_count"] or 0),
         "error": error,
-        "retry_at": _iso(retry_at),
-        "queued_at": _iso(current["queued_at"]),
-        "started_at": _iso(current["started_at"]),
-        "finished_at": _iso(current["finished_at"]),
+        "retry_at": vn_iso(retry_at),
+        "queued_at": vn_iso(current["queued_at"]),
+        "started_at": vn_iso(current["started_at"]),
+        "finished_at": vn_iso(current["finished_at"]),
     }
 
 

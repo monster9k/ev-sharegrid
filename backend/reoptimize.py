@@ -39,7 +39,7 @@ from backend import ai_contract
 from backend.ai_contract import AIUpstreamError
 from backend.db import transaction
 from backend.jobs import JobLease, holds_lease, input_seq
-from backend.tariff_book import VN_TZ
+from backend.clock import VN_TZ
 
 
 logger = logging.getLogger(__name__)

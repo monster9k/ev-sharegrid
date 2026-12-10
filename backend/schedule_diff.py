@@ -8,12 +8,13 @@ Không đọc/ghi DB: ``ai_contract.save_schedule_version`` gom dữ liệu và 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
+from backend.clock import SLOT
 
-SLOT = timedelta(minutes=15)
+
 TITLE = "Lịch sạc đã thay đổi"
 
 # Lý do theo trigger_type của outbox event/job (route nào xếp tối ưu lại).

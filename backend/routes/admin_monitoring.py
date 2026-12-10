@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
 from backend.errors import database_unavailable
-from backend.tariff_book import VN_TZ
+from backend.clock import VN_TZ, vn_iso
 
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin Monitoring"])
@@ -25,10 +25,6 @@ ADMIN = require_roles("ADMIN")
 
 JobStatus = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED", "SUPERSEDED"]
 RunStatus = Literal["OPTIMAL", "FEASIBLE", "FALLBACK", "INFEASIBLE", "ERROR"]
-
-
-def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(VN_TZ).isoformat() if value is not None else None
 
 
 def _database_unavailable(exc: Exception) -> HTTPException:
@@ -80,7 +76,7 @@ def _runs(cursor: Any, cluster_id: int | None, status: str | None, algorithm: st
             "solve_ms": int(row["solve_ms"]),
             "n_requests": int(row["n_requests"]),
             "kpi": row["kpi_json"],
-            "started_at": _iso(row["started_at"]),
+            "started_at": vn_iso(row["started_at"]),
         }
         for row in cursor.fetchall()
     ]
@@ -102,7 +98,7 @@ def _runs(cursor: Any, cluster_id: int | None, status: str | None, algorithm: st
         "max_solve_ms": max((int(row["max_ms"]) for row in groups), default=None),
         "by_status": {row["status"]: int(row["runs"]) for row in sorted(groups, key=lambda r: r["status"])},
     }
-    return {"as_of": _iso(datetime.now(VN_TZ)), "count": len(runs), "runs": runs, "summary": summary}
+    return {"as_of": vn_iso(datetime.now(VN_TZ)), "count": len(runs), "runs": runs, "summary": summary}
 
 
 @router.get("/runs")
@@ -126,7 +122,7 @@ def list_jobs(
 ):
     """Hàng đợi theo cụm + job (mới nhất trước). Xem docstring ``_queue`` cho ý nghĩa các số."""
     return _read(lambda cursor: {
-        "as_of": _iso(datetime.now(VN_TZ)),
+        "as_of": vn_iso(datetime.now(VN_TZ)),
         **_queue(cursor, cluster_id),
         **_jobs(cursor, cluster_id, status, limit),
     })
@@ -184,7 +180,7 @@ def _queue(cursor: Any, cluster_id: int | None) -> dict[str, Any]:
             "cluster_name": row["cluster_name"],
             "cluster_status": row["cluster_status"],
             **{name: int(row[name]) for name in counters},
-            "oldest_pending_at": _iso(row["oldest_pending_at"]),
+            "oldest_pending_at": vn_iso(row["oldest_pending_at"]),
         }
         item["queue_depth"] = item["pending_events"] + item["retrying_events"]
         queue.append(item)
@@ -233,14 +229,14 @@ def _jobs(cursor: Any, cluster_id: int | None, status: str | None, limit: int) -
             "events_count": int(row["events_count"] or 0),
             "request_count": int(row["request_count"] or 0),
             "worker_id": row["worker_id"],
-            "lease_expires_at": _iso(row["lease_expires_at"]),
+            "lease_expires_at": vn_iso(row["lease_expires_at"]),
             "lease_expired": bool(row["lease_expired"]) if row["status"] == "RUNNING" else None,
             "error": {"code": row["error_code"], "message": row["error_message"]} if failed else None,
-            "retry_at": _iso(row["retry_at"]),
+            "retry_at": vn_iso(row["retry_at"]),
             "superseded_by_job_id": row["superseded_by_job_id"],
-            "queued_at": _iso(row["queued_at"]),
-            "started_at": _iso(row["started_at"]),
-            "finished_at": _iso(row["finished_at"]),
+            "queued_at": vn_iso(row["queued_at"]),
+            "started_at": vn_iso(row["started_at"]),
+            "finished_at": vn_iso(row["finished_at"]),
             "wait_ms": _ms_between(row["queued_at"], row["started_at"]),
             "run_ms": _ms_between(row["started_at"], row["finished_at"]),
         })

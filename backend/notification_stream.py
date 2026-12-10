@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend import db
 from backend.db import dict_cursor
-from backend.tariff_book import VN_TZ
+from backend.clock import vn_iso
 
 
 logger = logging.getLogger(__name__)
@@ -148,10 +148,6 @@ def heartbeat_seconds() -> float:
     return max(1.0, float(os.getenv("NOTIFICATION_STREAM_HEARTBEAT_SECONDS", str(DEFAULT_HEARTBEAT_SECONDS))))
 
 
-def _iso(instant: datetime | None) -> str | None:
-    return None if instant is None else instant.astimezone(VN_TZ).isoformat()
-
-
 def _latest_id(user_id: int) -> int:
     connection = db.connect()
     try:
@@ -191,8 +187,8 @@ def format_event(row: dict[str, Any]) -> str:
         "title": row["title"],
         "body": row["body"],
         "channel": row["channel"],
-        "created_at": _iso(row["created_at"]),
-        "read_at": _iso(row["read_at"]),
+        "created_at": vn_iso(row["created_at"]),
+        "read_at": vn_iso(row["read_at"]),
         "payload": row["payload"],
     }
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"))

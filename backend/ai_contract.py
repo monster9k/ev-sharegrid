@@ -19,12 +19,12 @@ from pydantic import ValidationError
 
 from ai_engine.schemas import OptimizeRequest, OptimizeResponse
 from backend import commitment, tariff_book
+from backend.clock import SLOT_MINUTES
 from backend.schedule_diff import schedule_change_notice
 
 
 AI_TIMEOUT_SECONDS = 15.0
 DEFAULT_HORIZON_SLOTS = 96
-SLOT_MINUTES = 15
 TERMINAL_REQUEST_STATUSES = ("DONE", "CANCELLED", "NO_SHOW", "FAILED")
 
 CONNECTOR_MAP = {

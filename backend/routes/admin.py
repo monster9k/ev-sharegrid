@@ -16,6 +16,7 @@ from ai_engine.schemas import (
     ForecastModel, ForecastRequest, ForecastResponse,
 )
 from backend.ai_contract import AI_TIMEOUT_SECONDS
+from backend.clock import VN_TZ, vn_iso
 from backend.errors import api_error
 from backend.station_lifecycle import (
     StationEdit, dry_run_cluster_snapshot, edit_station, fail_requests_at_station, notify_station_owner,
@@ -27,7 +28,6 @@ from backend.db import connect, dict_cursor, transaction
 
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin Portal"])
-VN_TZ = tariff_book.VN_TZ
 CLOCK_PATTERN = re.compile(r"^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$")
 
 
@@ -523,10 +523,6 @@ def create_cluster(body: ClusterCreate, admin: AuthUser = Depends(require_roles(
     return {**created, "tariff_configured": False}
 
 
-def _local_iso(value: datetime | None) -> str | None:
-    return value.astimezone(VN_TZ).isoformat() if value is not None else None
-
-
 @router.get("/audit-logs")
 def get_audit_logs(
     actor_user_id: int | None = Query(default=None, gt=0),
@@ -581,7 +577,7 @@ def get_audit_logs(
             "audit_id": int(row["audit_id"]),
             "actor_user_id": int(row["actor_user_id"]),
             "entity_id": int(row["entity_id"]) if row["entity_id"] is not None else None,
-            "created_at": _local_iso(row["created_at"]),
+            "created_at": vn_iso(row["created_at"]),
         }
         for row in rows
     ]

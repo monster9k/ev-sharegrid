@@ -4,7 +4,6 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import date as date_type, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,6 +15,7 @@ import pandas as pd
 try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
+    from backend.clock import SLOT, SLOT_HOURS, SLOT_MINUTES, VN_TZ, vn_iso
     from backend.errors import api_error
     from backend.money import dec as money_dec, money, to_json
     from backend import commitment, tariff_book
@@ -26,6 +26,7 @@ try:
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
+    from clock import SLOT, SLOT_HOURS, SLOT_MINUTES, VN_TZ, vn_iso
     from errors import api_error
     from money import dec as money_dec, money, to_json
     import commitment
@@ -36,9 +37,6 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     import walkin
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
-VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
-SLOT_DURATION = timedelta(minutes=15)
-SLOT_HOURS = Decimal("0.25")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -195,7 +193,7 @@ VehicleTypeFilter = Literal["CAR", "MOTORBIKE"]
 
 
 def _current_slot(now: datetime) -> datetime:
-    return now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % 15)
+    return now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % SLOT_MINUTES)
 
 
 def _add_current_price(cursor, stations: list[dict], now: datetime) -> None:
@@ -336,7 +334,7 @@ def get_station_detail(station_id: int):
     finally:
         connection.close()
     for port in station["ports"]:
-        port["expected_back_at"] = _vn_iso(port["expected_back_at"])
+        port["expected_back_at"] = vn_iso(port["expected_back_at"])
     return {"status": "success", "data": station}
 
 
@@ -745,7 +743,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
         return [], Decimal(0), None
     cluster_id = int(request_row["cluster_id"])
     first_slot = slot_rows[0]["slot_start"]
-    last_slot_end = slot_rows[-1]["slot_start"] + SLOT_DURATION
+    last_slot_end = slot_rows[-1]["slot_start"] + SLOT
     arrival = request_row.get("arrival_time") or first_slot
     reference_kw = tariff_book.charge_now_power(
         slot_rows[0].get("port_max_kw"), request_row.get("max_kw_snapshot"),
@@ -756,7 +754,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
         cursor,
         cluster_id,
         min(arrival, first_slot),
-        max(last_slot_end, reference_end, arrival + SLOT_DURATION),
+        max(last_slot_end, reference_end, arrival + SLOT),
     )
 
     slots = []
@@ -774,7 +772,7 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
         total_cost += slot_cost
         slots.append({
             "slot_start": slot_start.isoformat(),
-            "slot_end": (slot_start + SLOT_DURATION).isoformat(),
+            "slot_end": (slot_start + SLOT).isoformat(),
             "port_id": int(row["port_id"]),
             "port_code": row.get("port_code"),
             "power_kw": float(row["power_kw"]),
@@ -787,10 +785,6 @@ def _price_schedule(cursor, request_row, slot_rows, delivered_kwh):
 
     reference_cost = tariff_book.charge_now_cost(intervals, arrival, reference_kw, delivered_kwh)
     return slots, total_cost, reference_cost
-
-
-def _vn_iso(instant):
-    return None if instant is None else instant.astimezone(VN_TZ).isoformat()
 
 
 def _float_or_none(value):
@@ -892,8 +886,8 @@ def get_request_schedule(
                 "cluster_id": int(first["cluster_id"]) if first.get("cluster_id") is not None else None,
                 "station_id": first.get("station_id"),
                 "vehicle_id": first.get("vehicle_id"),
-                "arrival_time": _vn_iso(first.get("arrival_time")),
-                "departure_time": _vn_iso(first.get("departure_time")),
+                "arrival_time": vn_iso(first.get("arrival_time")),
+                "departure_time": vn_iso(first.get("departure_time")),
                 "soc_now": _float_or_none(first.get("soc_now")),
                 "soc_target": _float_or_none(first.get("soc_target")),
                 "slot_minutes": 15,

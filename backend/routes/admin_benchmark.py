@@ -34,7 +34,7 @@ from backend import audit
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
 from backend.errors import api_error, database_unavailable
-from backend.tariff_book import VN_TZ
+from backend.clock import vn_iso
 
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin Benchmark"])
@@ -51,10 +51,6 @@ ScenarioKey = Annotated[str, StringConstraints(strict=True, pattern=r"^[A-Za-z0-
 
 def _database_unavailable(exc: Exception) -> HTTPException:
     return database_unavailable("Không truy cập được dữ liệu benchmark. Vui lòng thử lại sau.", exc)
-
-
-def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(VN_TZ).isoformat() if value is not None else None
 
 
 @lru_cache(maxsize=1)
@@ -221,7 +217,7 @@ def _history_row(row: dict) -> dict:
         "code_version": metrics.get("code_version"),
         "is_simulated": bool(is_simulated),
         "metrics_json": metrics,
-        "measured_at": _iso(row["measured_at"]),
+        "measured_at": vn_iso(row["measured_at"]),
     }
 
 
@@ -381,8 +377,8 @@ def list_scenarios(_admin: AuthUser = Depends(ADMIN)):
             "run_source": run_source,
             "ai_scenario_id": config.get("ai_scenario_id"),
             "result_count": row["result_count"],
-            "last_measured_at": _iso(row["last_measured_at"]),
-            "created_at": _iso(row["created_at"]),
+            "last_measured_at": vn_iso(row["last_measured_at"]),
+            "created_at": vn_iso(row["created_at"]),
         })
     for key in KNOWN_AI_SCENARIOS:
         if key not in registered_ai:

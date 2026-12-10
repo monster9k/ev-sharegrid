@@ -20,16 +20,15 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from backend import tariff_book
 from backend.money import dec, money
-from backend.tariff_book import VN_TZ
+from backend.clock import SLOT, VN_TZ, vn_iso
 
 
-SLOT = timedelta(minutes=15)
 SHORTFALL_TOLERANCE_KWH = 0.005
 OPEN_STATUSES = ("PENDING", "SCHEDULED", "CONFIRMED", "CHARGING")
 SERVICE_FEE_NOTE = (
@@ -45,10 +44,6 @@ def month_bounds(month: str) -> tuple[datetime, datetime]:
     start = datetime(year, number, 1, tzinfo=VN_TZ)
     end = datetime(year + 1, 1, 1, tzinfo=VN_TZ) if number == 12 else datetime(year, number + 1, 1, tzinfo=VN_TZ)
     return start, end
-
-
-def _iso(instant: datetime | None) -> str | None:
-    return None if instant is None else instant.astimezone(VN_TZ).isoformat()
 
 
 def _rate(part: int, whole: int) -> float | None:
@@ -174,7 +169,7 @@ def _peak(cursor: Any, station: dict[str, Any], start: datetime, end: datetime) 
             peak_start, peak_kw = slot_start, kw
     return {
         "peak_kw": round(peak_kw, 3),
-        "peak_slot_start": _iso(peak_start),
+        "peak_slot_start": vn_iso(peak_start),
         "station_power_kw": cap,
         "peak_pct_of_cap": round(peak_kw / cap * 100, 1) if cap > 0 else None,
         "slots_over_cap": sum(1 for _, kw in slots if kw > cap + 1e-9),
@@ -204,8 +199,8 @@ def monthly(cursor: Any, station_id: int, owner_id: int, month: str) -> dict[str
         "station_name": station["name"],
         "cluster_id": int(station["cluster_id"]),
         "month": month,
-        "period_start": _iso(start),
-        "period_end": _iso(end),
+        "period_start": vn_iso(start),
+        "period_end": vn_iso(end),
         "is_simulated": is_simulated,
         "simulated_note": SIMULATED_NOTE if is_simulated else None,
         "requests": counts,
