@@ -142,7 +142,8 @@ def test_catalog_seed_never_rewinds_a_sequence_already_ahead(
 
     with db_conn.cursor() as cursor:
         cursor.execute("SELECT pg_sequence_last_value(pg_get_serial_sequence('port', 'port_id'))")
-        assert cursor.fetchone()[0] == 5000
+        # Seed demo (SIMULATED) lấy ID mới từ sequence nên giá trị có thể tăng, không được lùi.
+        assert cursor.fetchone()[0] >= 5000
 
 
 def test_scenario_seed_leaves_sequence_ahead(seed_db_config, db_conn):
