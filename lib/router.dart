@@ -59,6 +59,9 @@ List<RouteBase> _userRoutes(ApiClient client) => [
       child: BookingScreen(
         key: ValueKey(state.uri.toString()),
         stationId: int.tryParse(state.uri.queryParameters['stationId'] ?? ''),
+        prefill: state.extra is Map<String, dynamic>
+            ? state.extra as Map<String, dynamic>
+            : null,
         client: client,
       ),
     ),

@@ -10,8 +10,12 @@ import '../../widgets/glass.dart';
 /// U5 – Form đặt lịch: chọn xe, giờ đến/lấy xe, SOC hiện tại/mục tiêu,
 /// kiểm tra 4 điều kiện trước khi gửi vào hàng đợi cụm.
 class BookingScreen extends StatefulWidget {
-  const BookingScreen({super.key, this.stationId, this.client});
+  const BookingScreen({super.key, this.stationId, this.prefill, this.client});
   final int? stationId;
+
+  /// Giá trị điền sẵn khi "Hủy & đặt lại" từ màn kết quả: `vehicle_id`,
+  /// `arrival_time`, `departure_time` (ISO 8601), `soc_now`, `soc_target`.
+  final Map<String, dynamic>? prefill;
   final ApiClient? client;
   @override
   State<BookingScreen> createState() => _BookingScreenState();
@@ -42,7 +46,29 @@ class _BookingScreenState extends State<BookingScreen> {
     super.initState();
     _arrival = _horizonStart().add(_slot);
     _departure = _arrival.add(const Duration(hours: 2));
+    _applyPrefillTimes();
     _loadUserData();
+  }
+
+  /// Giữ giờ cũ nếu giờ đến chưa qua; nếu đã qua thì giữ độ dài đỗ xe cũ,
+  /// bắt đầu từ slot kế tiếp.
+  void _applyPrefillTimes() {
+    final prefill = widget.prefill;
+    final arrival = DateTime.tryParse(
+      prefill?['arrival_time']?.toString() ?? '',
+    );
+    final departure = DateTime.tryParse(
+      prefill?['departure_time']?.toString() ?? '',
+    );
+    if (arrival == null || departure == null || !departure.isAfter(arrival)) {
+      return;
+    }
+    if (arrival.isBefore(_arrival)) {
+      _departure = _arrival.add(departure.difference(arrival));
+    } else {
+      _arrival = arrival.toUtc();
+      _departure = departure.toUtc();
+    }
   }
 
   Future<void> _loadUserData() async {
@@ -57,15 +83,27 @@ class _BookingScreenState extends State<BookingScreen> {
     final vehicles = rawVehicles is List
         ? rawVehicles.whereType<Map>().map(Map<String, dynamic>.from).toList()
         : <Map<String, dynamic>>[];
+    final prefill = widget.prefill;
+    final prefillVehicle = vehicles
+        .where((vehicle) => vehicle['vehicle_id'] == prefill?['vehicle_id'])
+        .firstOrNull;
     setState(() {
       _vehicles = vehicles;
-      _vehicle = vehicles.cast<Map<String, dynamic>?>().firstWhere(
-        (vehicle) => vehicle?['is_default'] == true,
-        orElse: () => vehicles.isEmpty ? null : vehicles.first,
-      );
+      _vehicle =
+          prefillVehicle ??
+          vehicles.cast<Map<String, dynamic>?>().firstWhere(
+            (vehicle) => vehicle?['is_default'] == true,
+            orElse: () => vehicles.isEmpty ? null : vehicles.first,
+          );
       if (_vehicle != null) {
         _socTarget =
             (_vehicle!['default_soc_target'] as num?)?.toDouble() ?? 80;
+      }
+      final socNow = (prefill?['soc_now'] as num?)?.toDouble();
+      final socTarget = (prefill?['soc_target'] as num?)?.toDouble();
+      if (socNow != null && socTarget != null && socNow < socTarget) {
+        _socNow = socNow;
+        _socTarget = socTarget;
       }
       _loadingData = true;
       _loadError = null;

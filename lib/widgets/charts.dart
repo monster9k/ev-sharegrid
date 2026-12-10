@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
 import '../data/models.dart';
 import '../theme.dart';
 
@@ -106,6 +105,9 @@ class TariffStrip extends StatelessWidget {
 }
 
 /// Lịch theo slot 15 phút: cột kW mỗi slot + dải giá ở chân.
+///
+/// Dải giá chỉ vẽ từ [tariffBands] do màn gọi truyền vào (lấy từ máy chủ);
+/// khoảng không có dữ liệu giá để trống, không đoán khung giờ.
 class SlotScheduleChart extends StatelessWidget {
   const SlotScheduleChart({
     super.key,
@@ -115,7 +117,7 @@ class SlotScheduleChart extends StatelessWidget {
     this.maxKw = 11,
     this.height = 160,
     this.highlightUntil,
-    this.showTariffBands = true,
+    this.tariffBands = const [],
   });
   final List<ScheduleSlot> slots;
   final double from;
@@ -125,7 +127,9 @@ class SlotScheduleChart extends StatelessWidget {
 
   /// Slot trước mốc này vẽ đậm hơn (đã sạc / bị khoá).
   final double? highlightUntil;
-  final bool showTariffBands;
+
+  /// Khung giá theo giờ trên cùng trục với [slots] (ví dụ 22.5 = 22:30).
+  final List<TariffWindow> tariffBands;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -184,34 +188,27 @@ class _SlotPainter extends CustomPainter {
     }
 
     // Dải giá ở chân biểu đồ.
-    if (c.showTariffBands) {
+    if (c.tariffBands.isNotEmpty) {
       final bandY = top + h + 8;
-      for (final win in Mock.tariff) {
+      for (final win in c.tariffBands) {
         final a = math.max(win.start, c.from), b = math.min(win.end, c.to);
         if (b <= a) continue;
-        final peak = win.band == TariffBand.peak;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTRB(x(a) + .5, bandY, x(b) - .5, bandY + 8),
             const Radius.circular(2),
           ),
-          Paint()..color = peak ? const Color(0xFFF3C9A5) : AppColors.border,
+          Paint()
+            ..color = switch (win.band) {
+              TariffBand.peak => AppColors.peak,
+              TariffBand.offPeak => AppColors.offPeak,
+              TariffBand.normal => AppColors.normal,
+            },
         );
-        if (peak && b - a >= 1.5) {
-          final mid = x((a + b) / 2);
-          _text(canvas, 'không sạc', Offset(mid, y(c.maxKw * .26)));
-          _text(
-            canvas,
-            'Cao điểm',
-            Offset(mid, y(c.maxKw * .12)),
-            weight: FontWeight.w700,
-            color: AppColors.warning,
-          );
-        }
       }
     }
     for (var hr = c.from.ceil(); hr <= c.to; hr += 2) {
-      _text(canvas, '${hr}h', Offset(x(hr.toDouble()), size.height - 8));
+      _text(canvas, '${hr % 24}h', Offset(x(hr.toDouble()), size.height - 8));
     }
   }
 
