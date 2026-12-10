@@ -8,6 +8,8 @@ Interface:
 - ``timeline(cursor, cluster_id, start, end)`` → các khoảng giá liên tục phủ kín ``[start, end)``.
 - ``price_at(cursor, cluster_id, instant)`` → khoảng giá chứa ``instant`` (band, giá, tariff_id).
 - ``find(intervals, instant)`` → tra một thời điểm trong timeline đã nạp (không truy vấn lại).
+- ``charge_now_power/charge_now_end/charge_now_cost`` → mốc "Sạc ngay" (reference_cost_vnd)
+  dùng chung cho lịch của request và báo cáo tháng của HOST.
 - ``validate(rows)`` → danh sách lỗi (tiếng Việt) của một bộ khung giá ADMIN gửi lên.
 - ``default_cluster_id(cursor)`` / ``cluster_exists(cursor, cluster_id)``.
 
@@ -168,6 +170,36 @@ def find(intervals: Iterable[TariffInterval], instant: datetime) -> TariffInterv
         if interval.contains(instant):
             return interval
     raise TariffUnavailableError(f"Không có giá điện cho thời điểm {instant.isoformat()}")
+
+
+def charge_now_power(port_max_kw: Any, vehicle_max_kw: Any) -> float:
+    """Công suất mốc "Sạc ngay": min(cổng được gán, xe); 0 khi thiếu một trong hai."""
+    return min(float(port_max_kw or 0.0), float(vehicle_max_kw or 0.0))
+
+
+def charge_now_end(arrival: datetime, power_kw: float, energy_kwh: float) -> datetime:
+    """Thời điểm kết thúc nếu sạc liên tục ``power_kw`` từ ``arrival`` tới đủ ``energy_kwh``."""
+    if power_kw <= 0:
+        return arrival
+    return arrival + timedelta(hours=max(0.0, energy_kwh) / power_kw)
+
+
+def charge_now_cost(
+    intervals: Iterable[TariffInterval], arrival: datetime, power_kw: float, energy_kwh: float,
+) -> float | None:
+    """Tiền điện mốc "Sạc ngay" (reference_cost_vnd): sạc liên tục từ ``arrival`` với
+    ``power_kw`` tới khi đủ ``energy_kwh``, tính theo timeline đã nạp (phải phủ tới
+    ``charge_now_end``). Không có công suất → ``None`` (không có mốc so sánh)."""
+    if power_kw <= 0:
+        return None
+    end = charge_now_end(arrival, power_kw, energy_kwh)
+    cost = 0.0
+    for interval in intervals:
+        overlap_start, overlap_end = max(arrival, interval.start), min(end, interval.end)
+        if overlap_start < overlap_end:
+            hours = (overlap_end - overlap_start).total_seconds() / 3600.0
+            cost += power_kw * hours * interval.price_vnd_kwh
+    return cost
 
 
 def price_at(cursor: Any, cluster_id: int, instant: datetime, *, tz: tzinfo = VN_TZ) -> TariffInterval:

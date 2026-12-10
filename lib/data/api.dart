@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'charging_time.dart';
+
 /// Web release uses same-origin /api/ via Nginx when the base is empty.
 /// Firebase Hosting needs the absolute HTTPS API origin at build time.
 const apiBase = String.fromEnvironment(
@@ -251,6 +253,28 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> checkinRequest(int requestId) =>
       postJson('/api/v1/requests/$requestId/checkin', body: const {});
 
+  /// "Rời sớm / Dừng sạc": CHARGING → DONE (`stop_reason` USER_STOPPED).
+  Future<Map<String, dynamic>> stopRequest(int requestId) =>
+      postJson('/api/v1/requests/$requestId/stop', body: const {});
+
+  /// Normal end of a session: CHARGING → DONE (`stop_reason` COMPLETED).
+  Future<Map<String, dynamic>> completeRequest(int requestId) =>
+      postJson('/api/v1/requests/$requestId/complete', body: const {});
+
+  /// Reports a later arrival before check-in; the cluster is re-optimized.
+  Future<Map<String, dynamic>> reportLate(
+    int requestId, {
+    required int delayMinutes,
+  }) => postJson(
+    '/api/v1/requests/$requestId/late',
+    body: {'delay_minutes': delayMinutes},
+  );
+
+  /// Session progress estimated from the committed schedule
+  /// (`is_simulated: true`, no telemetry).
+  Future<Map<String, dynamic>> getRequestProgress(int requestId) =>
+      getJson('/api/v1/requests/$requestId/progress');
+
   Future<Map<String, dynamic>> getBenchmark() =>
       getJson('/api/v1/admin/benchmark').timeout(const Duration(seconds: 10));
 
@@ -284,12 +308,21 @@ class ApiClient extends ChangeNotifier {
     Map<String, dynamic> fields,
   ) => postJson('/api/v1/host/stations/$stationId/ports', body: fields);
 
+  /// [expectedBackAt] only applies to MAINTENANCE/OFFLINE and is sent as
+  /// Vietnam time (`+07:00`).
   Future<Map<String, dynamic>> changeHostPortStatus(
     int portId,
-    String status,
-  ) => _writeJson('PATCH', '/api/v1/host/ports/$portId/status', {
+    String status, {
+    DateTime? expectedBackAt,
+  }) => _writeJson('PATCH', '/api/v1/host/ports/$portId/status', {
     'status': status,
+    if (expectedBackAt != null)
+      'expected_back_at': formatVietnamIso(expectedBackAt),
   });
+
+  /// ACTIVE clusters a HOST may register a station in (`GET /clusters`).
+  Future<List<Map<String, dynamic>>> getClusters() =>
+      _getRows('/api/v1/clusters');
 
   Future<List<Map<String, dynamic>>> getHostSchedule(int stationId) =>
       _getRows('/api/v1/host/stations/$stationId/schedule', key: 'slots');

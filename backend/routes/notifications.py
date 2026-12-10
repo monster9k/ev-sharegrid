@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 
+from backend import notification_stream
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
 
@@ -40,6 +42,29 @@ def list_notifications(
     finally:
         connection.close()
     return {"count": len(rows), "notifications": rows}
+
+
+@router.get("/stream")
+async def stream_notifications(
+    request: Request,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    user: AuthUser = Depends(ALL_ROLES),
+):
+    """SSE: đẩy thông báo mới của người gọi ngay khi được commit (PostgreSQL LISTEN/NOTIFY).
+
+    ``event: notification`` có ``id`` = ``notif_id`` và ``data`` = JSON như một dòng của
+    ``GET /notifications``; ``: ping`` mỗi 15 s. Kết nối lại với ``Last-Event-ID`` để nhận phần
+    bị lỡ; không có thì chỉ nhận thông báo tạo sau khi mở luồng.
+    """
+    try:
+        after = int(last_event_id) if last_event_id not in (None, "") else None
+    except ValueError:
+        after = None
+    return StreamingResponse(
+        notification_stream.event_stream(user.user_id, after, request.is_disconnected),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
 
 
 @router.patch("/{notification_id}/read")
