@@ -242,15 +242,28 @@ def _office_hours_demo_stations(db_conn):
     return rows
 
 
+def _office_hours_window():
+    """3 giờ nằm trọn trong 06:00–22:00 và trong horizon 24 giờ (ticket 13 từ chối khung
+    giờ ra ngoài giờ mở cửa hoặc dài hơn max_session_minutes = 360)."""
+    from backend.ai_contract import optimization_horizon
+
+    slot0, _ = optimization_horizon()
+    arrival = slot0 + timedelta(minutes=15)
+    if not time(6) <= arrival.time() <= time(19):
+        day = arrival.date() + timedelta(days=1 if arrival.time() > time(19) else 0)
+        arrival = datetime.combine(day, time(6), TZ)
+    return arrival, arrival + timedelta(hours=3)
+
+
 def _book(user_id, vehicle_id, station_id, key):
-    arrival = (datetime.now(TZ) + timedelta(minutes=15)).replace(second=0, microsecond=0)
+    arrival, departure = _office_hours_window()
     app.dependency_overrides[get_current_user] = lambda: AuthUser(user_id, "USER", "user1@sharegrid.vn", "Khách")
     return CLIENT.post("/api/v1/requests", json={
         "user_id": user_id,
         "vehicle_id": vehicle_id,
         "station_id": station_id,
         "arrival_time": arrival.isoformat(),
-        "departure_time": (arrival + timedelta(hours=20)).isoformat(),
+        "departure_time": departure.isoformat(),
         "soc_now": 20,
         "soc_target": 80,
         "idempotency_key": key,
@@ -301,7 +314,7 @@ def test_demo_seed_office_hours_stations_are_active_and_bookings_stay_inside_06_
         if target == station_id:
             schedule = CLIENT.get(f"/api/v1/requests/{response.json()['request_id']}/schedule").json()
             starts = [datetime.fromisoformat(slot["slot_start"]).astimezone(TZ) for slot in schedule["slots"]]
-            assert starts, "20 giờ tới luôn có giờ mở cửa nên phải có slot"
+            assert starts, "khung 3 giờ trong giờ mở cửa nên phải có slot"
             assert all(time(6) <= start.time() < time(22) for start in starts), starts
 
 

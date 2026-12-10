@@ -368,7 +368,7 @@ def test_two_simultaneous_posts_with_the_same_key_create_one_request(world, db_c
     db_conn.commit()
 
 
-def test_late_replay_outside_the_horizon_returns_the_original_request_and_job(world, monkeypatch):
+def test_late_replay_outside_the_horizon_returns_the_original_request_and_job(world, db_conn, monkeypatch):
     from backend.routes import requests as requests_route
 
     alice = world["alice"]
@@ -387,4 +387,10 @@ def test_late_replay_outside_the_horizon_returns_the_original_request_and_job(wo
     assert first.status_code == 202, first.text
     assert replay.status_code == 202, replay.text
     assert replay.json() == first.json()
-    assert fresh.status_code == 422  # yêu cầu mới vẫn bị kiểm horizon
+    assert fresh.status_code == 422  # yêu cầu mới vẫn bị kiểm horizon, đồng bộ, không xếp job
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM charging_request")
+        assert cursor.fetchone()[0] == 1
+        cursor.execute("SELECT COUNT(*) FROM optimization_job")
+        assert cursor.fetchone()[0] == 1
+    db_conn.commit()

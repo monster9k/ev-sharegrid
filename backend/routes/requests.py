@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import date as date_type, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
@@ -17,12 +17,14 @@ try:
     from backend.db import connect, dict_cursor
     from backend import tariff_book
     from backend.ai_contract import optimization_horizon
+    from backend.booking_validation import check_booking
     from backend.jobs import enqueue_optimization, job_for_request
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
     import tariff_book
     from ai_contract import optimization_horizon
+    from booking_validation import check_booking
     from jobs import enqueue_optimization, job_for_request
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
@@ -154,82 +156,186 @@ def get_tariffs(
     }
 
 
+# Cột công khai của trạm (không lộ owner_id, ocpp_id, phone, osm_id, qa_notes, location).
+_PUBLIC_STATION_COLUMNS = """
+    s.station_id, s.cluster_id, s.name, s.address, s.province, s.area_label,
+    s.supported_vehicle_type, s.status, s.verified, s.lat, s.lng,
+    s.open_time, s.close_time, s.is_24h, s.station_power_kw, s.service_fee_vnd,
+    s.price_override_vnd_kwh, s.max_session_minutes, s.rating, s.listed_network,
+    s.listed_port_count, s.source_type
+"""
+
+# Cổng theo trạm tại slot hiện tại: tổng, ACTIVE, ACTIVE và chưa có slot lịch active nào ở
+# slot hiện tại (``free_ports``; có lọc đầu nối thì chỉ đếm cổng đúng đầu nối), đầu nối ACTIVE.
+_PORT_SUMMARY = """
+    LEFT JOIN LATERAL (
+        SELECT count(*) AS port_count,
+               count(*) FILTER (WHERE p.status = 'ACTIVE') AS active_ports,
+               count(*) FILTER (
+                   WHERE p.status = 'ACTIVE'
+                     AND (%(connector)s IS NULL OR p.connector_type = %(connector)s)
+                     AND NOT EXISTS (
+                         SELECT 1 FROM schedule sc
+                         WHERE sc.port_id = p.port_id AND sc.is_active AND sc.slot_start = %(slot)s
+                     )
+               ) AS free_ports,
+               COALESCE(
+                   array_agg(DISTINCT p.connector_type ORDER BY p.connector_type)
+                       FILTER (WHERE p.status = 'ACTIVE'),
+                   ARRAY[]::varchar[]
+               ) AS connector_types
+        FROM port p WHERE p.station_id = s.station_id
+    ) ports ON TRUE
+"""
+
+ConnectorFilter = Literal["CCS2", "Type2", "CHAdeMO", "AC_HOME"]
+VehicleTypeFilter = Literal["CAR", "MOTORBIKE"]
+
+
+def _current_slot(now: datetime) -> datetime:
+    return now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % 15)
+
+
+def _add_current_price(cursor, stations: list[dict], now: datetime) -> None:
+    """``current_price_vnd``: giá ghi đè của trạm nếu có, không thì giá biểu giá của cụm lúc này
+    (TariffBook); biểu giá hở → ``None``. ``current_tariff_tier`` là bậc giá (``None`` khi ghi đè)."""
+    by_cluster: dict[int, Optional[tariff_book.TariffInterval]] = {}
+    for station in stations:
+        override = station.get("price_override_vnd_kwh")
+        cluster_id = station.get("cluster_id")
+        interval = None
+        if override is None and cluster_id is not None:
+            if cluster_id not in by_cluster:
+                try:
+                    by_cluster[cluster_id] = tariff_book.price_at(cursor, int(cluster_id), now)
+                except tariff_book.TariffUnavailableError:
+                    by_cluster[cluster_id] = None
+            interval = by_cluster[cluster_id]
+        if override is not None:
+            station["current_price_vnd"] = float(override)
+            station["current_tariff_tier"] = None
+        else:
+            station["current_price_vnd"] = None if interval is None else interval.price_vnd_kwh
+            station["current_tariff_tier"] = None if interval is None else interval.band
+        for name in ("port_count", "active_ports", "free_ports"):
+            if name in station:
+                station[name] = int(station[name] or 0)
+
+
 @router.get("/stations")
 def get_stations(
     lat: Optional[float] = None,
     lng: Optional[float] = None,
-    radius_km: float = 25.0,
-    status: Optional[str] = None
+    radius_km: float = Query(default=25.0, gt=0),
+    connector_type: Optional[ConnectorFilter] = None,
+    vehicle_type: Optional[VehicleTypeFilter] = None,
 ):
-    """Tìm trạm sạc gần vị trí người dùng bằng hàm không gian PostGIS ST_DWithin hoặc lấy toàn bộ trạm"""
+    """Trạm ACTIVE + verified (cụm ACTIVE) để đặt lịch, kèm số cổng trống và giá hiện tại.
+
+    ``connector_type``: chỉ trạm có cổng ACTIVE đúng đầu nối; ``vehicle_type``: trạm nhận
+    loại xe đó (ALL hoặc đúng loại). Có ``lat``/``lng`` thì lọc trong ``radius_km`` (PostGIS)
+    và sắp theo ``distance_km``. Trạm PENDING/chưa xác minh không bao giờ được trả.
+    DB lỗi → 503 ``DATABASE_UNAVAILABLE`` (không còn đọc CSV thay thế).
+    """
+    now = datetime.now(VN_TZ)
+    params = {
+        "connector": connector_type,
+        "vehicle_type": vehicle_type,
+        "slot": _current_slot(now),
+        "lat": lat,
+        "lng": lng,
+        "radius_m": radius_km * 1000,
+    }
+    nearby = lat is not None and lng is not None
+    distance = (
+        ", ST_Distance(s.location, ST_SetSRID(ST_MakePoint(%(lng)s, %(lat)s), 4326)::geography)"
+        " / 1000.0 AS distance_km"
+        if nearby else ""
+    )
+    query = f"""
+        SELECT {_PUBLIC_STATION_COLUMNS}, ports.port_count, ports.active_ports,
+               ports.free_ports, ports.connector_types {distance}
+        FROM charging_station s
+        JOIN grid_cluster gc ON gc.cluster_id = s.cluster_id AND gc.status = 'ACTIVE'
+        {_PORT_SUMMARY}
+        WHERE s.status = 'ACTIVE' AND s.verified
+          AND (%(connector)s IS NULL OR EXISTS (
+              SELECT 1 FROM port p
+              WHERE p.station_id = s.station_id AND p.status = 'ACTIVE' AND p.connector_type = %(connector)s
+          ))
+          AND (%(vehicle_type)s IS NULL
+               OR COALESCE(s.supported_vehicle_type, 'ALL') IN ('ALL', %(vehicle_type)s))
+    """
+    if nearby:
+        query += """
+          AND s.location IS NOT NULL
+          AND ST_DWithin(s.location, ST_SetSRID(ST_MakePoint(%(lng)s, %(lat)s), 4326)::geography, %(radius_m)s)
+        ORDER BY distance_km ASC, s.station_id ASC
+        """
+    else:
+        query += " ORDER BY s.station_id ASC"
     try:
-        conn = connect()
-        cur = dict_cursor(conn)
-
-        if lat is not None and lng is not None:
-            # Truy vấn không gian PostGIS
-            query = """
-                SELECT station_id, cluster_id, name, address, province, area_label,
-                       supported_vehicle_type, status, verified, lat, lng,
-                       station_power_kw, service_fee_vnd, rating, listed_network, listed_port_count,
-                       ST_Distance(location, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) / 1000.0 as distance_km
-                FROM charging_station
-                WHERE location IS NOT NULL
-                  AND (%s IS NULL OR status = %s)
-                  AND ST_DWithin(location, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s * 1000)
-                ORDER BY distance_km ASC;
-            """
-            cur.execute(query, (lng, lat, status, status, lng, lat, radius_km))
-        else:
-            # Lấy danh sách trạm tổng thể
-            query = """
-                SELECT station_id, cluster_id, name, address, province, area_label,
-                       supported_vehicle_type, status, verified, lat, lng,
-                       station_power_kw, service_fee_vnd, rating, listed_network, listed_port_count
-                FROM charging_station
-                WHERE (%s IS NULL OR status = %s)
-                ORDER BY verified DESC, station_id ASC;
-            """
-            cur.execute(query, (status, status))
-
-        stations = cur.fetchall()
-        cur.close()
-        conn.close()
-        return {"status": "success", "count": len(stations), "data": stations}
-    except Exception:
-        # Fallback đọc từ file CSV
-        csv_path = os.path.join(DATA_DIR, "charging_station_cleaned.csv")
-        if os.path.exists(csv_path):
-            df = pd.read_csv(csv_path)
-            if status:
-                df = df[df["status"] == status]
-            return {"status": "success", "count": len(df), "data": df.to_dict("records")}
-        raise HTTPException(status_code=500, detail="Lỗi truy vấn trạm sạc")
+        connection = connect()
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu trạm sạc") from exc
+    try:
+        with dict_cursor(connection) as cursor:
+            cursor.execute(query, params)
+            stations = [dict(row) for row in cursor.fetchall()]
+            _add_current_price(cursor, stations, now)
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không đọc được danh sách trạm sạc") from exc
+    finally:
+        connection.close()
+    return {"status": "success", "as_of": now.isoformat(), "count": len(stations), "data": stations}
 
 
 @router.get("/stations/{station_id}")
 def get_station_detail(station_id: int):
-    """Lấy chi tiết trạm sạc và danh sách cổng sạc (port)"""
-    try:
-        conn = connect()
-        cur = dict_cursor(conn)
-        cur.execute("SELECT * FROM charging_station WHERE station_id = %s;", (station_id,))
-        station = cur.fetchone()
-        if not station:
-            cur.close()
-            conn.close()
-            raise HTTPException(status_code=404, detail=f"Không tìm thấy trạm sạc ID {station_id}")
+    """Chi tiết công khai của một trạm đã xác minh (cột tường minh) và danh sách cổng.
 
-        cur.execute("SELECT * FROM port WHERE station_id = %s ORDER BY port_id ASC;", (station_id,))
-        ports = cur.fetchall()
-        cur.close()
-        conn.close()
-        station["ports"] = ports
-        return {"status": "success", "data": station}
+    Trạm chưa xác minh (PENDING, bị khóa) → 404 ``STATION_NOT_FOUND``.
+    """
+    now = datetime.now(VN_TZ)
+    try:
+        connection = connect()
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không kết nối được cơ sở dữ liệu trạm sạc") from exc
+    try:
+        with dict_cursor(connection) as cursor:
+            cursor.execute(
+                f"""
+                SELECT {_PUBLIC_STATION_COLUMNS}, s.listed_max_port_kw, s.source_ref,
+                       ports.port_count, ports.active_ports, ports.free_ports, ports.connector_types
+                FROM charging_station s
+                {_PORT_SUMMARY}
+                WHERE s.station_id = %(station_id)s AND s.verified
+                """,
+                {"station_id": station_id, "connector": None, "slot": _current_slot(now)},
+            )
+            station = cursor.fetchone()
+            if station is None:
+                raise _api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc", station_id=station_id)
+            station = dict(station)
+            cursor.execute(
+                """
+                SELECT port_id, port_code, connector_type, control_type, status,
+                       min_power_kw, max_power_kw, expected_back_at
+                FROM port WHERE station_id = %s ORDER BY port_code, port_id
+                """,
+                (station_id,),
+            )
+            station["ports"] = [dict(row) for row in cursor.fetchall()]
+            _add_current_price(cursor, [station], now)
     except HTTPException:
         raise
-    except Exception:
-        raise HTTPException(status_code=500, detail="Không thể tải chi tiết trạm sạc")
+    except Exception as exc:
+        raise _api_error(503, "DATABASE_UNAVAILABLE", "Không tải được chi tiết trạm sạc") from exc
+    finally:
+        connection.close()
+    for port in station["ports"]:
+        port["expected_back_at"] = _vn_iso(port["expected_back_at"])
+    return {"status": "success", "data": station}
 
 
 def _request_hash(req: BookingRequestSchema) -> str:
@@ -283,7 +389,8 @@ def _booking_response(request_id: int, job_id: int) -> JSONResponse:
     )
 
 
-def _check_horizon(req: BookingRequestSchema) -> None:
+def _check_horizon(req: BookingRequestSchema) -> datetime:
+    """422 nếu khung sạc ra ngoài horizon 24 giờ; trả ``horizon_end``."""
     horizon_start, horizon_end = optimization_horizon()
     if (
         req.arrival_time < horizon_start
@@ -296,6 +403,25 @@ def _check_horizon(req: BookingRequestSchema) -> None:
                 "Chỉ nhận đặt lịch có toàn bộ khung sạc trong vòng 24 giờ tới; "
                 f"horizon tối ưu hiện tại kết thúc lúc {horizon_end.isoformat(timespec='minutes')}."
             ),
+        )
+    return horizon_end
+
+
+def _validate_new_booking(connection, req: BookingRequestSchema, horizon_end: datetime) -> None:
+    """Bốn điều kiện đầu nối/loại xe/giờ mở cửa/thời gian đỗ (422 có gợi ý, ticket 13).
+
+    Chạy trong cùng transaction với việc lưu (không mượn thêm kết nối từ pool), trước khi ghi
+    request và xếp job: lỗi trả đồng bộ, không có 202.
+    """
+    with dict_cursor(connection) as cursor:
+        check_booking(
+            cursor,
+            user_id=req.user_id,
+            vehicle_id=req.vehicle_id,
+            station_id=req.station_id,
+            arrival=req.arrival_time,
+            departure=req.departure_time,
+            horizon_end=horizon_end,
         )
 
 
@@ -342,7 +468,8 @@ def create_booking_request(
                             request_ids=[request_id],
                         )
                 else:
-                    _check_horizon(req)
+                    horizon_end = _check_horizon(req)
+                    _validate_new_booking(connection, req, horizon_end)
                     request_id, cluster_id, _energy_needed_kwh, outbox_event_id = _insert_booking(
                         cursor, req, request_hash
                     )

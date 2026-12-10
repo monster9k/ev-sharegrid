@@ -219,6 +219,11 @@ def response_body():
     }
 
 
+def skip_booking_rules(monkeypatch):
+    """Bốn điều kiện đặt lịch đọc DB thật; test trên PostgreSQL ở test_booking_validation.py."""
+    monkeypatch.setattr(requests_route, "check_booking", lambda cursor, **kwargs: None)
+
+
 def install_fake_services(monkeypatch, *, timeout=False):
     now = datetime.now(TZ).replace(second=0, microsecond=0)
     arrival = now + timedelta(hours=1)
@@ -227,6 +232,7 @@ def install_fake_services(monkeypatch, *, timeout=False):
     optimization_db = FakeConnection((arrival, departure))
     connections = iter((booking_db, optimization_db))
     monkeypatch.setattr(requests_route, "connect", lambda: next(connections))
+    skip_booking_rules(monkeypatch)
     @contextmanager
     def optimization_transaction():
         with optimization_db:
@@ -277,6 +283,7 @@ def test_overlapping_vehicle_request_returns_409(monkeypatch):
     booking_db = FakeConnection((now + timedelta(hours=1), now + timedelta(hours=2)))
     connections = iter((booking_db,))
     monkeypatch.setattr(requests_route, "connect", lambda: next(connections))
+    skip_booking_rules(monkeypatch)
 
     class OverlapCursor(FakeCursor):
         def execute(self, query, params=()):
