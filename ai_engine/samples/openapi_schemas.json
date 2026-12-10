@@ -135,6 +135,34 @@
               "default": null,
               "description": "Cổng đã khóa cho phiên; CHARGING có khóa phải giữ nguyên cổng.",
               "title": "Locked Port Id"
+            },
+            "committed_kwh": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Điện năng đã cam kết khi người dùng xác nhận, kWh; null khi chưa xác nhận. Chỉ để tham chiếu, solver hiện không dùng.",
+              "title": "Committed Kwh"
+            },
+            "commit_until": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Hạn cam kết (giờ rời − 15 phút), ISO-8601 +07:00; null khi chưa xác nhận.",
+              "title": "Commit Until"
             }
           },
           "required": [
@@ -958,6 +986,34 @@
               "default": null,
               "description": "Cổng đã khóa cho phiên; CHARGING có khóa phải giữ nguyên cổng.",
               "title": "Locked Port Id"
+            },
+            "committed_kwh": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Điện năng đã cam kết khi người dùng xác nhận, kWh; null khi chưa xác nhận. Chỉ để tham chiếu, solver hiện không dùng.",
+              "title": "Committed Kwh"
+            },
+            "commit_until": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Hạn cam kết (giờ rời − 15 phút), ISO-8601 +07:00; null khi chưa xác nhận.",
+              "title": "Commit Until"
             }
           },
           "required": [

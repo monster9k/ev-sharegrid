@@ -260,6 +260,8 @@ class ChargingRequestIn(APIModel):
     priority_weight: PositiveFloat = Field(description="Trọng số ưu tiên dương; không dựa vào tuổi tài khoản.")
     status: RequestStatus = Field(description="Trạng thái hiện tại của yêu cầu sạc.")
     locked_port_id: Identifier | None = Field(default=None, description="Cổng đã khóa cho phiên; CHARGING có khóa phải giữ nguyên cổng.")
+    committed_kwh: NonNegativeFloat | None = Field(default=None, description="Điện năng đã cam kết khi người dùng xác nhận, kWh; null khi chưa xác nhận. Chỉ để tham chiếu, solver hiện không dùng.")
+    commit_until: LocalDatetime | None = Field(default=None, description="Hạn cam kết (giờ rời − 15 phút), ISO-8601 +07:00; null khi chưa xác nhận.")
 
     @model_validator(mode="after")
     def validate_interval(self) -> ChargingRequestIn:

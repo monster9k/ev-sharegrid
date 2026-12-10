@@ -12,10 +12,24 @@ const apiBase = String.fromEnvironment(
 );
 
 class ApiException implements Exception {
-  const ApiException(this.statusCode, this.message);
+  const ApiException(
+    this.statusCode,
+    this.message, {
+    this.code,
+    this.suggestions = const [],
+  });
 
   final int statusCode;
+
+  /// `detail.message` (tiếng Việt) of the shared error contract, or the plain
+  /// `detail` string of older routes.
   final String message;
+
+  /// `detail.code` (UPPER_SNAKE) when the route uses the shared contract.
+  final String? code;
+
+  /// `detail.suggestions`; each item is a map with a `type`.
+  final List<Map<String, dynamic>> suggestions;
 
   String get userMessage => switch (statusCode) {
     401 => 'Vui lòng đăng nhập lại. (HTTP 401)',
@@ -219,6 +233,11 @@ class ApiClient extends ChangeNotifier {
     }
     return result;
   }
+
+  /// Optimization job status (`GET /jobs/{id}`), following a superseded job
+  /// to the current one.
+  Future<Map<String, dynamic>> getJob(int jobId) =>
+      getJson('/api/v1/jobs/$jobId');
 
   Future<Map<String, dynamic>> getRequestSchedule(int requestId) =>
       getJson('/api/v1/requests/$requestId/schedule');
@@ -500,6 +519,8 @@ class ApiClient extends ChangeNotifier {
     final text = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode >= 400) {
       var detail = text.trim();
+      String? code;
+      var suggestions = const <Map<String, dynamic>>[];
       try {
         final decoded = jsonDecode(text);
         if (decoded is Map && decoded['detail'] != null) {
@@ -510,6 +531,16 @@ class ApiClient extends ChangeNotifier {
             [Map first, ...] => first['msg'].toString(),
             _ => value.toString(),
           };
+          if (value is Map) {
+            code = value['code']?.toString();
+            final raw = value['suggestions'];
+            if (raw is List) {
+              suggestions = raw
+                  .whereType<Map>()
+                  .map(Map<String, dynamic>.from)
+                  .toList();
+            }
+          }
         }
       } on FormatException {
         // Keep a non-JSON error body so the screen can show the server message.
@@ -517,6 +548,8 @@ class ApiClient extends ChangeNotifier {
       throw ApiException(
         response.statusCode,
         detail.isEmpty ? 'Yêu cầu API thất bại.' : detail,
+        code: code,
+        suggestions: suggestions,
       );
     }
     if (text.trim().isEmpty) return <String, dynamic>{};
