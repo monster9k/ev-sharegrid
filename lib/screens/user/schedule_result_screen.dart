@@ -221,13 +221,6 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     return best;
   }
 
-  static Widget _solverPill(String solverStatus) => switch (solverStatus) {
-    'OPTIMAL' => Pill.success(solverStatus),
-    'FEASIBLE' => Pill.sky(solverStatus),
-    'FALLBACK' => Pill.warning(solverStatus, icon: Icons.warning_amber_rounded),
-    _ => Pill.danger(solverStatus),
-  };
-
   double get _maxPower => _slotRows.fold<double>(
     1,
     (maxPower, slot) => _power(slot) > maxPower ? _power(slot) : maxPower,
@@ -237,20 +230,6 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     if (value == null) return '—';
     if (value is num) return value.toStringAsFixed(fractionDigits);
     return value.toString();
-  }
-
-  String _formatVnd(num? value) {
-    if (value == null) return '—';
-    final rounded = value.round();
-    final s = rounded.abs().toString();
-    final buffer = StringBuffer();
-    for (int i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) {
-        buffer.write('.');
-      }
-      buffer.write(s[i]);
-    }
-    return '${rounded < 0 ? '-' : ''}${buffer.toString()} đ';
   }
 
   /// Trường điền sẵn cho form đặt lại (không có endpoint "sửa request":
@@ -413,7 +392,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                           : AppColors.warning,
                       fg: Colors.white,
                     ),
-                    if (solverStatus != null) _solverPill(solverStatus),
+                    if (solverStatus != null) solverStatusPill(solverStatus),
                     if (version != null) Pill.neutral('Lịch v$version'),
                     MutedText(
                       [
@@ -499,7 +478,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                   ),
                   _Metric(
                     label: 'Chi phí điện',
-                    value: _formatVnd(estimatedCost),
+                    value: formatVnd(estimatedCost),
                     note: 'ước tính',
                     width: width,
                   ),
@@ -787,19 +766,6 @@ class _SlotLine extends StatelessWidget {
   final num? slotCostVnd;
   final bool last;
 
-  static String _formatVnd(num value) {
-    final rounded = value.round();
-    final s = rounded.abs().toString();
-    final buffer = StringBuffer();
-    for (int i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) {
-        buffer.write('.');
-      }
-      buffer.write(s[i]);
-    }
-    return '${rounded < 0 ? '-' : ''}${buffer.toString()} đ';
-  }
-
   (Color, String) _tierInfo() {
     final tier = (tariffTier ?? '').toUpperCase();
     if (tier.contains('PEAK') && !tier.contains('OFF')) {
@@ -861,7 +827,7 @@ class _SlotLine extends StatelessWidget {
                 ),
               ),
               Text(
-                effectiveCost == null ? '—' : _formatVnd(effectiveCost),
+                effectiveCost == null ? '—' : formatVnd(effectiveCost),
                 style: AppFonts.numbers(size: 13, weight: FontWeight.w600),
               ),
             ],
@@ -873,7 +839,7 @@ class _SlotLine extends StatelessWidget {
               MutedText(
                 unitPrice == null
                     ? 'Đơn giá: —'
-                    : 'Đơn giá: ${_formatVnd(unitPrice)}/kWh',
+                    : 'Đơn giá: ${formatVnd(unitPrice)}/kWh',
                 size: 11,
               ),
               const Spacer(),

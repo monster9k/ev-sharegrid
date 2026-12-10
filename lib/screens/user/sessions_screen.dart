@@ -176,20 +176,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
         : '${formatChargingDate(vietnamWallTime(time))} · ${formatVietnamTime(time)}';
   }
 
-  String _formatVnd(num? value) {
-    if (value == null) return '—';
-    final rounded = value.round();
-    final s = rounded.abs().toString();
-    final buffer = StringBuffer();
-    for (int i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) {
-        buffer.write('.');
-      }
-      buffer.write(s[i]);
-    }
-    return '${rounded < 0 ? '-' : ''}${buffer.toString()} đ';
-  }
-
   bool _filterMatches(Map<String, dynamic> row) {
     final status = _status(row);
     return switch (_filter) {
@@ -470,7 +456,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                               if (row['energy_needed_kwh'] != null)
                                 'Nhu cầu: ${row['energy_needed_kwh']} kWh',
                               if (row['estimated_cost_vnd'] != null)
-                                'Chi phí: ${_formatVnd(row['estimated_cost_vnd'] as num)}',
+                                'Chi phí: ${formatVnd(row['estimated_cost_vnd'] as num)}',
                             ].join(' · '),
                             style: AppFonts.body(
                               size: 12,

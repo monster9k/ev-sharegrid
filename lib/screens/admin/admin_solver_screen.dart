@@ -15,15 +15,6 @@ class AdminSolverScreen extends StatefulWidget {
   const AdminSolverScreen({super.key, this.client});
   final ApiClient? client;
 
-  static Widget status(String s) => switch (s) {
-    'OPTIMAL' || 'COMPLETED' => Pill.success(s),
-    'FEASIBLE' ||
-    'RUNNING' => Pill(s, bg: AppColors.sky100, fg: AppColors.blue),
-    'FALLBACK' || 'SUPERSEDED' => Pill.warning(s),
-    'ERROR' || 'INFEASIBLE' || 'FAILED' => Pill.danger(s),
-    _ => Pill.neutral(s),
-  };
-
   @override
   State<AdminSolverScreen> createState() => _AdminSolverScreenState();
 }
@@ -317,7 +308,7 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          AdminSolverScreen.status('${job['status'] ?? '—'}'),
+          solverStatusPill('${job['status'] ?? '—'}'),
           if (job['lease_expired'] == true)
             cellText(
               'lease hết hạn – worker có thể đã dừng',
@@ -349,7 +340,7 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          AdminSolverScreen.status('${run['status'] ?? '—'}'),
+          solverStatusPill('${run['status'] ?? '—'}'),
           if (reason != null)
             cellText(_fallbackReasons[reason] ?? reason, size: 11),
         ],
