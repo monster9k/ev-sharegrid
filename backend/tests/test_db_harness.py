@@ -14,7 +14,7 @@ def test_backend_connect_reaches_postgis_with_full_schema(pg_database_url):
             "WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
             "AND table_name NOT IN ('spatial_ref_sys', 'schema_migrations')"
         )
-        assert cursor.fetchone()["n"] == 19
+        assert cursor.fetchone()["n"] == 20  # 19 bảng nghiệp vụ + audit_log (D-09)
     connection.close()
 
 

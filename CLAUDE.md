@@ -182,7 +182,7 @@ Mẫu: *"Được xếp 10:00–11:15 ở cổng P3 vì giá thấp (2.400 đ/kW
 ### 6.8 Ví dụ tính tay chuẩn (báo cáo mục 16.5)
 Cụm `grid_limit_kw = 3`. S1 cap 4 kW, 2 cổng liên tục 2 kW; S2 cap 2 kW, 2 cổng ON_OFF 1 kW. A (cũ, 1,00 kWh, hạn 18:00), B (mới, 0,50, 17:45), C (cũ, 0,50, 17:30, S2), D (mới, 0,50, 18:00, S2). Giá 17:00–17:15 = 4.000; 17:15–18:00 = 2.000. Lịch: 17:00 C1 kW; 17:15 A2+C1; 17:30 B2+D1; 17:45 A2+D1 → tổng 2,50 kWh, đỉnh 3 kW, chi phí 5.500 VND, mọi deadline đạt.
 
-## 7. Dữ liệu – 19 bảng
+## 7. Dữ liệu – 20 bảng
 
 Quy ước: thời gian `TIMESTAMPTZ` (Asia/Ho_Chi_Minh), slot `[start,end)` căn :00/:15/:30/:45; công suất kW, năng lượng kWh, tiền VND dạng `NUMERIC` (không float); nhãn nguồn `REAL/SURVEY/SIMULATED` + `source_ref` + `verified`.
 
@@ -193,6 +193,8 @@ Quy ước: thời gian `TIMESTAMPTZ` (Asia/Ho_Chi_Minh), slot `[start,end)` că
 **Dự báo & thử nghiệm (4)**: `forecast_model` (HOURLY_MEAN/RANDOM_FOREST/XGBOOST, metrics_json MAE/RMSE) · `demand_forecast` (hour_start, pred_arrivals) · `simulation_scenario` (seed, **registry_users**, **active_requests**, config_json) · `benchmark_result` (scenario_id, run_id, algorithm, repeat_no, metrics_json – UNIQUE scenario/algorithm/repeat).
 
 **Hạ tầng đồng thời (2)**: `outbox_event` (dedupe_key UNIQUE, payload_json, attempts, status) · `optimization_job` (target_version, status, events_count, attempt_count, lease_expires_at, worker_id).
+
+**Nhật ký (1, bảng thứ 20 – D-09)**: `audit_log` (actor_user_id, actor_role, actor_email, action, entity_type, entity_id, old_value/new_value JSONB, created_at) – mọi thao tác ADMIN/HOST đổi dữ liệu, ghi cùng transaction; đọc qua `GET /admin/audit-logs`.
 
 Công thức: `energy_needed_kwh = (soc_target − soc_now)/100 × battery_kwh_snapshot / eta` (eta 0,90–0,92). `remaining_kwh = max(0, energy_needed_kwh − energy_kwh)`.
 

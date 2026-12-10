@@ -74,7 +74,10 @@ CREATE TABLE charging_station (
     province VARCHAR(50) NOT NULL,
     area_label VARCHAR(50),
     supported_vehicle_type VARCHAR(20) DEFAULT 'ALL',
-    status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACTIVE', 'MAINTENANCE', 'OFFLINE')),
+    -- REJECTED: ADMIN từ chối (HOST sửa để gửi duyệt lại); LOCKED: ADMIN khóa (migration 170).
+    status VARCHAR(20) DEFAULT 'PENDING'
+        CONSTRAINT charging_station_status_check
+        CHECK (status IN ('PENDING', 'ACTIVE', 'MAINTENANCE', 'OFFLINE', 'REJECTED', 'LOCKED')),
     ocpp_id VARCHAR(50),
     phone VARCHAR(20),
     osm_id VARCHAR(50),
@@ -95,7 +98,11 @@ CREATE TABLE charging_station (
     listed_network VARCHAR(50),
     listed_port_count INTEGER,
     listed_max_port_kw NUMERIC(10,3),
-    qa_notes TEXT
+    qa_notes TEXT,
+    -- Thời điểm HOST dự kiến cả trạm hoạt động lại (chỉ khi MAINTENANCE/OFFLINE).
+    expected_back_at TIMESTAMPTZ,
+    CONSTRAINT ck_station_expected_back_at_inactive
+        CHECK (status IN ('MAINTENANCE', 'OFFLINE') OR expected_back_at IS NULL)
 );
 CREATE INDEX idx_charging_station_location ON charging_station USING GIST(location);
 
@@ -341,6 +348,21 @@ CREATE TABLE outbox_event (
     last_error TEXT
 );
 
+-- 20. audit_log (ticket 17, D-09): thao tác ADMIN/HOST làm đổi dữ liệu, cũ -> mới.
+-- Không FK tới app_user: nhật ký sống lâu hơn tài khoản.
+CREATE TABLE audit_log (
+    audit_id BIGSERIAL PRIMARY KEY,
+    actor_user_id BIGINT NOT NULL,
+    actor_role VARCHAR(20) NOT NULL,
+    actor_email VARCHAR(100),
+    action VARCHAR(50) NOT NULL,
+    entity_type VARCHAR(50) NOT NULL,
+    entity_id BIGINT,
+    old_value JSONB,
+    new_value JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Index truy vấn nóng (EV-T09; migration 041_hot_indexes.sql cho volume cũ).
 CREATE INDEX idx_charging_station_cluster_status ON charging_station (cluster_id, status);
 CREATE INDEX idx_charging_request_cluster_status ON charging_request (cluster_id, status);
@@ -356,3 +378,6 @@ CREATE UNIQUE INDEX uq_optimization_job_cluster_queued ON optimization_job (clus
 CREATE INDEX idx_optimization_job_claim ON optimization_job (status, queued_at, job_id);
 CREATE INDEX idx_optimization_job_request_ids ON optimization_job USING GIN (request_ids);
 CREATE INDEX idx_outbox_event_retry ON outbox_event (status, next_attempt_at);
+CREATE INDEX idx_audit_log_created ON audit_log (created_at DESC, audit_id DESC);
+CREATE INDEX idx_audit_log_entity ON audit_log (entity_type, entity_id);
+CREATE INDEX idx_audit_log_actor ON audit_log (actor_user_id, created_at DESC);
