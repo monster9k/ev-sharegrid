@@ -3,7 +3,7 @@
 import psycopg2
 import pytest
 
-from backend.migrations import apply_migrations
+from backend.migrations import MIGRATIONS_DIR, apply_migrations
 
 
 def _simulate_volume_before_runner(db_conn):
@@ -33,11 +33,33 @@ def test_old_volume_receives_pending_migrations_without_reset(pg_database_url, d
 
     applied = apply_migrations(pg_database_url)
 
-    assert applied == ["001_app_user_password_hash.sql"]
+    assert applied == sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
     assert _has_password_hash(db_conn)
     with db_conn.cursor() as cursor:
         cursor.execute("SELECT count(*) FROM app_user WHERE email = 'old@sharegrid.vn'")
         assert cursor.fetchone()[0] == 1
+
+
+def test_old_volume_vehicle_table_gets_archive_column_and_partial_plate_unique(
+    pg_database_url, db_conn
+):
+    """Migration 050 (ticket 14): volume cũ có UNIQUE(plate_number), chưa có archived_at."""
+    with db_conn.cursor() as cursor:
+        cursor.execute("DROP TABLE IF EXISTS schema_migrations")
+        cursor.execute("DROP INDEX uq_vehicle_plate_active")
+        cursor.execute("ALTER TABLE vehicle DROP COLUMN archived_at")
+        cursor.execute("ALTER TABLE vehicle ADD CONSTRAINT vehicle_plate_number_key UNIQUE (plate_number)")
+        cursor.execute("INSERT INTO vehicle (plate_number) VALUES ('43A-123.45')")
+    db_conn.commit()
+
+    assert "050_vehicle_archive.sql" in apply_migrations(pg_database_url)
+
+    with db_conn.cursor() as cursor:
+        cursor.execute("UPDATE vehicle SET archived_at = now() WHERE plate_number = '43A-123.45'")
+        cursor.execute("INSERT INTO vehicle (plate_number) VALUES ('43A-123.45')")
+        with pytest.raises(psycopg2.errors.UniqueViolation):
+            cursor.execute("INSERT INTO vehicle (plate_number) VALUES ('43A-123.45')")
+    db_conn.rollback()
 
 
 def test_second_run_changes_nothing(pg_database_url):
