@@ -37,11 +37,15 @@ CREATE TABLE vehicle (
     vehicle_id BIGSERIAL PRIMARY KEY,
     user_id BIGINT REFERENCES app_user(user_id) ON DELETE CASCADE,
     model_id BIGINT REFERENCES vehicle_model(model_id),
-    plate_number VARCHAR(20) UNIQUE NOT NULL,
+    plate_number VARCHAR(20) NOT NULL,
     nickname VARCHAR(50),
     default_soc_target NUMERIC(5,2) DEFAULT 80.00,
-    is_default BOOLEAN DEFAULT FALSE
+    is_default BOOLEAN DEFAULT FALSE,
+    -- Xóa xe = lưu trữ (giữ lịch sử charging_request); NULL = đang dùng.
+    archived_at TIMESTAMPTZ
 );
+-- Biển số duy nhất trong số xe chưa lưu trữ (xe đã bán/xóa có thể được đăng ký lại).
+CREATE UNIQUE INDEX uq_vehicle_plate_active ON vehicle (plate_number) WHERE archived_at IS NULL;
 
 -- 4. grid_cluster
 CREATE TABLE grid_cluster (

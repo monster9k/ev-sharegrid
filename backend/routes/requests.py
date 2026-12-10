@@ -276,7 +276,7 @@ def create_booking_request(
                     SELECT v.vehicle_id, v.user_id, vm.battery_kwh, vm.max_kw
                     FROM vehicle v
                     JOIN vehicle_model vm ON vm.model_id = v.model_id
-                    WHERE v.vehicle_id = %s AND v.user_id = %s
+                    WHERE v.vehicle_id = %s AND v.user_id = %s AND v.archived_at IS NULL
                     FOR UPDATE OF v
                     """,
                     (req.vehicle_id, req.user_id),
