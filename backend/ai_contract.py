@@ -18,7 +18,8 @@ import httpx
 from pydantic import ValidationError
 
 from ai_engine.schemas import OptimizeRequest, OptimizeResponse
-from backend import tariff_book
+from backend import commitment, tariff_book
+from backend.schedule_diff import schedule_change_notice
 
 
 AI_TIMEOUT_SECONDS = 15.0
@@ -230,6 +231,7 @@ def build_cluster_snapshot(
         SELECT cr.request_id, cr.station_id, cr.arrival_time, cr.departure_time,
                cr.battery_kwh_snapshot, cr.max_kw_snapshot, cr.energy_needed_kwh,
                cr.priority_weight, cr.status, vm.connector_type,
+               cr.committed_kwh, cr.commit_until,
                COALESCE(delivered.energy_delivered_kwh, 0) AS energy_delivered_kwh,
                active_session.port_id AS locked_port_id
         FROM charging_request cr
@@ -288,6 +290,12 @@ def build_cluster_snapshot(
             "priority_weight": float(row["priority_weight"]),
             "status": status,
             "locked_port_id": int(locked_port) if locked_port is not None else None,
+            # Cam kết khi xác nhận (ticket 16, D-03): chỉ tham chiếu, không ép solver.
+            "committed_kwh": float(row["committed_kwh"]) if row.get("committed_kwh") is not None else None,
+            "commit_until": (
+                row["commit_until"].astimezone(tz).isoformat(timespec="seconds")
+                if row.get("commit_until") is not None else None
+            ),
         })
 
     station_payloads = []
@@ -438,6 +446,79 @@ def _schedule_signature(items: Iterable[Mapping[str, Any]]) -> tuple[tuple[int, 
     ))
 
 
+def _slot_pairs(items: Iterable[Mapping[str, Any]]) -> list[tuple[int, datetime]]:
+    return [
+        (int(item["port_id"]), datetime.fromisoformat(str(item["slot_start"])))
+        for item in items
+    ]
+
+
+def _notify_schedule_changes(
+    cursor: Any,
+    *,
+    changed: list[tuple[int, Decimal, Decimal]],
+    users: Mapping[int, Any],
+    old_slots: Mapping[int, list[dict[str, Any]]],
+    new_slots: Mapping[int, list[dict[str, Any]]],
+    old_versions: Mapping[int, int],
+    version: int,
+    run_id: int,
+    job_id: int,
+    cluster_id: int,
+    trigger_type: str,
+    tz: Any,
+) -> None:
+    """Ghi SCHEDULE_CHANGED kèm diff (version, cổng/giờ cũ → mới, lý do) cho từng request đổi lịch."""
+    # Lý do: mọi sự kiện đã gộp vào job (hàng đợi); lượt gọi trực tiếp không có event → trigger_type.
+    trigger_codes = [
+        row["event_type"]
+        for row in _fetchall(
+            cursor,
+            """
+            SELECT e.event_type
+            FROM optimization_job j
+            JOIN outbox_event e ON e.event_id = ANY(j.event_ids)
+            WHERE j.job_id = %s
+            ORDER BY e.event_id
+            """,
+            (job_id,),
+        )
+    ] or [trigger_type]
+    port_ids = sorted({
+        int(item["port_id"])
+        for request_id, _, _ in changed
+        for item in (*old_slots.get(request_id, ()), *new_slots.get(request_id, ()))
+    })
+    port_codes = {
+        int(row["port_id"]): row["port_code"]
+        for row in _fetchall(
+            cursor, "SELECT port_id, port_code FROM port WHERE port_id = ANY(%s)", (port_ids,),
+        )
+    } if port_ids else {}
+    for request_id, old_missing, new_missing in changed:
+        title, body, payload = schedule_change_notice(
+            version=version,
+            previous_version=old_versions.get(request_id),
+            run_id=run_id,
+            job_id=job_id,
+            cluster_id=cluster_id,
+            trigger_codes=trigger_codes,
+            old_slots=_slot_pairs(old_slots.get(request_id, [])),
+            new_slots=_slot_pairs(new_slots.get(request_id, [])),
+            port_codes=port_codes,
+            old_shortfall_kwh=old_missing,
+            new_shortfall_kwh=new_missing,
+            tz=tz,
+        )
+        cursor.execute(
+            """
+            INSERT INTO notification (user_id, request_id, type, title, body, payload_json)
+            VALUES (%s, %s, 'SCHEDULE_CHANGED', %s, %s, %s::jsonb)
+            """,
+            (users[request_id], request_id, title, body, _json(payload)),
+        )
+
+
 def save_schedule_version(
     cursor: Any,
     *,
@@ -497,7 +578,7 @@ def save_schedule_version(
     prior_schedules = _fetchall(
         cursor,
         """
-        SELECT sc.request_id, sc.port_id, sc.slot_start
+        SELECT sc.request_id, sc.port_id, sc.slot_start, sc.version
         FROM schedule sc
         JOIN charging_request cr ON cr.request_id = sc.request_id
         WHERE cr.cluster_id = %s AND sc.is_active = TRUE AND sc.slot_start >= %s
@@ -506,11 +587,17 @@ def save_schedule_version(
         (cluster_id, snapshot_time),
     )
     old_schedule_by_request: dict[int, list[dict[str, Any]]] = {}
+    old_version_by_request: dict[int, int] = {}
     for row in prior_schedules:
-        old_schedule_by_request.setdefault(int(row["request_id"]), []).append({
+        request_id = int(row["request_id"])
+        old_schedule_by_request.setdefault(request_id, []).append({
             "port_id": int(row["port_id"]),
             "slot_start": row["slot_start"].isoformat(),
         })
+        if row["version"] is not None:
+            old_version_by_request[request_id] = max(
+                old_version_by_request.get(request_id, 0), int(row["version"]),
+            )
     prior_results = _fetchall(
         cursor,
         """
@@ -560,6 +647,9 @@ def save_schedule_version(
         if kept is not None:
             return kept
         return next((price for start, end, price in tariffs if start <= slot_start < end), None)
+
+    # Phần điện đã xếp trước hạn cam kết, trước lượt này (ticket 16, D-03).
+    commitments_before = commitment.progress(cursor, cluster_id)
 
     # Retire rows from the snapshot's slot 0 on; elapsed slots remain active. The AI keeps
     # the running slot 0 (sent in previous_schedule) and it is written again below.
@@ -642,6 +732,9 @@ def save_schedule_version(
             ),
         )
 
+    # Lượt này làm điện đã xếp trước hạn cam kết giảm dưới mức đã hứa → thông báo khẩn.
+    commitment.notify_broken(cursor, commitments_before, commitment.progress(cursor, cluster_id))
+
     new_schedule_by_request: dict[int, list[dict[str, Any]]] = {}
     for item in future_schedules:
         new_schedule_by_request.setdefault(int(item["request_id"]), []).append({
@@ -649,6 +742,7 @@ def save_schedule_version(
             "slot_start": item["slot_start"],
         })
     new_ids = {int(request_id) for request_id in new_request_ids}
+    changed: list[tuple[int, Decimal, Decimal]] = []
     for request_id, old in old_requests.items():
         if request_id in new_ids or request_id not in result_by_id:
             continue
@@ -658,18 +752,22 @@ def save_schedule_version(
         new_missing = _decimal(new_result["shortfall_kwh"]).quantize(Decimal("0.000001"))
         old_missing = old_shortfall.get(request_id, Decimal(0)).quantize(Decimal("0.000001"))
         if old_signature != new_signature or old_missing != new_missing:
-            cursor.execute(
-                """
-                INSERT INTO notification (user_id, request_id, type, title, body)
-                VALUES (%s, %s, 'SCHEDULE_CHANGED', %s, %s)
-                """,
-                (
-                    old["user_id"],
-                    request_id,
-                    "Lịch sạc đã thay đổi",
-                    "Cổng, khung giờ hoặc lượng điện còn thiếu trong lịch sạc đã thay đổi.",
-                ),
-            )
+            changed.append((request_id, old_missing, new_missing))
+    if changed:
+        _notify_schedule_changes(
+            cursor,
+            changed=changed,
+            users={request_id: old_requests[request_id]["user_id"] for request_id, _, _ in changed},
+            old_slots=old_schedule_by_request,
+            new_slots=new_schedule_by_request,
+            old_versions=old_version_by_request,
+            version=input_version,
+            run_id=run_id,
+            job_id=job_id,
+            cluster_id=cluster_id,
+            trigger_type=trigger_type,
+            tz=snapshot_time.tzinfo or timezone.utc,
+        )
 
     for request_id, result in result_by_id.items():
         cursor.execute(

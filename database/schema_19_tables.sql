@@ -201,9 +201,17 @@ CREATE TABLE charging_request (
     shortfall_kwh NUMERIC(14,6) DEFAULT 0.0,
     priority_weight NUMERIC(8,3) DEFAULT 1.0,
     status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SCHEDULED', 'CONFIRMED', 'CHARGING', 'DONE', 'CANCELLED', 'NO_SHOW', 'FAILED')),
+    -- Cam kết khi xác nhận (migration 160, D-03): kWh đã xếp trong các slot kết thúc
+    -- trước commit_until = departure_time − 15 phút. NULL khi chưa xác nhận.
+    committed_kwh NUMERIC(14,6),
+    commit_until TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_request_soc CHECK (soc_now < soc_target AND soc_target <= 100),
-    CONSTRAINT chk_request_time CHECK (departure_time > arrival_time)
+    CONSTRAINT chk_request_time CHECK (departure_time > arrival_time),
+    CONSTRAINT chk_request_commitment CHECK (
+        (committed_kwh IS NULL AND commit_until IS NULL)
+        OR (committed_kwh >= 0 AND commit_until IS NOT NULL)
+    )
 );
 
 -- 11. optimization_run
@@ -283,7 +291,9 @@ CREATE TABLE notification (
     channel VARCHAR(20) DEFAULT 'APP_PUSH',
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     sent_at TIMESTAMPTZ,
-    read_at TIMESTAMPTZ
+    read_at TIMESTAMPTZ,
+    -- Dữ liệu có cấu trúc (migration 150): diff của SCHEDULE_CHANGED (version, cổng/giờ cũ → mới, lý do).
+    payload_json JSONB
 );
 
 -- 16. forecast_model

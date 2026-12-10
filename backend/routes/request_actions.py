@@ -7,6 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend import commitment
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
@@ -45,17 +46,15 @@ def confirm_request(
                 status = _row_value(row, "status", 0)
                 if status not in {"SCHEDULED", "CONFIRMED"}:
                     raise HTTPException(status_code=409, detail=f"Request cannot be confirmed from status {status}")
-                cursor.execute(
-                    "UPDATE charging_request SET status = 'CONFIRMED' WHERE request_id = %s AND user_id = %s",
-                    (request_id, user.user_id),
-                )
+                # Chốt cam kết từ lịch hiện hành: kWh xếp xong trước departure − 15' (D-03).
+                promised = commitment.confirm(cursor, request_id, user.user_id)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not confirm charging request") from exc
     finally:
         connection.close()
-    return {"request_id": request_id, "status": "CONFIRMED"}
+    return {"request_id": request_id, "status": "CONFIRMED", **promised}
 
 
 @router.post("/{request_id}/cancel")

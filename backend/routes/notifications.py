@@ -26,7 +26,7 @@ def list_notifications(
             cursor.execute(
                 """
                 SELECT notif_id, request_id, type, title, body, channel,
-                       created_at, sent_at, read_at
+                       created_at, sent_at, read_at, payload_json AS payload
                 FROM notification
                 WHERE user_id = %s
                 ORDER BY created_at DESC, notif_id DESC

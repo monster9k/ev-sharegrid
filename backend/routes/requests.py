@@ -15,13 +15,14 @@ import pandas as pd
 try:
     from backend.auth import AuthUser, require_roles
     from backend.db import connect, dict_cursor
-    from backend import tariff_book
+    from backend import commitment, tariff_book
     from backend.ai_contract import optimization_horizon
     from backend.booking_validation import check_booking
     from backend.jobs import enqueue_optimization, job_for_request
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
+    import commitment
     import tariff_book
     from ai_contract import optimization_horizon
     from booking_validation import check_booking
@@ -716,7 +717,7 @@ def get_request_schedule(
                 SELECT cr.request_id, cr.status, cr.energy_needed_kwh, cr.shortfall_kwh,
                        cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot,
                        cr.arrival_time, cr.departure_time, cr.max_kw_snapshot,
-                       cr.station_id, cr.vehicle_id,
+                       cr.station_id, cr.vehicle_id, cr.committed_kwh, cr.commit_until,
                        COALESCE(cr.cluster_id, st.cluster_id) AS cluster_id,
                        sc.port_id, sc.slot_start, sc.power_kw, sc.version, sc.unit_price_vnd,
                        p.max_power_kw AS port_max_kw, p.port_code,
@@ -811,6 +812,8 @@ def get_request_schedule(
                 "expected_soc": round(expected_soc, 1) if expected_soc is not None else None,
                 "summary": summary,
                 "slots": slots,
+                # Cam kết khi xác nhận (ticket 16): null khi chưa xác nhận.
+                **commitment.fields(first.get("committed_kwh"), first.get("commit_until")),
             }
             for field in ("solver_status", "algorithm", "solve_ms", "explanation"):
                 if first.get(field) is not None:
