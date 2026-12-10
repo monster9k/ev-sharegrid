@@ -443,9 +443,10 @@ def _decimal(value: Any) -> Decimal:
     return Decimal(str(value))
 
 
-def _schedule_signature(items: Iterable[Mapping[str, Any]]) -> tuple[tuple[int, str], ...]:
+def _schedule_signature(items: Iterable[Mapping[str, Any]]) -> tuple[tuple[int, datetime], ...]:
+    # So mốc thời gian, không so chuỗi: DB trả slot cũ theo múi giờ phiên (UTC), AI trả +07:00.
     return tuple(sorted(
-        (int(item["port_id"]), datetime.fromisoformat(str(item["slot_start"])).isoformat())
+        (int(item["port_id"]), datetime.fromisoformat(str(item["slot_start"])))
         for item in items
     ))
 
