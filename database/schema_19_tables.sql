@@ -170,7 +170,10 @@ CREATE TABLE charging_request (
     cluster_id BIGINT REFERENCES grid_cluster(cluster_id),
     station_id BIGINT REFERENCES charging_station(station_id),
     scenario_id BIGINT REFERENCES simulation_scenario(scenario_id),
-    idempotency_key VARCHAR(100) UNIQUE,
+    -- Idempotency theo từng người dùng (UNIQUE (user_id, idempotency_key) bên dưới);
+    -- request_hash = SHA-256 hex của payload đã chuẩn hóa (migration 090).
+    idempotency_key VARCHAR(100),
+    request_hash CHAR(64),
     arrival_time TIMESTAMPTZ NOT NULL,
     departure_time TIMESTAMPTZ NOT NULL,
     soc_now NUMERIC(5,2) NOT NULL,
@@ -321,6 +324,7 @@ CREATE INDEX idx_charging_station_cluster_status ON charging_station (cluster_id
 CREATE INDEX idx_charging_request_cluster_status ON charging_request (cluster_id, status);
 CREATE INDEX idx_charging_request_vehicle_arrival ON charging_request (vehicle_id, arrival_time);
 CREATE INDEX idx_charging_request_user ON charging_request (user_id);
+CREATE UNIQUE INDEX uq_charging_request_user_idempotency ON charging_request (user_id, idempotency_key);
 CREATE INDEX idx_run_request_request ON run_request (request_id);
 CREATE INDEX idx_schedule_request_slot ON schedule (request_id, slot_start);
 CREATE INDEX idx_schedule_run ON schedule (run_id);

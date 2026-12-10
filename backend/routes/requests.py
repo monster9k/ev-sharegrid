@@ -3,7 +3,7 @@ import os
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import date as date_type, datetime, timedelta
+from datetime import date as date_type, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Optional
@@ -239,12 +239,91 @@ def get_station_detail(station_id: int):
         raise HTTPException(status_code=500, detail="Không thể tải chi tiết trạm sạc")
 
 
+def _request_hash(req: BookingRequestSchema) -> str:
+    """SHA-256 hex của payload đặt lịch đã chuẩn hóa (không gồm idempotency_key).
+
+    Cùng thời điểm viết ở múi giờ khác nhau, hay SOC 20 và 20.0, cho cùng một hash.
+    """
+    canonical = {
+        "user_id": req.user_id,
+        "vehicle_id": req.vehicle_id,
+        "station_id": req.station_id,
+        "arrival_time": req.arrival_time.astimezone(timezone.utc).isoformat(),
+        "departure_time": req.departure_time.astimezone(timezone.utc).isoformat(),
+        "soc_now": f"{Decimal(str(req.soc_now)):.2f}",
+        "soc_target": f"{Decimal(str(req.soc_target)):.2f}",
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _column(row, name: str, index: int):
+    return row[name] if isinstance(row, Mapping) else row[index]
+
+
+def _find_idempotent_request(cursor, user_id: int, idempotency_key: str):
+    """Khóa theo (user_id, khóa) tới hết transaction rồi tìm request đã tạo bằng khóa này.
+
+    Khóa advisory hai tham số (không gian khóa tách với khóa cụm một tham số) làm hai lần
+    bấm đồng thời cùng khóa chạy tuần tự: lần sau thấy request của lần trước.
+    """
+    cursor.execute(
+        "SELECT pg_advisory_xact_lock(hashtext('charging_request.idempotency'), hashtext(%s))",
+        (f"{user_id}:{idempotency_key}",),
+    )
+    cursor.execute(
+        """
+        SELECT request_id, cluster_id, energy_needed_kwh, request_hash
+        FROM charging_request
+        WHERE user_id = %s AND idempotency_key = %s
+        """,
+        (user_id, idempotency_key),
+    )
+    return cursor.fetchone()
+
+
+def _latest_request_result(cursor, request_id: int):
+    cursor.execute(
+        """
+        SELECT allocated_kwh, shortfall_kwh, expected_soc, estimated_cost_vnd, explanation
+        FROM run_request
+        WHERE request_id = %s
+        ORDER BY run_id DESC
+        LIMIT 1
+        """,
+        (request_id,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    names = ("allocated_kwh", "shortfall_kwh", "expected_soc", "estimated_cost_vnd", "explanation")
+    result = {name: _column(row, name, index) for index, name in enumerate(names)}
+    for name in names[:4]:
+        if result[name] is not None:
+            result[name] = float(result[name])
+    return result
+
+
+def _booking_response(request_id: int, energy_needed_kwh, result: Mapping) -> dict:
+    return {
+        **result,
+        "request_id": request_id,
+        "energy_needed_kwh": float(energy_needed_kwh),
+        "status": "accepted",
+    }
+
+
 @router.post("/requests")
 def create_booking_request(
     req: BookingRequestSchema,
     user: AuthUser = Depends(require_roles("USER")),
 ):
-    """Persist a pending request, publish its outbox event, then optimize its cluster."""
+    """Persist a pending request, publish its outbox event, then optimize its cluster.
+
+    ``idempotency_key`` có phạm vi theo người dùng: gửi lại cùng khóa và cùng payload trả lại
+    request đã tạo (cùng ``request_id``, không tạo request mới); cùng khóa nhưng payload khác
+    → 422 ``IDEMPOTENCY_KEY_REUSED``. Người dùng khác dùng cùng khóa không ảnh hưởng nhau.
+    """
     if req.user_id != user.user_id:
         raise HTTPException(status_code=403, detail="A user can only create requests for their own account")
     horizon_start, horizon_end = optimization_horizon()
@@ -264,138 +343,41 @@ def create_booking_request(
         connection = connect()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Request database is unavailable") from exc
-    request_id: int
-    cluster_id: int
-    outbox_event_id: int
-    energy_needed_kwh: Decimal
+    request_hash = _request_hash(req)
+    replay = None
     try:
         with connection:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT v.vehicle_id, v.user_id, vm.battery_kwh, vm.max_kw
-                    FROM vehicle v
-                    JOIN vehicle_model vm ON vm.model_id = v.model_id
-                    WHERE v.vehicle_id = %s AND v.user_id = %s AND v.archived_at IS NULL
-                    FOR UPDATE OF v
-                    """,
-                    (req.vehicle_id, req.user_id),
-                )
-                vehicle = cursor.fetchone()
-                if vehicle is None:
-                    raise HTTPException(status_code=404, detail="Vehicle not found for this user")
-                battery_kwh = vehicle["battery_kwh"] if isinstance(vehicle, Mapping) else vehicle[2]
-                max_kw = vehicle["max_kw"] if isinstance(vehicle, Mapping) else vehicle[3]
-
-                cursor.execute(
-                    """
-                    SELECT s.station_id, s.cluster_id
-                    FROM charging_station s
-                    JOIN grid_cluster gc ON gc.cluster_id = s.cluster_id
-                    WHERE s.station_id = %s AND s.status = 'ACTIVE' AND gc.status = 'ACTIVE'
-                    """,
-                    (req.station_id,),
-                )
-                station = cursor.fetchone()
-                if station is None:
-                    raise HTTPException(status_code=404, detail="Active charging station not found")
-                cluster_id = int(station["cluster_id"] if isinstance(station, Mapping) else station[1])
-
-                cursor.execute(
-                    "SELECT request_id FROM charging_request WHERE idempotency_key = %s",
-                    (req.idempotency_key,),
-                )
-                if cursor.fetchone() is not None:
-                    raise HTTPException(status_code=409, detail="idempotency_key already exists")
-
-                cursor.execute(
-                    """
-                    SELECT request_id
-                    FROM charging_request
-                    WHERE vehicle_id = %s
-                      AND status NOT IN ('DONE', 'CANCELLED', 'NO_SHOW', 'FAILED')
-                      AND arrival_time < %s
-                      AND departure_time > %s
-                    LIMIT 1
-                    """,
-                    (req.vehicle_id, req.departure_time, req.arrival_time),
-                )
-                if cursor.fetchone() is not None:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="This vehicle already has a charging request overlapping that time window",
-                    )
-
-                soc_now = Decimal(str(req.soc_now))
-                soc_target = Decimal(str(req.soc_target))
-                eta = Decimal("0.90")
-                cursor.execute(
-                    """
-                    INSERT INTO charging_request (
-                        user_id, vehicle_id, cluster_id, station_id, idempotency_key,
-                        arrival_time, departure_time, soc_now, soc_target,
-                        battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh, status
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        ((%s::numeric - %s::numeric) / 100 * %s::numeric) / %s::numeric,
-                        'PENDING'
-                    )
-                    RETURNING request_id, cluster_id, energy_needed_kwh
-                    """,
-                    (
-                        req.user_id,
-                        req.vehicle_id,
-                        cluster_id,
-                        req.station_id,
-                        req.idempotency_key,
-                        req.arrival_time,
-                        req.departure_time,
-                        soc_now,
-                        soc_target,
-                        battery_kwh,
-                        max_kw,
-                        eta,
-                        soc_target,
-                        soc_now,
-                        battery_kwh,
-                        eta,
-                    ),
-                )
-                inserted = cursor.fetchone()
-                if isinstance(inserted, Mapping):
-                    request_id = int(inserted["request_id"])
-                    cluster_id = int(inserted["cluster_id"])
-                    energy_needed_kwh = inserted["energy_needed_kwh"]
+                existing = _find_idempotent_request(cursor, req.user_id, req.idempotency_key)
+                if existing is not None:
+                    if _column(existing, "request_hash", 3) != request_hash:
+                        raise _api_error(
+                            422,
+                            "IDEMPOTENCY_KEY_REUSED",
+                            "Khóa idempotency này đã dùng cho một yêu cầu đặt lịch khác. "
+                            "Hãy tạo khóa mới cho yêu cầu mới.",
+                            idempotency_key=req.idempotency_key,
+                        )
+                    request_id = int(_column(existing, "request_id", 0))
+                    cluster_id = int(_column(existing, "cluster_id", 1))
+                    energy_needed_kwh = _column(existing, "energy_needed_kwh", 2)
+                    outbox_event_id = None
+                    replay = _latest_request_result(cursor, request_id)
                 else:
-                    request_id, cluster_id, energy_needed_kwh = inserted
-                    request_id, cluster_id = int(request_id), int(cluster_id)
-
-                dedupe = "booking:" + hashlib.sha256(req.idempotency_key.encode("utf-8")).hexdigest()
-                cursor.execute(
-                    """
-                    INSERT INTO outbox_event (
-                        cluster_id, aggregate_type, aggregate_id, event_type, payload_json, dedupe_key
-                    ) VALUES (%s, 'CHARGING_REQUEST', %s, 'NEW_BOOKING', %s::jsonb, %s)
-                    RETURNING event_id
-                    """,
-                    (
-                        cluster_id,
-                        request_id,
-                        json.dumps({"request_id": request_id}),
-                        dedupe,
-                    ),
-                )
-                event_row = cursor.fetchone()
-                outbox_event_id = int(event_row[0] if not isinstance(event_row, Mapping) else event_row["event_id"])
+                    request_id, cluster_id, energy_needed_kwh, outbox_event_id = _insert_booking(
+                        cursor, req, request_hash
+                    )
     except HTTPException:
         raise
     except Exception as exc:
-        if getattr(exc, "pgcode", None) == "23505":
-            raise HTTPException(status_code=409, detail="A request with this idempotency key already exists") from exc
         raise HTTPException(status_code=500, detail="Could not create charging request") from exc
     finally:
         connection.close()
 
+    if replay is not None:
+        # Gửi lại đúng yêu cầu đã có kết quả: trả lại kết quả, không tối ưu lại.
+        return _booking_response(request_id, energy_needed_kwh, replay)
+    # Request mới, hoặc gửi lại sau khi lượt tối ưu đầu chưa có kết quả (AI lỗi): tối ưu cụm.
     try:
         result = trigger_cluster_reoptimize(
             cluster_id,
@@ -413,12 +395,115 @@ def create_booking_request(
             status_code=502,
             detail=f"AI Engine omitted the new request result; request {request_id} remains PENDING",
         ) from exc
-    return {
-        **picked,
-        "request_id": request_id,
-        "energy_needed_kwh": float(energy_needed_kwh),
-        "status": "accepted",
-    }
+    return _booking_response(request_id, energy_needed_kwh, picked)
+
+
+def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
+    """Kiểm tra xe/trạm/trùng giờ rồi ghi request PENDING + outbox NEW_BOOKING (cùng transaction)."""
+    cursor.execute(
+        """
+        SELECT v.vehicle_id, v.user_id, vm.battery_kwh, vm.max_kw
+        FROM vehicle v
+        JOIN vehicle_model vm ON vm.model_id = v.model_id
+        WHERE v.vehicle_id = %s AND v.user_id = %s AND v.archived_at IS NULL
+        FOR UPDATE OF v
+        """,
+        (req.vehicle_id, req.user_id),
+    )
+    vehicle = cursor.fetchone()
+    if vehicle is None:
+        raise HTTPException(status_code=404, detail="Vehicle not found for this user")
+    battery_kwh = _column(vehicle, "battery_kwh", 2)
+    max_kw = _column(vehicle, "max_kw", 3)
+
+    cursor.execute(
+        """
+        SELECT s.station_id, s.cluster_id
+        FROM charging_station s
+        JOIN grid_cluster gc ON gc.cluster_id = s.cluster_id
+        WHERE s.station_id = %s AND s.status = 'ACTIVE' AND gc.status = 'ACTIVE'
+        """,
+        (req.station_id,),
+    )
+    station = cursor.fetchone()
+    if station is None:
+        raise HTTPException(status_code=404, detail="Active charging station not found")
+    cluster_id = int(_column(station, "cluster_id", 1))
+
+    cursor.execute(
+        """
+        SELECT request_id
+        FROM charging_request
+        WHERE vehicle_id = %s
+          AND status NOT IN ('DONE', 'CANCELLED', 'NO_SHOW', 'FAILED')
+          AND arrival_time < %s
+          AND departure_time > %s
+        LIMIT 1
+        """,
+        (req.vehicle_id, req.departure_time, req.arrival_time),
+    )
+    if cursor.fetchone() is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This vehicle already has a charging request overlapping that time window",
+        )
+
+    soc_now = Decimal(str(req.soc_now))
+    soc_target = Decimal(str(req.soc_target))
+    eta = Decimal("0.90")
+    cursor.execute(
+        """
+        INSERT INTO charging_request (
+            user_id, vehicle_id, cluster_id, station_id, idempotency_key, request_hash,
+            arrival_time, departure_time, soc_now, soc_target,
+            battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh, status
+        ) VALUES (
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            ((%s::numeric - %s::numeric) / 100 * %s::numeric) / %s::numeric,
+            'PENDING'
+        )
+        RETURNING request_id, cluster_id, energy_needed_kwh
+        """,
+        (
+            req.user_id,
+            req.vehicle_id,
+            cluster_id,
+            req.station_id,
+            req.idempotency_key,
+            request_hash,
+            req.arrival_time,
+            req.departure_time,
+            soc_now,
+            soc_target,
+            battery_kwh,
+            max_kw,
+            eta,
+            soc_target,
+            soc_now,
+            battery_kwh,
+            eta,
+        ),
+    )
+    inserted = cursor.fetchone()
+    request_id = int(_column(inserted, "request_id", 0))
+    cluster_id = int(_column(inserted, "cluster_id", 1))
+    energy_needed_kwh = _column(inserted, "energy_needed_kwh", 2)
+
+    # dedupe_key UNIQUE toàn cục: gắn user_id để hai người dùng cùng khóa không đụng nhau.
+    dedupe = "booking:" + hashlib.sha256(
+        f"{req.user_id}:{req.idempotency_key}".encode("utf-8")
+    ).hexdigest()
+    cursor.execute(
+        """
+        INSERT INTO outbox_event (
+            cluster_id, aggregate_type, aggregate_id, event_type, payload_json, dedupe_key
+        ) VALUES (%s, 'CHARGING_REQUEST', %s, 'NEW_BOOKING', %s::jsonb, %s)
+        RETURNING event_id
+        """,
+        (cluster_id, request_id, json.dumps({"request_id": request_id}), dedupe),
+    )
+    event_row = cursor.fetchone()
+    return request_id, cluster_id, energy_needed_kwh, int(_column(event_row, "event_id", 0))
 
 
 @router.get("/requests/me")

@@ -49,7 +49,7 @@ class FakeCursor:
             }
         elif "SELECT s.station_id, s.cluster_id" in normalized:
             self.one = {"station_id": 10, "cluster_id": 7}
-        elif "SELECT request_id FROM charging_request WHERE idempotency_key" in normalized:
+        elif "WHERE user_id = %s AND idempotency_key = %s" in normalized:
             self.one = None
         elif "SELECT request_id FROM charging_request WHERE vehicle_id" in normalized:
             self.one = None
