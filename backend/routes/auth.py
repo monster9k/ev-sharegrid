@@ -249,7 +249,7 @@ def get_me(user: AuthUser = Depends(require_roles("USER", "HOST", "ADMIN"))):
                        vm.connector_type, vm.battery_kwh, vm.max_kw
                 FROM vehicle v
                 JOIN vehicle_model vm ON vm.model_id = v.model_id
-                WHERE v.user_id = %s
+                WHERE v.user_id = %s AND v.archived_at IS NULL
                 ORDER BY v.is_default DESC, v.vehicle_id
                 """,
                 (user.user_id,),
@@ -314,7 +314,7 @@ def update_profile(
                        vm.connector_type, vm.battery_kwh, vm.max_kw
                 FROM vehicle v
                 JOIN vehicle_model vm ON vm.model_id = v.model_id
-                WHERE v.user_id = %s
+                WHERE v.user_id = %s AND v.archived_at IS NULL
                 ORDER BY v.is_default DESC, v.vehicle_id
                 """,
                 (user.user_id,),
