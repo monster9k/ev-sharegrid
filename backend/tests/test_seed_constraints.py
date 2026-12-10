@@ -9,8 +9,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import psycopg2
 import pytest
 from fastapi.testclient import TestClient
+from psycopg2 import errors
 from psycopg2.extensions import parse_dsn
 
 from backend import ai_contract
@@ -265,3 +267,103 @@ def test_motorbike_books_and_is_scheduled_on_demo_ac_home_station(client, db_con
     slots = schedule["slots"]
     assert slots
     assert {slot["port_id"] for slot in slots} <= ac_home_ports
+
+
+# --- CHECK / UNIQUE (NEW-T20) ---------------------------------------------------------------
+
+
+@pytest.fixture
+def catalog_ids(db_conn):
+    """Cụm + HOST + USER + mẫu xe + trạm tối thiểu để thử ràng buộc trên database sạch."""
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO grid_cluster (name, province, grid_limit_kw) "
+            "VALUES ('Hải Châu – Trung tâm', 'Đà Nẵng', 500) RETURNING cluster_id"
+        )
+        cluster_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO app_user (role, full_name, email) "
+            "VALUES ('HOST', 'Chủ trạm', 'host@test.vn') RETURNING user_id"
+        )
+        host_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO app_user (role, full_name, email) "
+            "VALUES ('USER', 'Khách', 'user@test.vn') RETURNING user_id"
+        )
+        user_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO vehicle_model (brand, model_name, vehicle_type, connector_type, "
+            "battery_kwh, max_kw) VALUES ('VinFast', 'VF 5 Plus', 'CAR', 'CCS2', 37.23, 50) "
+            "RETURNING model_id"
+        )
+        model_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO charging_station (cluster_id, owner_id, name, address, province, "
+            "station_power_kw) VALUES (%s, %s, 'Trạm thử', '1 Bạch Đằng', 'Đà Nẵng', 22) "
+            "RETURNING station_id",
+            (cluster_id, host_id),
+        )
+        station_id = cursor.fetchone()[0]
+    db_conn.commit()
+    return {"station_id": station_id, "user_id": user_id, "model_id": model_id}
+
+
+def _db_error(db_conn, query, params=()):
+    """Chạy câu lệnh; trả lớp lỗi psycopg2 nếu DB từ chối, None nếu DB nhận."""
+    try:
+        with db_conn.cursor() as cursor:
+            cursor.execute(query, params)
+        db_conn.commit()
+        return None
+    except psycopg2.Error as exc:
+        db_conn.rollback()
+        return type(exc)
+
+
+def test_port_with_unknown_connector_is_rejected(catalog_ids, db_conn):
+    assert _db_error(
+        db_conn,
+        "INSERT INTO port (station_id, port_code, connector_type, max_power_kw) "
+        "VALUES (%s, 'P1', 'CCS2_DC', 60)",
+        (catalog_ids["station_id"],),
+    ) is errors.CheckViolation
+
+
+def test_port_with_min_power_above_max_is_rejected(catalog_ids, db_conn):
+    assert _db_error(
+        db_conn,
+        "INSERT INTO port (station_id, port_code, connector_type, min_power_kw, max_power_kw) "
+        "VALUES (%s, 'P1', 'Type2', 12, 11)",
+        (catalog_ids["station_id"],),
+    ) is errors.CheckViolation
+
+
+def test_valid_port_is_accepted(catalog_ids, db_conn):
+    assert _db_error(
+        db_conn,
+        "INSERT INTO port (station_id, port_code, connector_type, min_power_kw, max_power_kw) "
+        "VALUES (%s, 'P1', 'AC_HOME', 1, 1)",
+        (catalog_ids["station_id"],),
+    ) is None
+
+
+@pytest.mark.parametrize("power_kw", [0, -1])
+def test_schedule_slot_without_positive_power_is_rejected(db_conn, power_kw):
+    assert _db_error(
+        db_conn,
+        "INSERT INTO schedule (slot_start, power_kw) VALUES ('2026-12-10T10:00:00+07:00', %s)",
+        (power_kw,),
+    ) is errors.CheckViolation
+
+
+def test_second_default_vehicle_for_same_user_is_rejected(catalog_ids, db_conn):
+    insert = (
+        "INSERT INTO vehicle (user_id, model_id, plate_number, is_default) VALUES (%s, %s, %s, %s)"
+    )
+    user_id, model_id = catalog_ids["user_id"], catalog_ids["model_id"]
+    assert _db_error(db_conn, insert, (user_id, model_id, "43A-000.01", True)) is None
+    assert _db_error(db_conn, insert, (user_id, model_id, "43A-000.02", False)) is None
+
+    assert _db_error(
+        db_conn, insert, (user_id, model_id, "43A-000.03", True)
+    ) is errors.UniqueViolation

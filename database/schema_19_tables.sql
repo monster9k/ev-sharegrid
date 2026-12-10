@@ -42,6 +42,8 @@ CREATE TABLE vehicle (
     default_soc_target NUMERIC(5,2) DEFAULT 80.00,
     is_default BOOLEAN DEFAULT FALSE
 );
+-- Mỗi người dùng tối đa một xe mặc định.
+CREATE UNIQUE INDEX uq_vehicle_default_per_user ON vehicle (user_id) WHERE is_default;
 
 -- 4. grid_cluster
 CREATE TABLE grid_cluster (
@@ -98,12 +100,15 @@ CREATE TABLE port (
     port_id BIGSERIAL PRIMARY KEY,
     station_id BIGINT REFERENCES charging_station(station_id) ON DELETE CASCADE,
     port_code VARCHAR(20) NOT NULL,
-    connector_type VARCHAR(20) NOT NULL,
+    connector_type VARCHAR(20) NOT NULL
+        CONSTRAINT chk_port_connector_type CHECK (connector_type IN ('CCS2', 'Type2', 'CHAdeMO', 'AC_HOME')),
     control_type VARCHAR(20) CHECK (control_type IN ('CONTINUOUS', 'ON_OFF_SWITCH')),
     status VARCHAR(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'MAINTENANCE', 'OFFLINE')),
     min_power_kw NUMERIC(10,3) DEFAULT 0.000,
     max_power_kw NUMERIC(10,3) NOT NULL,
-    CONSTRAINT uk_station_port_code UNIQUE (station_id, port_code)
+    CONSTRAINT uk_station_port_code UNIQUE (station_id, port_code),
+    CONSTRAINT chk_port_power_range
+        CHECK (min_power_kw >= 0 AND max_power_kw > 0 AND min_power_kw <= max_power_kw)
 );
 
 -- 7. tariff_window
@@ -212,7 +217,7 @@ CREATE TABLE schedule (
     request_id BIGINT REFERENCES charging_request(request_id),
     port_id BIGINT REFERENCES port(port_id),
     slot_start TIMESTAMPTZ NOT NULL,
-    power_kw NUMERIC(10,6) NOT NULL,
+    power_kw NUMERIC(10,6) NOT NULL CONSTRAINT chk_schedule_power_positive CHECK (power_kw > 0),
     version INT DEFAULT 1,
     is_active BOOLEAN DEFAULT TRUE
 );
