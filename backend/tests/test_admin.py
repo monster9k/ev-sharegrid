@@ -25,7 +25,7 @@ class AdminCursor:
         self.many = []
         if "UPDATE grid_cluster" in normalized:
             self.one = {"cluster_id": 7, "grid_limit_kw": params[0]}
-        elif "SELECT station_id, cluster_id, lat, lng, name FROM charging_station" in normalized:
+        elif "SELECT station_id, cluster_id, lat, lng, name, status, verified FROM charging_station" in normalized:
             self.one = {
                 "station_id": 10,
                 "cluster_id": 7,
@@ -119,17 +119,7 @@ def mock_optimizer(monkeypatch, calls=None):
     return calls
 
 
-def test_admin_grid_limit_change_triggers_reoptimization(monkeypatch):
-    setup(monkeypatch)
-    calls = mock_optimizer(monkeypatch)
-
-    response = client.patch("/api/v1/admin/clusters/7", json={"grid_limit_kw": 400})
-
-    assert response.status_code == 200
-    assert response.json()["grid_limit_kw"] == 400
-    assert calls == [(7, "GRID_LIMIT_CHANGED")]
-    assert response.json()["job_id"] == 41
-    assert response.json()["reoptimize"]["status"] == "QUEUED"
+# Đổi trần cụm → xếp job GRID_LIMIT_CHANGED: test trên DB thật ở test_admin_crud_audit.py.
 
 
 def test_admin_cannot_verify_station_without_coordinates(monkeypatch):

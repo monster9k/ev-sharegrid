@@ -11,7 +11,6 @@ lib/
   theme.dart                # màu (Blue 600, Sky 200/100, Navy…), font, kiểu glass
   data/
     models.dart             # model dữ liệu (trạm, cổng, xe, lịch, run…)
-    mock_data.dart          # dữ liệu mẫu có nhãn Mô phỏng (chưa nối backend)
   widgets/
     common.dart             # nút, pill, thẻ, KPI, section…
     glass.dart              # thanh tab nổi kiểu liquid glass, thanh hành động đáy

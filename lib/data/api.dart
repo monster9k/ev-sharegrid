@@ -254,6 +254,22 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> getBenchmark() =>
       getJson('/api/v1/admin/benchmark').timeout(const Duration(seconds: 10));
 
+  /// Queue per cluster, totals and latest optimization jobs (ADMIN).
+  Future<Map<String, dynamic>> getAdminJobs({int limit = 50}) =>
+      _getMonitoring('/api/v1/admin/jobs?limit=$limit', 'jobs');
+
+  /// Latest operational optimization runs and their summary (ADMIN).
+  Future<Map<String, dynamic>> getAdminRuns({int limit = 50}) =>
+      _getMonitoring('/api/v1/admin/runs?limit=$limit', 'runs');
+
+  Future<Map<String, dynamic>> _getMonitoring(String path, String key) async {
+    final result = await getJson(path).timeout(const Duration(seconds: 10));
+    if (result[key] is! List) {
+      throw FormatException('Máy chủ không trả danh sách $key hợp lệ.');
+    }
+    return result;
+  }
+
   Future<List<Map<String, dynamic>>> getMyRequests({int limit = 50}) =>
       _getRows('/api/v1/requests/me?limit=$limit');
 
@@ -319,15 +335,30 @@ class ApiClient extends ChangeNotifier {
         body: {'cluster_id': clusterId, 'horizon_hours': 24, 'model': model},
       ).timeout(const Duration(seconds: 20));
 
+  /// `GET /stations`: ACTIVE + verified stations, optionally limited to a
+  /// connector (`CCS2`, `Type2`, `CHAdeMO`, `AC_HOME`), a vehicle type
+  /// (`CAR`, `MOTORBIKE`) and a radius around ([lat], [lng]).
   Future<List<Map<String, dynamic>>> getStations({
     double? lat,
     double? lng,
     double radiusKm = 25,
+    String? connectorType,
+    String? vehicleType,
   }) {
-    final path = lat == null || lng == null
-        ? '/api/v1/stations'
-        : '/api/v1/stations?lat=$lat&lng=$lng&radius_km=$radiusKm';
-    return _getRows(path);
+    final query = <String, String>{
+      if (lat != null && lng != null) ...{
+        'lat': '$lat',
+        'lng': '$lng',
+        'radius_km': '$radiusKm',
+      },
+      'connector_type': ?connectorType,
+      'vehicle_type': ?vehicleType,
+    };
+    return _getRows(
+      query.isEmpty
+          ? '/api/v1/stations'
+          : '/api/v1/stations?${Uri(queryParameters: query).query}',
+    );
   }
 
   Future<List<Map<String, dynamic>>> getActiveStations() async =>
@@ -428,8 +459,11 @@ class ApiClient extends ChangeNotifier {
     return _decodeObject(response, token: token);
   }
 
-  Future<List<Map<String, dynamic>>> getTariffs() =>
-      _getRows('/api/v1/tariffs');
+  Future<List<Map<String, dynamic>>> getTariffs({int? clusterId}) => _getRows(
+    clusterId == null
+        ? '/api/v1/tariffs'
+        : '/api/v1/tariffs?cluster_id=$clusterId',
+  );
 
   Future<List<Map<String, dynamic>>> getNotifications() =>
       _getRows('/api/v1/notifications', key: 'notifications');

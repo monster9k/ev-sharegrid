@@ -10,9 +10,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
+from backend import audit
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
-from backend.db import connect, dict_cursor
+from backend.db import connect, dict_cursor, transaction
+from backend.station_lifecycle import StationEdit, edit_station, set_station_status
 
 
 router = APIRouter(prefix="/api/v1/host", tags=["Host Portal"])
@@ -183,17 +185,64 @@ def create_host_station(
                     ),
                 )
                 row = cursor.fetchone()
-                return {
+                created = {
                     "station_id": int(_value(row, "station_id", 0)),
                     "status": _value(row, "status", 1),
                     "verified": bool(_value(row, "verified", 2)),
                 }
+                audit.record(
+                    cursor, user, "STATION_CREATED", "charging_station", created["station_id"],
+                    new={**body.model_dump(), **created},
+                )
+                return created
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not create station") from exc
     finally:
         connection.close()
+
+
+def _with_job(payload: dict, job_id: int | None) -> dict:
+    if job_id is None:
+        return {**payload, "optimization_status": None, "job_id": None, "reoptimize": None}
+    return {**payload, **queued_fields(job_id)}
+
+
+@router.patch("/stations/{station_id}")
+def edit_host_station(
+    station_id: int,
+    body: StationEdit,
+    user: AuthUser = Depends(require_roles("HOST")),
+):
+    """HOST sửa trạm của mình; trạm REJECTED được gửi duyệt lại (PENDING)."""
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            station, job_id = edit_station(cursor, user, station_id, body, owner_id=user.user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not update station") from exc
+    return _with_job(station, job_id)
+
+
+@router.patch("/stations/{station_id}/status")
+def update_host_station_status(
+    station_id: int,
+    body: PortStatusPatch,
+    user: AuthUser = Depends(require_roles("HOST")),
+):
+    """Đặt cả trạm ACTIVE / MAINTENANCE / OFFLINE (kèm ``expected_back_at`` khi không ACTIVE)."""
+    try:
+        with transaction() as connection, dict_cursor(connection) as cursor:
+            station, affected, job_id = set_station_status(
+                cursor, user, station_id, body.status, body.expected_back_at, owner_id=user.user_id,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not update station status") from exc
+    return _with_job({**station, "affected_request_ids": affected}, job_id)
 
 
 @router.post("/stations/{station_id}/ports", status_code=201)
@@ -227,7 +276,12 @@ def add_host_port(
                     ),
                 )
                 row = cursor.fetchone()
-                return {"port_id": int(_value(row, "port_id", 0)), "status": _value(row, "status", 1)}
+                created = {"port_id": int(_value(row, "port_id", 0)), "status": _value(row, "status", 1)}
+                audit.record(
+                    cursor, user, "PORT_CREATED", "port", created["port_id"],
+                    new={**body.model_dump(), "station_id": station_id, **created},
+                )
+                return created
     except HTTPException:
         raise
     except Exception as exc:
@@ -255,9 +309,11 @@ def update_host_port_status(
                 cursor.execute(
                     """
                     UPDATE port p SET status = %s, expected_back_at = %s
-                    FROM charging_station s
-                    WHERE p.port_id = %s AND p.station_id = s.station_id AND s.owner_id = %s
-                    RETURNING p.port_id, p.status, p.expected_back_at, s.cluster_id
+                    FROM charging_station s,
+                         (SELECT port_id, status, expected_back_at FROM port WHERE port_id = %s FOR UPDATE) old
+                    WHERE p.port_id = old.port_id AND p.station_id = s.station_id AND s.owner_id = %s
+                    RETURNING p.port_id, p.status, p.expected_back_at, s.cluster_id,
+                              old.status AS old_status, old.expected_back_at AS old_expected_back_at
                     """,
                     (body.status, body.expected_back_at, port_id, user.user_id),
                 )
@@ -267,6 +323,12 @@ def update_host_port_status(
                 cluster_id = int(_value(row, "cluster_id", 3))
                 status = _value(row, "status", 1)
                 expected_back_at = _value(row, "expected_back_at", 2)
+                audit.record(
+                    cursor, user, "PORT_STATUS_CHANGED", "port", port_id,
+                    old={"status": _value(row, "old_status", 4),
+                         "expected_back_at": _local_iso(_value(row, "old_expected_back_at", 5))},
+                    new={"status": status, "expected_back_at": _local_iso(expected_back_at)},
+                )
                 job_id = enqueue_optimization(
                     cursor, cluster_id, "PORT_RESTORED" if status == "ACTIVE" else "PORT_FAULT",
                 )
