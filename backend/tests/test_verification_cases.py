@@ -16,6 +16,9 @@ Tên test khớp từng case:
 | Solver timeout     | test_solver_timeout      |
 | Schedule change    | test_schedule_change     |
 
+Riêng Solver timeout chạy ``ai_engine.main`` trong tiến trình test với bộ giải chính luôn treo
+(fixture ``ai_with_hanging_solver``) để nhánh hết thời gian của AI Engine xảy ra tất định.
+
 Cùng case ở mức solver thuần: ``ai_engine/tests/test_acceptance.py``. Chạy qua
 ``scripts/test.sh``; thiếu TEST_DATABASE_URL (chạy ngoài harness) thì bị bỏ qua.
 """
@@ -484,23 +487,46 @@ def test_concurrent_booking(db_conn, real_ai):
     assert_hard_constraints(db_conn, site["cluster_id"])
 
 
-def test_solver_timeout(db_conn, real_ai, monkeypatch):
+@pytest.fixture
+def ai_with_hanging_solver(monkeypatch):
+    """AI Engine thật (``ai_engine.main``) trong tiến trình test, bộ giải chính luôn treo.
+
+    Ngân sách 1 ms với MILP thật làm case chập chờn (máy nhanh thì tiến trình con xong trước
+    hạn chót, LLF hạt giống bị cắt còn lịch rỗng). Ở đây bộ giải chính không bao giờ xong nên
+    AI Engine luôn đi đúng nhánh hết thời gian của nó: dừng tiến trình con, giải lại bằng LLF,
+    trả FALLBACK. Backend vẫn gọi qua ``ai_contract._call_ai`` (HTTP client thật), chỉ thay
+    đường truyền bằng TestClient. Trả danh sách OptimizeResponse của từng lượt.
+    """
+    from ai_engine import main as ai_main
+    from ai_engine.schemas import OptimizeResponse
+
+    monkeypatch.setattr(ai_main, "SOLVER_ENTRY", "backend.tests.hanging_solver:solve")
+    monkeypatch.setenv("AI_URL", "http://ai-engine-in-process")
+    engine = TestClient(ai_main.app)
+    results = []
+
+    def post(url, json, timeout):  # noqa: A002 - chữ ký httpx.post
+        assert url == "http://ai-engine-in-process/ai/optimize"
+        response = engine.post("/ai/optimize", json={**json, "time_budget_ms": 200})
+        results.append(OptimizeResponse.model_validate(response.json()))
+        return response
+
+    monkeypatch.setattr(ai_contract.httpx, "post", post)
+    return results
+
+
+def test_solver_timeout(db_conn, ai_with_hanging_solver):
     """Solver hết ngân sách thời gian: trả lịch LLF với status FALLBACK, không OPTIMAL giả."""
     site = add_site(db_conn)
     (alice,) = add_users(db_conn, 1)
-    call_ai = ai_contract._call_ai
-
-    def with_one_ms_budget(snapshot):
-        return call_ai({**snapshot, "time_budget_ms": 1})
-
-    monkeypatch.setattr(ai_contract, "_call_ai", with_one_ms_budget)
 
     created = book(alice, booking(alice, site["station_id"], "a"))
     worker.run_until_idle("test-worker")
 
-    _snapshot, result = real_ai[-1]
+    [result] = ai_with_hanging_solver
     assert result.status.value == "FALLBACK"
     assert result.algorithm == "LLF"
+    assert result.fallback_reason.value == "TIME_BUDGET_EXHAUSTED"
     assert fetch(
         db_conn, "SELECT status, algorithm FROM optimization_run WHERE job_id = %s", (created["job_id"],)
     ) == [("FALLBACK", "LLF")]
