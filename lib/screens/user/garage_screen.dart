@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/plates.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -381,6 +382,13 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
   bool _saving = false;
   String? _errorMessage;
 
+  /// `vehicle_model.vehicle_type` of the chosen model (CAR / MOTORBIKE), so
+  /// the plate is checked with the same rule as the backend (ticket 14).
+  String? get _vehicleType => widget.models
+      .where((model) => model['model_id'] == _selectedModelId)
+      .firstOrNull?['vehicle_type']
+      ?.toString();
+
   @override
   void initState() {
     super.initState();
@@ -420,7 +428,8 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
     try {
       await widget.onSave(
         _selectedModelId!,
-        _plateCtrl.text.trim().toUpperCase(),
+        normalizePlate(_plateCtrl.text, _vehicleType) ??
+            _plateCtrl.text.trim().toUpperCase(),
         _nickCtrl.text.trim().isEmpty ? null : _nickCtrl.text.trim(),
         _isDefault,
       );
@@ -487,18 +496,16 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
               const Gap(12),
               TextFormField(
                 controller: _plateCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Biển số xe',
-                  hintText: 'Ví dụ: 43A-123.45',
-                  prefixIcon: Icon(Icons.badge_outlined),
+                  hintText: _vehicleType == 'MOTORBIKE'
+                      ? 'Ví dụ: 43-B1 123.45'
+                      : 'Ví dụ: 43A-123.45',
+                  prefixIcon: const Icon(Icons.badge_outlined),
+                  errorMaxLines: 3,
                 ),
                 textCapitalization: TextCapitalization.characters,
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Vui lòng nhập biển số xe';
-                  }
-                  return null;
-                },
+                validator: (val) => plateError(val ?? '', _vehicleType),
               ),
               const Gap(12),
               TextFormField(

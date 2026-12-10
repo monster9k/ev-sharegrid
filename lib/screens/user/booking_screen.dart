@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -41,6 +45,37 @@ class _BookingScreenState extends State<BookingScreen> {
   String? _loadError;
   String? _submitError;
 
+  /// `detail.suggestions` of the last rejected booking (ticket 13):
+  /// `TIME_WINDOW` refills the times, `STATION` switches station.
+  List<Map<String, dynamic>> _suggestions = const [];
+
+  /// One `idempotency_key` per form payload: resending the same booking
+  /// (after a network error or a double tap) reuses it, so the server never
+  /// creates a duplicate request; a changed payload gets a new key.
+  String? _idempotencyKey;
+  String? _keyedPayload;
+
+  /// Set after `202 Accepted`: the form is replaced by the "Đang tối ưu" view
+  /// that polls `GET /jobs/{job_id}` until the schedule exists or fails.
+  int? _pendingRequestId;
+  int? _pendingJobId;
+  String? _jobStatus;
+  String? _pollNotice;
+  Timer? _pollTimer;
+  int _pollAttempt = 0;
+  Duration _pollWaited = Duration.zero;
+
+  /// Backoff 0,5 s → 1 s → 2 s → 4 s → 5 s (ticket 10 contract), stopped
+  /// after [_pollBudget] of waiting.
+  static const _pollDelays = [
+    Duration(milliseconds: 500),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 5),
+  ];
+  static const _pollBudget = Duration(minutes: 2);
+
   @override
   void initState() {
     super.initState();
@@ -48,6 +83,12 @@ class _BookingScreenState extends State<BookingScreen> {
     _departure = _arrival.add(const Duration(hours: 2));
     _applyPrefillTimes();
     _loadUserData();
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
   }
 
   /// Giữ giờ cũ nếu giờ đến chưa qua; nếu đã qua thì giữ độ dài đỗ xe cũ,
@@ -189,32 +230,193 @@ class _BookingScreenState extends State<BookingScreen> {
       );
       return;
     }
+    final userId = (profile['user_id'] as num).toInt();
+    final arrivalTime = _arrival.toIso8601String();
+    final departureTime = _departure.toIso8601String();
+    final idempotencyKey = _keyFor(
+      jsonEncode([
+        userId,
+        vehicleId,
+        stationId,
+        arrivalTime,
+        departureTime,
+        _socNow,
+        _socTarget,
+      ]),
+    );
     setState(() {
       _submitting = true;
       _submitError = null;
+      _suggestions = const [];
     });
     try {
       final result = await _api.submitBooking(
-        userId: (profile['user_id'] as num).toInt(),
+        userId: userId,
         vehicleId: vehicleId.toInt(),
         stationId: stationId.toInt(),
-        arrivalTime: _arrival.toIso8601String(),
-        departureTime: _departure.toIso8601String(),
+        arrivalTime: arrivalTime,
+        departureTime: departureTime,
         socNow: _socNow,
         socTarget: _socTarget,
-        idempotencyKey: 'booking-${DateTime.now().microsecondsSinceEpoch}',
+        idempotencyKey: idempotencyKey,
       );
-      if (mounted) context.go('/schedule', extra: result);
+      if (!mounted) return;
+      final requestId = (result['request_id'] as num?)?.toInt();
+      final jobId = (result['job_id'] as num?)?.toInt();
+      if (requestId == null || jobId == null) {
+        throw const FormatException(
+          'Máy chủ không trả request_id/job_id cho yêu cầu đặt lịch.',
+        );
+      }
+      setState(() {
+        _pendingRequestId = requestId;
+        _pendingJobId = jobId;
+        _jobStatus = result['status']?.toString();
+        _pollNotice = null;
+        _pollAttempt = 0;
+        _pollWaited = Duration.zero;
+      });
+      _schedulePoll();
     } catch (error) {
       if (!mounted) return;
-      final message = _errorMessage(error);
-      setState(() => _submitError = message);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      setState(() {
+        _submitError = _errorMessage(error);
+        _suggestions = error is ApiException ? error.suggestions : const [];
+      });
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  void _applyTimeWindow(Map<String, dynamic> suggestion) {
+    final arrival = DateTime.tryParse(
+      suggestion['arrival_time']?.toString() ?? '',
+    );
+    final departure = DateTime.tryParse(
+      suggestion['departure_time']?.toString() ?? '',
+    );
+    if (arrival == null || departure == null) return;
+    setState(() {
+      _arrival = arrival.toUtc();
+      _departure = departure.toUtc();
+      _submitError = null;
+      _suggestions = const [];
+    });
+    final stationId = (suggestion['station_id'] as num?)?.toInt();
+    if (stationId != null && stationId != _station?['station_id']) {
+      _applyStation(suggestion);
+    }
+  }
+
+  void _applyStation(Map<String, dynamic> suggestion) {
+    final stationId = (suggestion['station_id'] as num?)?.toInt();
+    if (stationId == null) return;
+    setState(() {
+      if (!_stations.any((row) => row['station_id'] == stationId)) {
+        _stations = [
+          ..._stations,
+          {
+            'station_id': stationId,
+            'cluster_id': suggestion['cluster_id'],
+            'name': suggestion['name'],
+            'address': suggestion['address'],
+          },
+        ];
+      }
+      _submitError = null;
+      _suggestions = const [];
+    });
+    _selectStation(stationId);
+  }
+
+  void _schedulePoll() {
+    if (_pollWaited >= _pollBudget) {
+      _stopPolling(
+        'Máy chủ vẫn đang xếp lịch cho yêu cầu #$_pendingRequestId. '
+        'Bấm gửi lại để theo dõi tiếp (không tạo yêu cầu mới) '
+        'hoặc xem ở mục Phiên sạc.',
+      );
+      return;
+    }
+    final delay = _pollDelays[min(_pollAttempt, _pollDelays.length - 1)];
+    _pollAttempt++;
+    _pollWaited += delay;
+    _pollTimer = Timer(delay, _poll);
+  }
+
+  Future<void> _poll() async {
+    final jobId = _pendingJobId;
+    if (jobId == null) return;
+    try {
+      final job = await _api.getJob(jobId);
+      if (!mounted || _pendingJobId != jobId) return;
+      final status = job['status']?.toString();
+      final error = job['error'];
+      final errorMessage = error is Map ? error['message']?.toString() : null;
+      if (status == 'COMPLETED') {
+        final requestId =
+            (job['request_id'] as num?)?.toInt() ?? _pendingRequestId;
+        _pollTimer?.cancel();
+        context.go(
+          '/schedule',
+          extra: {'request_id': requestId, 'job_id': jobId},
+        );
+        return;
+      }
+      if (status == 'FAILED' && job['retry_at'] == null) {
+        _stopPolling(
+          '${errorMessage ?? 'Bộ lập lịch không xếp được lịch.'} '
+          'Yêu cầu #$_pendingRequestId vẫn chờ xếp lịch.',
+        );
+        return;
+      }
+      final retryAt = DateTime.tryParse(job['retry_at']?.toString() ?? '');
+      setState(() {
+        _jobStatus = status;
+        _pollNotice = status == 'FAILED'
+            ? '${errorMessage ?? 'Bộ lập lịch tạm lỗi.'}'
+                  '${retryAt == null ? '' : ' Máy chủ sẽ thử lại lúc ${formatVietnamTime(retryAt)}.'}'
+            : null;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || _pendingJobId != jobId) return;
+      if (error.statusCode == 404 || error.statusCode == 403) {
+        _stopPolling(_errorMessage(error));
+        return;
+      }
+      setState(
+        () => _pollNotice =
+            'Chưa đọc được trạng thái, đang thử lại… (${_errorMessage(error)})',
+      );
+    } catch (_) {
+      if (!mounted || _pendingJobId != jobId) return;
+      setState(() => _pollNotice = 'Mất kết nối tới máy chủ, đang thử lại…');
+    }
+    if (mounted && _pendingJobId == jobId) _schedulePoll();
+  }
+
+  void _stopPolling(String message) {
+    _pollTimer?.cancel();
+    setState(() {
+      _pendingRequestId = null;
+      _pendingJobId = null;
+      _jobStatus = null;
+      _pollNotice = null;
+      _submitError = message;
+    });
+  }
+
+  String _keyFor(String payload) {
+    if (_idempotencyKey == null || _keyedPayload != payload) {
+      final random = Random.secure();
+      final nonce = List.generate(
+        4,
+        (_) => random.nextInt(1 << 32).toRadixString(16).padLeft(8, '0'),
+      ).join();
+      _idempotencyKey = 'booking-$nonce';
+      _keyedPayload = payload;
+    }
+    return _idempotencyKey!;
   }
 
   DateTime _horizonStart() {
@@ -240,9 +442,13 @@ class _BookingScreenState extends State<BookingScreen> {
     return null;
   }
 
-  String _errorMessage(Object error) => error is ApiException
-      ? error.userMessage
-      : 'Không thể kết nối máy chủ: $error';
+  /// Errors in the shared contract carry a Vietnamese `message` meant for
+  /// the user as-is; older string details keep the HTTP status suffix.
+  String _errorMessage(Object error) => switch (error) {
+    ApiException(code: _?) => error.message,
+    ApiException() => error.userMessage,
+    _ => 'Không thể kết nối máy chủ: $error',
+  };
 
   String get _connector => _vehicle?['connector_type']?.toString() ?? '';
   double get _batteryKwh => (_vehicle?['battery_kwh'] as num?)?.toDouble() ?? 0;
@@ -319,8 +525,78 @@ class _BookingScreenState extends State<BookingScreen> {
     });
   }
 
+  Widget _buildOptimizing() {
+    final status = switch (_jobStatus) {
+      'RUNNING' =>
+        'Bộ lập lịch đang xếp cổng, khung 15 phút và công suất cho toàn cụm.',
+      'FAILED' => 'Lượt tối ưu vừa lỗi, máy chủ sẽ tự thử lại.',
+      _ => 'Yêu cầu đã vào hàng đợi của cụm, chờ bộ lập lịch.',
+    };
+    return UserScaffold(
+      showSimulationTag: false,
+      gap: 14,
+      actionBar: GlassActionBar(
+        children: [
+          Expanded(
+            child: AppButton(
+              label: 'Đang tối ưu…',
+              icon: AppIcons.ai,
+              radius: 999,
+              height: 54,
+              kind: AppButtonKind.outline,
+            ),
+          ),
+        ],
+      ),
+      children: [
+        const MobileHeader(title: 'Đặt lịch sạc'),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const IconBox(AppIcons.ai, size: 48),
+                  const Gap(12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const BoldText('Đang tối ưu lịch'),
+                        MutedText(
+                          'Yêu cầu #$_pendingRequestId · lượt tối ưu #$_pendingJobId',
+                          size: 12,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const Gap(14),
+              const LinearProgressIndicator(minHeight: 3),
+              const Gap(12),
+              Text(status, style: AppFonts.body(size: 13)),
+              if (_pollNotice != null) ...[
+                const Gap(8),
+                MutedText(_pollNotice!, size: 12, color: AppColors.red),
+              ],
+              const Gap(8),
+              MutedText(
+                'Lịch được xếp chung với các yêu cầu đang hoạt động trong cụm; '
+                'màn kết quả mở khi máy chủ có lịch.',
+                size: 12,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_pendingJobId != null) return _buildOptimizing();
     final userIsSignedIn = _api.currentUser != null;
     final connectorOk = _compatible.isNotEmpty;
     final socOk = _vehicle != null && _socNow < _socTarget && _socTarget <= 100;
@@ -381,18 +657,7 @@ class _BookingScreenState extends State<BookingScreen> {
         ),
         if (_loadingData || _loadingStation || _submitting)
           const LinearProgressIndicator(minHeight: 3),
-        if (_loadError != null || _submitError != null)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.redBg,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              _submitError ?? _loadError!,
-              style: AppFonts.body(size: 13, color: AppColors.red),
-            ),
-          ),
+        if (_loadError != null) _ErrorBox(_loadError!),
         AppCard(
           padding: const EdgeInsets.all(12),
           child: Row(
@@ -577,22 +842,120 @@ class _BookingScreenState extends State<BookingScreen> {
                   : 'cần pin hiện tại < pin mục tiêu ≤ 100% và giờ lấy xe sau giờ đến.',
             ),
             _Check(
-              ok: _vehicle != null,
-              title: 'Không trùng lịch',
-              body: 'Máy chủ sẽ kiểm tra lịch trùng của xe khi nhận yêu cầu.',
-            ),
-            _Check(
               ok: allOk,
               title: 'Đưa vào hàng đợi',
               body: allOk
                   ? 'Yêu cầu sẽ được gửi tới máy chủ để xếp cùng các yêu cầu đang hoạt động.'
                   : 'Đăng nhập, chọn xe/trạm hợp lệ và sửa các mục chưa đạt.',
             ),
+            MutedText(
+              'Lịch trùng của xe, giờ mở cửa và độ dài phiên do máy chủ kiểm khi nhận yêu cầu.',
+              size: 12,
+            ),
           ],
         ),
+        if (_submitError != null) _ErrorBox(_submitError!),
+        if (_suggestions.isNotEmpty)
+          _Suggestions(
+            suggestions: _suggestions,
+            onTimeWindow: _applyTimeWindow,
+            onStation: _applyStation,
+          ),
       ],
     );
   }
+}
+
+class _Suggestions extends StatelessWidget {
+  const _Suggestions({
+    required this.suggestions,
+    required this.onTimeWindow,
+    required this.onStation,
+  });
+  final List<Map<String, dynamic>> suggestions;
+  final ValueChanged<Map<String, dynamic>> onTimeWindow;
+  final ValueChanged<Map<String, dynamic>> onStation;
+
+  String _window(Map<String, dynamic> suggestion) {
+    final arrival = DateTime.tryParse(
+      suggestion['arrival_time']?.toString() ?? '',
+    );
+    final departure = DateTime.tryParse(
+      suggestion['departure_time']?.toString() ?? '',
+    );
+    if (arrival == null || departure == null) return '';
+    return '${formatChargingDate(vietnamWallTime(arrival))} '
+        '${formatVietnamTime(arrival)}–${formatVietnamTime(departure)}';
+  }
+
+  String _station(Map<String, dynamic> suggestion) {
+    final distance = (suggestion['distance_km'] as num?)?.toDouble();
+    final ports = (suggestion['compatible_ports'] as num?)?.toInt();
+    return [
+      suggestion['name']?.toString() ?? 'Trạm #${suggestion['station_id']}',
+      if (distance != null) '${vnDec(distance, 1)} km',
+      if (ports != null) '$ports cổng ${suggestion['connector_type'] ?? ''}',
+    ].join(' · ').trim();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final windows = suggestions.where((s) => s['type'] == 'TIME_WINDOW');
+    final stations = suggestions.where((s) => s['type'] == 'STATION');
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const BoldText('Gợi ý từ máy chủ', size: 14),
+          for (final window in windows) ...[
+            const Gap(10),
+            AppButton(
+              label: 'Dùng khung giờ ${_window(window)}',
+              icon: AppIcons.clock,
+              kind: AppButtonKind.outline,
+              height: 44,
+              radius: 999,
+              fontSize: 13,
+              onPressed: () => onTimeWindow(window),
+            ),
+          ],
+          if (stations.isNotEmpty) ...[
+            const Gap(10),
+            MutedText('Trạm khác phù hợp (giữ nguyên giờ):', size: 12),
+            const Gap(6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final station in stations)
+                  ActionChip(
+                    avatar: const Icon(AppIcons.station, size: 16),
+                    label: Text(_station(station)),
+                    onPressed: () => onStation(station),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorBox extends StatelessWidget {
+  const _ErrorBox(this.message);
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.redBg,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Text(message, style: AppFonts.body(size: 13, color: AppColors.red)),
+  );
 }
 
 class _Section extends StatelessWidget {
