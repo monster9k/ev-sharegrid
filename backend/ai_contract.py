@@ -124,20 +124,44 @@ def _time_interval(day: date, start: time | str, end: time | str, tz: Any) -> tu
     return interval_start, interval_end
 
 
-def _station_interval(station: Mapping[str, Any], start: datetime, end: datetime) -> tuple[datetime, datetime]:
+def station_open_windows(
+    station: Mapping[str, Any], start: datetime, end: datetime
+) -> list[tuple[datetime, datetime]]:
+    """Every opening window of a station that overlaps ``[start, end)``, clipped to it.
+
+    Daily hours recur, so a horizon longer than one window can hold several windows
+    (and a window crossing midnight may have opened the day before ``start``).
+    """
     if station["is_24h"]:
-        return start, end
-    opening, closing = _time_interval(
-        start.date(), station["open_time"], station["close_time"], start.tzinfo
-    )
-    while closing <= start:
-        opening += timedelta(days=1)
-        closing += timedelta(days=1)
-    if end > closing:
-        raise ValueError(
-            f"Station {station['station_id']} is not 24h and the AI snapshot schema cannot represent recurring opening hours across this horizon"
-        )
-    return opening, closing
+        return [(start, end)]
+    windows = []
+    day = start.date() - timedelta(days=1)
+    while True:
+        opening, closing = _time_interval(day, station["open_time"], station["close_time"], start.tzinfo)
+        if opening >= end:
+            return windows
+        if closing > start:
+            windows.append((max(opening, start), min(closing, end)))
+        day += timedelta(days=1)
+
+
+def _station_interval(station: Mapping[str, Any], start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    """The single window the AI snapshot can carry: the one open now or opening next.
+
+    The AI contract has one ``open_time``/``close_time`` per station, so later windows
+    inside the horizon are dropped (requests there get shortfall until the contract
+    supports several windows). A station with no window in the horizon gets its next
+    one, which the solver clips to an empty range.
+    """
+    windows = station_open_windows(station, start, end)
+    if windows:
+        return windows[0]
+    day = end.date()
+    while True:
+        opening, closing = _time_interval(day, station["open_time"], station["close_time"], start.tzinfo)
+        if opening >= end:
+            return opening, closing
+        day += timedelta(days=1)
 
 
 def build_cluster_snapshot(

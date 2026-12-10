@@ -16,7 +16,9 @@ from pydantic import BaseModel, Field, field_validator
 from ai_engine.schemas import (
     Algorithm, BenchmarkRequest, BenchmarkResponse, ForecastModel, ForecastRequest, ForecastResponse,
 )
-from backend.ai_contract import AI_TIMEOUT_SECONDS, AIUpstreamError, trigger_cluster_reoptimize
+from backend.ai_contract import (
+    AI_TIMEOUT_SECONDS, AIUpstreamError, build_cluster_snapshot, trigger_cluster_reoptimize,
+)
 from backend import tariff_book
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
@@ -165,6 +167,79 @@ def update_cluster_grid_limit(
     return result
 
 
+def _dry_run_cluster_snapshot(cursor, cluster_id: int, station_id: int) -> None:
+    """Dựng thử snapshot AI của cụm (đã thấy trạm vừa ACTIVE) trong cùng transaction.
+
+    Lỗi → 409 và transaction rollback, nên trạm giữ PENDING và các thao tác khác
+    trong cụm không bị một trạm cấu hình hỏng làm sập.
+    """
+    try:
+        build_cluster_snapshot(cursor, cluster_id, 0)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "STATION_SNAPSHOT_INVALID",
+                "message": "Không thể duyệt trạm: dữ liệu cụm sau khi thêm trạm không lập lịch được. "
+                           f"Chi tiết: {exc}",
+                "details": {"station_id": station_id, "cluster_id": cluster_id, "reason": str(exc)},
+                "suggestions": [
+                    "Kiểm tra biểu giá của cụm phủ kín 24 giờ tới",
+                    "Kiểm tra giờ mở cửa, đầu nối và công suất cổng của trạm",
+                ],
+            },
+        ) from exc
+
+
+WITHDRAWN_REQUEST_STATUSES = ("PENDING", "SCHEDULED", "CONFIRMED")
+
+
+def _fail_requests_of_withdrawn_station(cursor, station_id: int, station_name: str | None) -> list[int]:
+    """Trạm bị hủy duyệt không còn trong snapshot: request đặt ở đó không thể xếp lại.
+
+    Đánh dấu FAILED, ngừng các slot chưa chạy xong và gửi mỗi chủ request một thông báo
+    nêu lý do, trong cùng transaction với việc hủy duyệt (không mất lịch âm thầm).
+    Request CHARGING không đổi ở đây.
+    """
+    cursor.execute(
+        """
+        UPDATE charging_request SET status = 'FAILED'
+        WHERE station_id = %s AND status = ANY(%s)
+        RETURNING request_id, user_id
+        """,
+        (station_id, list(WITHDRAWN_REQUEST_STATUSES)),
+    )
+    rows = sorted(cursor.fetchall(), key=lambda row: row["request_id"])
+    if not rows:
+        return []
+    request_ids = [int(row["request_id"]) for row in rows]
+    cursor.execute(
+        """
+        UPDATE schedule SET is_active = FALSE
+        WHERE request_id = ANY(%s) AND is_active
+          AND slot_start + INTERVAL '15 minutes' > CURRENT_TIMESTAMP
+        """,
+        (request_ids,),
+    )
+    name = station_name or f"#{station_id}"
+    for row in rows:
+        cursor.execute(
+            """
+            INSERT INTO notification (user_id, request_id, type, title, body)
+            VALUES (%s, %s, 'STATION_UNAVAILABLE', %s, %s)
+            """,
+            (
+                row["user_id"],
+                row["request_id"],
+                "Trạm sạc tạm ngừng – lịch đã bị hủy",
+                f"Trạm {name} vừa bị quản trị viên hủy duyệt nên tạm ngừng nhận xe. "
+                f"Yêu cầu sạc #{row['request_id']} không còn được xếp lịch; "
+                "vui lòng đặt lại ở trạm khác.",
+            ),
+        )
+    return request_ids
+
+
 @router.patch("/stations/{station_id}/verify")
 def verify_station(
     station_id: int,
@@ -176,11 +251,12 @@ def verify_station(
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
     cluster_id = None
+    affected: list[int] = []
     try:
         with connection:
             with dict_cursor(connection) as cursor:
                 cursor.execute(
-                    "SELECT station_id, cluster_id, lat, lng FROM charging_station WHERE station_id = %s FOR UPDATE",
+                    "SELECT station_id, cluster_id, lat, lng, name FROM charging_station WHERE station_id = %s FOR UPDATE",
                     (station_id,),
                 )
                 station = cursor.fetchone()
@@ -195,6 +271,10 @@ def verify_station(
                 row = cursor.fetchone()
                 cluster_id = int(station["cluster_id"])
                 status = row["status"]
+                if body.verified:
+                    _dry_run_cluster_snapshot(cursor, cluster_id, station_id)
+                else:
+                    affected = _fail_requests_of_withdrawn_station(cursor, station_id, station["name"])
     except HTTPException:
         raise
     except Exception as exc:
@@ -205,7 +285,13 @@ def verify_station(
         run = trigger_cluster_reoptimize(cluster_id, trigger_type="STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED")
     except AIUpstreamError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return {"station_id": station_id, "verified": body.verified, "status": status, "optimization_status": run.status.value}
+    return {
+        "station_id": station_id,
+        "verified": body.verified,
+        "status": status,
+        "affected_request_ids": affected,
+        "optimization_status": run.status.value,
+    }
 
 
 @router.put("/clusters/{cluster_id}/tariffs")
