@@ -18,7 +18,7 @@ from ai_engine.schemas import (
 )
 from backend.ai_contract import AI_TIMEOUT_SECONDS, build_cluster_snapshot
 from backend.jobs import enqueue_optimization, queued_fields
-from backend import tariff_book
+from backend import sessions, tariff_book
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor
 
@@ -247,6 +247,7 @@ def verify_station(
         raise HTTPException(status_code=503, detail="Admin database is unavailable") from exc
     cluster_id = None
     affected: list[int] = []
+    stopped: list[int] = []
     try:
         with connection:
             with dict_cursor(connection) as cursor:
@@ -270,6 +271,7 @@ def verify_station(
                     _dry_run_cluster_snapshot(cursor, cluster_id, station_id)
                 else:
                     affected = _fail_requests_of_withdrawn_station(cursor, station_id, station["name"])
+                    stopped = sessions.stop_sessions_at_station(cursor, station_id)
                 job_id = enqueue_optimization(
                     cursor, cluster_id, "STATION_VERIFIED" if body.verified else "STATION_UNVERIFIED",
                 )
@@ -284,6 +286,7 @@ def verify_station(
         "verified": body.verified,
         "status": status,
         "affected_request_ids": affected,
+        "stopped_request_ids": stopped,
         **queued_fields(job_id),
     }
 

@@ -20,6 +20,7 @@ from backend.routes.jobs import router as jobs_router
 from backend.routes.notifications import router as notifications_router
 from backend.routes.request_actions import router as request_actions_router
 from backend.routes.requests import router as requests_router
+from backend.routes.sessions import router as sessions_router
 from backend.routes.vehicles import router as vehicles_router
 
 
@@ -54,6 +55,7 @@ app.add_middleware(
 
 app.include_router(requests_router)
 app.include_router(request_actions_router)
+app.include_router(sessions_router)
 app.include_router(jobs_router)
 app.include_router(auth_router)
 app.include_router(host_router)
