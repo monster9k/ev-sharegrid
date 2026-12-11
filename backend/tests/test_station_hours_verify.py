@@ -42,26 +42,27 @@ def set_hours(cursor, station_id, opens, closes, *, status=None):
         )
 
 
+def _at(day, hour, minute=0):
+    return datetime(2026, 12, day, hour, minute, tzinfo=TZ)
+
+
 @pytest.mark.parametrize(
-    ("opens", "closes", "snapshot_at", "expected_open", "expected_close"),
+    ("opens", "closes", "snapshot_at", "expected_windows"),
     [
-        # Đang mở: cửa sổ bắt đầu ở mốc slot của snapshot, đóng 22:00 cùng ngày.
-        ("06:00", "22:00", datetime(2026, 12, 10, 10, 7, tzinfo=TZ),
-         datetime(2026, 12, 10, 10, 0, tzinfo=TZ), datetime(2026, 12, 10, 22, 0, tzinfo=TZ)),
-        # Đã đóng: lấy cửa sổ mở cửa kế tiếp (sáng hôm sau).
-        ("06:00", "22:00", datetime(2026, 12, 10, 23, 0, tzinfo=TZ),
-         datetime(2026, 12, 11, 6, 0, tzinfo=TZ), datetime(2026, 12, 11, 22, 0, tzinfo=TZ)),
-        # Chưa mở: cửa sổ sáng nay.
-        ("06:00", "22:00", datetime(2026, 12, 10, 4, 30, tzinfo=TZ),
-         datetime(2026, 12, 10, 6, 0, tzinfo=TZ), datetime(2026, 12, 10, 22, 0, tzinfo=TZ)),
-        # Cửa sổ qua đêm đang mở từ hôm qua.
-        ("18:00", "02:00", datetime(2026, 12, 10, 1, 0, tzinfo=TZ),
-         datetime(2026, 12, 10, 1, 0, tzinfo=TZ), datetime(2026, 12, 10, 2, 0, tzinfo=TZ)),
+        # Đang mở: từ mốc slot của snapshot tới 22:00, rồi 06:00 sáng mai tới hết horizon 24 h.
+        ("06:00", "22:00", _at(10, 10, 7), [(_at(10, 10), _at(10, 22)), (_at(11, 6), _at(11, 10))]),
+        # Đã đóng: chỉ còn khung mở cửa sáng hôm sau trong horizon.
+        ("06:00", "22:00", _at(10, 23), [(_at(11, 6), _at(11, 22))]),
+        # Chưa mở: khung sáng nay.
+        ("06:00", "22:00", _at(10, 4, 30), [(_at(10, 6), _at(10, 22))]),
+        # Khung qua đêm đang mở từ hôm qua, rồi khung 18:00 tối nay cắt ở hết horizon.
+        ("18:00", "02:00", _at(10, 1), [(_at(10, 1), _at(10, 2)), (_at(10, 18), _at(11, 1))]),
     ],
 )
-def test_snapshot_cuts_a_non_24h_station_to_its_nearest_opening_window(
-    db_conn, opens, closes, snapshot_at, expected_open, expected_close
+def test_snapshot_sends_every_opening_window_of_a_non_24h_station_in_the_horizon(
+    db_conn, opens, closes, snapshot_at, expected_windows
 ):
+    """Giờ mở cửa lặp hằng ngày (EV-N01): một khung → open_time/close_time, nhiều khung → open_intervals."""
     from backend.ai_contract import build_cluster_snapshot
 
     with db_conn.cursor() as cursor:
@@ -73,8 +74,12 @@ def test_snapshot_cuts_a_non_24h_station_to_its_nearest_opening_window(
     db_conn.rollback()
 
     station = snapshot["stations"][0]
-    assert datetime.fromisoformat(station["open_time"]) == expected_open
-    assert datetime.fromisoformat(station["close_time"]) == expected_close
+    if station.get("open_intervals") is not None:
+        assert station.get("open_time") is None and station.get("close_time") is None
+        windows = [(item["start_time"], item["end_time"]) for item in station["open_intervals"]]
+    else:
+        windows = [(station["open_time"], station["close_time"])]
+    assert [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in windows] == expected_windows
 
 
 @pytest.fixture
