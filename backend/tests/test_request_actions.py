@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
+from backend.clock import VN_TZ
 from backend.main import app
 from backend.routes import request_actions
 
@@ -58,8 +59,8 @@ class ActionCursor:
             self.one = {"port_id": 42}
         elif "RETURNING session_id" in normalized:
             self.one = (501,)
-        elif "RETURNING cr.committed_kwh, cr.commit_until" in normalized:
-            self.one = {"committed_kwh": 0, "commit_until": self.departure_time - timedelta(minutes=15)}
+        elif "RETURNING committed_kwh, commit_until" in normalized:
+            self.one = {"committed_kwh": 8.5, "commit_until": self.departure_time}
         elif normalized.startswith("UPDATE "):
             self.one = None
         else:
@@ -113,11 +114,17 @@ def test_confirm_checks_owner_and_status(monkeypatch):
     response = client.post("/api/v1/requests/31/confirm")
 
     assert response.status_code == 200
-    assert response.json()["request_id"] == 31
-    assert response.json()["status"] == "CONFIRMED"
-    assert response.json()["committed_kwh"] == 0.0
+    assert response.json() == {
+        "request_id": 31,
+        "status": "CONFIRMED",
+        "committed_kwh": 8.5,
+        "commit_until": connection.fake_cursor.departure_time.astimezone(VN_TZ).isoformat(),
+    }
     assert connection.fake_cursor.executed[0][1] == (31, 3)
-    assert any("SET status = 'CONFIRMED'" in sql for sql, _ in connection.fake_cursor.executed)
+    confirm_sql = [sql for sql, _ in connection.fake_cursor.executed if "status = 'CONFIRMED'" in sql]
+    assert confirm_sql and "committed_kwh" in confirm_sql[0] and "commit_until" in confirm_sql[0]
+    # Cam kết = phần lịch hiện tại cấp được, giữ nguyên khi xác nhận lại.
+    assert "energy_needed_kwh - COALESCE(shortfall_kwh, 0)" in confirm_sql[0]
     assert connection.closed
 
 

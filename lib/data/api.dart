@@ -215,6 +215,7 @@ class ApiClient extends ChangeNotifier {
     required double socNow,
     required double socTarget,
     required String idempotencyKey,
+    bool hourlyRounding = false,
   }) async {
     final token = _accessToken;
     final result = await postJson(
@@ -228,6 +229,7 @@ class ApiClient extends ChangeNotifier {
         'soc_now': socNow,
         'soc_target': socTarget,
         'idempotency_key': idempotencyKey,
+        'hourly_rounding': hourlyRounding,
       },
     );
     if (token != null && token == _accessToken) {
@@ -491,6 +493,12 @@ class ApiClient extends ChangeNotifier {
         '/api/v1/admin/forecast',
         body: {'cluster_id': clusterId, 'horizon_hours': 24, 'model': model},
       ).timeout(const Duration(seconds: 20));
+
+  /// Huấn luyện lại Hourly Mean + Random Forest + XGBoost cho một cụm.
+  Future<Map<String, dynamic>> trainForecast(int clusterId) => postJson(
+    '/api/v1/admin/forecast/train',
+    body: {'cluster_id': clusterId},
+  ).timeout(const Duration(seconds: 130));
 
   /// `GET /stations`: ACTIVE + verified stations, optionally limited to a
   /// connector (`CCS2`, `Type2`, `CHAdeMO`, `AC_HOME`), a vehicle type
@@ -849,6 +857,7 @@ Future<Map<String, dynamic>> submitBooking({
   required double socNow,
   required double socTarget,
   required String idempotencyKey,
+  bool hourlyRounding = false,
 }) => apiClient.submitBooking(
   userId: userId,
   vehicleId: vehicleId,
@@ -858,4 +867,5 @@ Future<Map<String, dynamic>> submitBooking({
   socNow: socNow,
   socTarget: socTarget,
   idempotencyKey: idempotencyKey,
+  hourlyRounding: hourlyRounding,
 );

@@ -2,16 +2,16 @@
 
 EV ShareGrid là nguyên mẫu điều phối sạc xe điện tại Đà Nẵng cho Smart Campus 2026 – ISSCEI. Hệ thống xếp lịch sạc theo cửa sổ đỗ xe, công suất cổng, trần công suất cụm và biểu giá.
 
-Trong chủ đề WEFE, dự án tập trung vào năng lượng và giao thông thông minh. Việc điều phối giờ sạc giúp đánh giá khả năng giảm đỉnh tải và tận dụng khung giờ giá thấp hơn trên hạ tầng hiện có.
+Lĩnh vực dự thi là **b) Năng lượng xanh & Giao thông thông minh**. Việc điều phối giờ sạc giúp đánh giá khả năng giảm đỉnh tải và tận dụng khung giờ giá thấp hơn trên hạ tầng hiện có. Ràng buộc công suất chỉ gồm trần cố định của trạm và cụm. Điện mặt trời, tải thiết yếu và thời tiết nằm ngoài phạm vi.
 
 ## Trạng thái tích hợp
 
 | Thành phần | Trạng thái hiện tại |
 |---|---|
-| Flutter | Mọi màn USER, HOST, ADMIN đều gọi API; không còn file dữ liệu mẫu trong `lib/`. Phần mô phỏng, ước tính và chưa làm được liệt kê ở mục [Tính năng thật và mô phỏng](#tính-năng-thật-và-mô-phỏng). |
-| Backend FastAPI | JWT và phân quyền USER/HOST/ADMIN. `POST /api/v1/requests` ghi request, `outbox_event` và job tối ưu của cụm trong cùng một transaction, rồi trả **202** `{request_id, job_id, status: "QUEUED"}`. App poll `GET /api/v1/jobs/{job_id}` tới khi job `COMPLETED`, sau đó đọc lịch ở `GET /api/v1/requests/{id}/schedule`. Gửi lại cùng `idempotency_key` và cùng nội dung trả lại đúng phản hồi đầu. Cùng khóa nhưng nội dung khác trả 422 `IDEMPOTENCY_KEY_REUSED`. Khung sạc vượt cửa sổ tối ưu 24 giờ trả 422. Lỗi nghiệp vụ mới có dạng `{"detail": {"code", "message", "details", "suggestions"}}`. CORS mặc định cho hai domain Firebase của dự án, localhost và 127.0.0.1. Dùng `CORS_ORIGINS` cho domain riêng và `CORS_ORIGIN_REGEX` cho mẫu origin bổ sung. |
+| Flutter | Mọi màn USER, HOST, ADMIN đều gọi API; không còn file dữ liệu mẫu trong `lib/`. Màn dự báo của ADMIN đọc dự báo đã lưu, có nút huấn luyện lại, hiện MAE/RMSE và nhãn REAL/SIMULATED. Phần mô phỏng, ước tính và chưa làm được liệt kê ở mục [Tính năng thật và mô phỏng](#tính-năng-thật-và-mô-phỏng). |
+| Backend FastAPI | JWT và phân quyền USER/HOST/ADMIN. `POST /api/v1/requests` ghi request, `outbox_event` và job tối ưu của cụm trong cùng một transaction, rồi trả **202** `{request_id, job_id, status: "QUEUED", feasibility}`. App poll `GET /api/v1/jobs/{job_id}` tới khi job `COMPLETED`, sau đó đọc lịch ở `GET /api/v1/requests/{id}/schedule`. Gửi lại cùng `idempotency_key` và cùng nội dung trả lại đúng phản hồi đầu. Cùng khóa nhưng nội dung khác trả 422 `IDEMPOTENCY_KEY_REUSED`. Khung sạc vượt cửa sổ tối ưu 24 giờ trả 422. Lỗi nghiệp vụ mới có dạng `{"detail": {"code", "message", "details", "suggestions"}}`. CORS mặc định cho hai domain Firebase của dự án, localhost và 127.0.0.1. Dùng `CORS_ORIGINS` cho domain riêng và `CORS_ORIGIN_REGEX` cho mẫu origin bổ sung. |
 | Worker | Service `worker` (`python -m backend.worker`) dùng bảng `optimization_job` làm hàng đợi, không dùng Kafka. Worker nhận job bằng `FOR UPDATE SKIP LOCKED` với lease và fencing token, gọi AI Engine rồi commit lịch version mới. Event lỗi được thử lại theo backoff. Mỗi phút worker chạy bảo trì: simulator ghi kWh ước tính của phiên đang mở (`is_simulated`), rồi đóng request DONE, NO_SHOW hoặc hết hạn. Mỗi slot 15 phút worker xếp một job `PERIODIC` cho cụm còn request hoạt động. |
-| AI Engine FastAPI | Worker gửi snapshot cụm qua `/ai/optimize`. Solver dùng OR-Tools SCIP cho biến nguyên, GLOP cho bài toán đủ điều kiện tuyến tính. Khi vượt 250 request/cụm (`DECOMPOSE_THRESHOLD`) hoặc hết ngân sách, solver chuyển sang LLF với trạng thái `FALLBACK`. [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) trả `MILP_MPC / OPTIMAL`, chi phí 5.500 đ, thiếu điện 0 kWh. Master LP + Station workers (CLAUDE.md §6.3) chưa có code. |
+| AI Engine FastAPI | Worker gửi snapshot cụm qua `/ai/optimize`, chạy trong pool tiến trình nạp sẵn OR-Tools. Đường mặc định: `LP_MPC` cố định cổng theo LLF rồi giải công suất (GLOP, hoặc SCIP khi cần khối sạc liền). Cụm trên 250 request dùng `MASTER_LP`: chia trần cụm thành ngân sách từng trạm, giải các trạm song song. LLF xét giá điện là nghiệm khởi đầu và đường dự phòng. Danh mục thuật toán: `MILP_MPC`, `LP_MPC`, `MASTER_LP`, `LLF`, `FCFS`, `EDF`, `EQUAL_SHARE`, `ASAP`. `solve_ms` là thời gian thực, `stage_ms` tách từng giai đoạn. Khi đặt lịch, backend gọi `/ai/feasibility` (chờ tối đa 3 giây, lỗi thì bỏ qua) để ước lượng phần xe mới nhận được từ công suất dư và 2–3 phương án khác; request CONFIRMED mang `committed_kwh` để solver ưu tiên giữ cam kết. Dự báo lượt check-in qua `/ai/forecast` và `/ai/forecast/train` (Hourly Mean, Random Forest, XGBoost; MAE/RMSE). [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) trả `MILP_MPC / OPTIMAL`, chi phí 5.500 đ, thiếu điện 0 kWh. |
 | PostgreSQL/PostGIS | [Schema](database/schema_19_tables.sql) gồm 20 bảng: 19 bảng gốc và `audit_log`. Runner migration tạo thêm bảng hạ tầng `schema_migrations`. Thông báo mới phát `pg_notify` để đẩy qua SSE `GET /api/v1/notifications/stream`. |
 | Admin Benchmark | `GET /api/v1/admin/benchmark` đọc bảng `benchmark_result`. `POST /api/v1/admin/benchmark/run` chạy kịch bản có `runnable = true` rồi lưu kết quả thật của AI kèm `code_version` và nhãn mô phỏng. Khi bảng còn rỗng, backend trả [báo cáo benchmark](ai_engine/benchmark_real.json) (mount chỉ đọc) với `source = benchmark_real.json`. |
 
@@ -112,6 +112,8 @@ Chạy tay sau khi build lại image: `docker compose run --rm catalog-seed pyth
 
 Thêm migration mới: sửa `schema_19_tables.sql` cho DB mới và thêm file kế tiếp trong `database/migrations/`. File không chứa `BEGIN`/`COMMIT` (runner bọc cả lượt trong một transaction) và phải chạy được trên DB đã có sẵn thay đổi (`IF NOT EXISTS`…). Harness test áp migration vào DB mẫu trước khi clone cho từng test.
 
+Từ EV-N06, volume cũ cũng cần [migration 003](database/migrations/003_booking_guarantee.sql): thêm `committed_kwh`, `commit_until`, `hourly_rounding` vào `charging_request` và trigger xóa cam kết khi sửa giờ/SOC. Thiếu migration này thì đặt lịch và tối ưu cụm báo lỗi cột không tồn tại. Runner ở trên tự áp file này như mọi migration khác; chạy lại được nhiều lần.
+
 ### Cập nhật biểu giá trên volume PostgreSQL cũ
 
 Schema mới được nạp tự động khi tạo DB trống. Với volume đã có dữ liệu, chạy đoạn SQL sau trong DB `ev_sharegrid` trước khi seed lại.
@@ -136,6 +138,8 @@ docker compose run --rm --no-deps catalog-seed python scripts/import_catalog.py 
 
 ## Benchmark thực đo
 
+> **Lưu ý (10/12/2026).** Các bảng trong mục này và mục WEFE đo **phiên bản trước EV-N04/EV-N05** (20/11/2026). Phiên bản đó chưa có LLF xét giá, chưa có `LP_MPC` cố định cổng và `MASTER_LP`, và cụm trên 250 request phải rơi về LLF. Benchmark chính thức mới (EV-N07) **đang chờ dữ liệu cổng mới**: catalog hiện chỉ có 97 cổng cho 15 trạm `ACTIVE` (niêm yết 298) và mọi trạm bị giả định mở 24 giờ. Nhóm đang thu thập lại dữ liệu cổng và giờ mở cửa. Số đo chẩn đoán của EV-N04/EV-N05 trên catalog hiện tại nằm trong [README AI Engine](ai_engine/README.md#llf-xét-giá-điện-ev-n04).
+
 [Báo cáo benchmark](ai_engine/benchmark_real.json) ghi kết quả bản sạc liền mạch với seed 42, dùng CSV tại commit `14cec6f`. Script gọi `POST /ai/benchmark` theo từng cụm với giá cố định 2.000 đ/kWh và TOU EVN hạ áp **1.620 / 2.700 / 4.212 đ/kWh** trước VAT. Đây là các kịch bản mô phỏng nhu cầu sạc. Bảng gộp hai cụm, tính đỉnh từ tổng tải theo slot và cộng `solve_ms` của hai lượt đo. Gián đoạn là số lần một yêu cầu bật lại sau khi đã ngừng sạc.
 
 | Request | Giá | Thuật toán thực chạy | Đúng hạn | Thiếu (kWh) | Chi phí (đ) | Đỉnh (kW) | Vượt trần | Gián đoạn | solve_ms |
@@ -151,7 +155,7 @@ docker compose run --rm --no-deps catalog-seed python scripts/import_catalog.py 
 | 10.000 | TOU EVN | LLF | 1,59% | 222.733,0836 | 62.528.486,17 | 850,0000 | 0 | 0 | 1.867,07 |
 
 - **100 request.** Cả hai cụm dùng `MILP_MPC / FEASIBLE`. MILP, LLF và ASAP có cùng chi phí TOU, tỷ lệ đúng hạn và điện thiếu ở độ chính xác hiển thị. Đỉnh MILP thấp hơn LLF **3,0176 kW** và thấp hơn ASAP **92,5612 kW**.
-- **500 request.** Cụm 1 có 294 request, vượt ngưỡng 250 nên dùng LLF (`THRESHOLD_EXCEEDED`). Cụm 2 có 206 request và trả `MILP_MPC / FEASIBLE`. Phương án gộp có chi phí TOU cao hơn ASAP **16,29%**, đồng thời giảm điện thiếu **2.228,6702 kWh** và tránh **53** lần vượt trần.
+- **500 request.** Ở phiên bản được đo, cụm 1 có 294 request, vượt ngưỡng 250 nên dùng LLF (`THRESHOLD_EXCEEDED`); từ EV-N05 trường hợp này chạy `MASTER_LP`. Cụm 2 có 206 request và trả `MILP_MPC / FEASIBLE`. Phương án gộp có chi phí TOU cao hơn ASAP **16,29%**, đồng thời giảm điện thiếu **2.228,6702 kWh** và tránh **53** lần vượt trần.
 - **Thông lượng.** Mốc 1.000 và 10.000 chỉ đo nhóm thuật toán nhanh. Mốc 10.000 mang nhãn `LLF_THROUGHPUT_ONLY`. Đầu vào cần 245.363,5609 kWh trên khả năng cấp 20.400 kWh trong 24 giờ.
 
 Chạy lệnh dưới đây từ thư mục gốc để tái đo với cùng dữ liệu. Thời gian giải và nghiệm khả thi khi hết ngân sách có thể thay đổi theo máy.
@@ -250,6 +254,8 @@ Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần c�
 - Cụm demo **1–4** dùng giả định hạ áp `UP_TO_1KV`. Giá trước VAT từ 01/11/2026 là **1.620 / 2.700 / 4.212 đ/kWh** theo thứ tự thấp điểm, bình thường và cao điểm. Theo giờ Việt Nam, thấp điểm là 00:00–06:00 mỗi ngày. `MON_SAT` (thứ Hai đến thứ Bảy) có cao điểm từ 17:30 đến 22:30, các giờ còn lại là bình thường. `SUNDAY` (Chủ nhật) dùng giá bình thường từ 06:00 đến 24:00. Backend dùng `WEEKDAY` hoặc `WEEKEND` khi thiếu biểu giá EVN có hiệu lực cho ngày cần tính. Cấp điện áp và hợp đồng tại điểm đo cần được xác minh trước khi áp dụng ngoài demo. [Biểu giá đã nạp](data/tariff_window_cleaned.csv) · [Khung giờ của EVN](https://evn.com.vn/d/vi-VN/news/Ap-dung-bieu-gia-ban-le-dien-rieng-cho-sac-xe-dien-60-3557-510231)
 - AI Engine mặc định dùng `HOURLY_MEAN` cho cụm có dưới 336 giờ quan sát (14 ngày) hoặc chưa có mô hình đã huấn luyện phù hợp.
 - Bảng KPI ở mục Benchmark thực đo lấy từ báo cáo JSON của AI Engine. Kết quả chạy từ Benchmark Lab được lưu riêng trong bảng `benchmark_result`.
+- [Bảng cổng](data/port_cleaned.csv) chỉ có **97 cổng cho 15 trạm `ACTIVE`** vì script nhập catalog giới hạn 6 cổng DC + 1 cổng AC mỗi trạm; cả 107 trạm đang bị giả định mở 24 giờ. Dữ liệu cổng và giờ mở cửa đang được thu thập lại. Benchmark chính thức sẽ đo lại sau bước này.
+- Dự báo đếm **lượt check-in thực tế** (mỗi request một lần theo giờ phiên sạc đầu tiên, giờ trống điền 0). Chưa có MAE/RMSE trên lượt check-in thật; số đo hiện có là trên dữ liệu mô phỏng và mang nhãn SIMULATED.
 
 ## Ảnh chụp màn hình
 

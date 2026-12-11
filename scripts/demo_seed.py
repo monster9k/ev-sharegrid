@@ -10,8 +10,8 @@ Seed chỉ thêm dòng còn thiếu (khóa tự nhiên: email HOST, `ocpp_id` tr
 trạm, biển số xe), không ghi đè: ADMIN duyệt/khóa trạm demo vẫn giữ sau mỗi lần
 `docker compose up` chạy lại catalog-seed.
 
-Trạm giờ hành chính 06:00–22:00 được duyệt sẵn (ACTIVE/verified): snapshot tối ưu cắt
-cửa sổ lập lịch theo giờ mở cửa gần nhất (`backend/ai_contract.py::_station_interval`, ticket 07).
+Trạm giờ hành chính 06:00–22:00 được duyệt sẵn (ACTIVE/verified): snapshot tối ưu gửi
+mọi khung giờ mở cửa trong horizon (`backend/ai_contract.py::_station_intervals`, EV-N01).
 """
 
 SOURCE_REF = "DEMO_SEED scripts/demo_seed.py – dữ liệu mô phỏng, không phải khảo sát"

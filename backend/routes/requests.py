@@ -19,7 +19,7 @@ try:
     from backend.errors import api_error
     from backend.money import dec as money_dec, money, to_json
     from backend import commitment, tariff_book
-    from backend.ai_contract import optimization_horizon
+    from backend.ai_contract import check_booking_feasibility, optimization_horizon, snapshot_soc_pct
     from backend.booking_validation import check_booking
     from backend.jobs import enqueue_optimization, job_for_request
     from backend import walkin
@@ -31,7 +31,7 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     from money import dec as money_dec, money, to_json
     import commitment
     import tariff_book
-    from ai_contract import optimization_horizon
+    from ai_contract import check_booking_feasibility, optimization_horizon, snapshot_soc_pct
     from booking_validation import check_booking
     from jobs import enqueue_optimization, job_for_request
     import walkin
@@ -51,6 +51,8 @@ class BookingRequestSchema(BaseModel):
     soc_now: float = Field(ge=0, lt=100)
     soc_target: float = Field(gt=0, le=100)
     idempotency_key: str = Field(min_length=1, max_length=100)
+    # Tùy chọn "Làm tròn theo giờ" (EV-N06): khối sạc bắt đầu lúc :00, dài bội số 1 giờ.
+    hourly_rounding: bool = False
 
     @model_validator(mode="after")
     def validate_booking(self):
@@ -352,6 +354,8 @@ def _request_hash(req: BookingRequestSchema) -> str:
         "soc_now": f"{Decimal(str(req.soc_now)):.2f}",
         "soc_target": f"{Decimal(str(req.soc_target)):.2f}",
     }
+    if req.hourly_rounding:  # Chỉ thêm khi bật để hash của request cũ (chưa có tùy chọn) không đổi.
+        canonical["hourly_rounding"] = True
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -381,11 +385,15 @@ def _find_idempotent_request(cursor, user_id: int, idempotency_key: str):
     return cursor.fetchone()
 
 
-def _booking_response(request_id: int, job_id: int) -> JSONResponse:
-    """202: request đã lưu và cụm đã vào hàng đợi; lịch đến sau qua ``GET /api/v1/jobs/{job_id}``."""
+def _booking_response(request_id: int, job_id: int, feasibility: dict | None = None) -> JSONResponse:
+    """202: request đã lưu và cụm đã vào hàng đợi; lịch đến sau qua ``GET /api/v1/jobs/{job_id}``.
+
+    ``feasibility`` (EV-N06): ước lượng nhanh phần xe mới nhận được từ công suất còn dư và
+    2–3 phương án khác; None khi AI lỗi hoặc quá hạn (đơn vẫn được nhận).
+    """
     return JSONResponse(
         status_code=202,
-        content={"request_id": request_id, "job_id": job_id, "status": "QUEUED"},
+        content={"request_id": request_id, "job_id": job_id, "status": "QUEUED", "feasibility": feasibility},
     )
 
 
@@ -438,8 +446,10 @@ def create_booking_request(
     đúng phản hồi đầu (cùng ``request_id``/``job_id``, kể cả khi khung giờ đã ra khỏi horizon);
     cùng khóa nhưng payload khác → 422 ``IDEMPOTENCY_KEY_REUSED``.
     """
-    request_id, job_id, _walk_in = _submit_booking(req, _request_hash(req), user)
-    return _booking_response(request_id, job_id)
+    request_id, cluster_id, job_id, _walk_in = _submit_booking(req, _request_hash(req), user)
+    # Gọi sau khi transaction đã commit: snapshot chỉ đọc thấy request mới, không giữ khóa nào.
+    feasibility = check_booking_feasibility(cluster_id, request_id)
+    return _booking_response(request_id, job_id, feasibility)
 
 
 class WalkInSchema(BaseModel):
@@ -500,7 +510,7 @@ def create_walk_in_request(
         arrival_time=now, departure_time=body.departure_time, soc_now=body.soc_now,
         soc_target=body.soc_target, idempotency_key=body.idempotency_key,
     )
-    request_id, job_id, walk_in_state = _submit_booking(req, _walk_in_hash(body), user, walk_in_at=now)
+    request_id, _cluster_id, job_id, walk_in_state = _submit_booking(req, _walk_in_hash(body), user, walk_in_at=now)
     return JSONResponse(
         status_code=202,
         content=jsonable_encoder({"request_id": request_id, "job_id": job_id, "status": "QUEUED",
@@ -537,7 +547,7 @@ def get_walk_in_status(request_id: int, user: AuthUser = Depends(require_roles("
 
 def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser, *,
                     walk_in_at: datetime | None = None):
-    """Đường đặt lịch duy nhất cho ``POST /requests`` và walk-in; trả (request_id, job_id, walk_in).
+    """Đường đặt lịch duy nhất cho ``POST /requests`` và walk-in; trả (request_id, cluster_id, job_id, walk_in).
 
     ``walk_in_at``: giờ đến của walk-in; request mới được đưa vào hàng chờ của trạm trong cùng
     transaction, gửi lại cùng khóa trả trạng thái hàng chờ hiện tại.
@@ -564,10 +574,11 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
                             idempotency_key=req.idempotency_key,
                         )
                     request_id = int(_column(existing, "request_id", 0))
+                    cluster_id = int(_column(existing, "cluster_id", 1))
                     job_id = job_for_request(cursor, request_id)
                     if job_id is None:  # request tạo trước hàng đợi (ticket 10): xếp job mới
                         job_id = enqueue_optimization(
-                            cursor, int(_column(existing, "cluster_id", 1)), "NEW_BOOKING",
+                            cursor, cluster_id, "NEW_BOOKING",
                             request_ids=[request_id],
                         )
                     if walk_in_at is not None:
@@ -590,7 +601,7 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
         raise api_error(500, "REQUEST_CREATE_FAILED", "Không tạo được yêu cầu sạc.") from exc
     finally:
         connection.close()
-    return request_id, job_id, walk_in_state
+    return request_id, cluster_id, job_id, walk_in_state
 
 
 def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
@@ -651,11 +662,12 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
         INSERT INTO charging_request (
             user_id, vehicle_id, cluster_id, station_id, idempotency_key, request_hash,
             arrival_time, departure_time, soc_now, soc_target,
-            battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh, status
+            battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh, status,
+            hourly_rounding
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             ((%s::numeric - %s::numeric) / 100 * %s::numeric) / %s::numeric,
-            'PENDING'
+            'PENDING', %s
         )
         RETURNING request_id, cluster_id, energy_needed_kwh
         """,
@@ -677,6 +689,7 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
             soc_now,
             battery_kwh,
             eta,
+            req.hourly_rounding,
         ),
     )
     inserted = cursor.fetchone()
@@ -806,9 +819,9 @@ def get_request_schedule(
             cursor.execute(
                 """
                 SELECT cr.request_id, cr.status, cr.energy_needed_kwh, cr.shortfall_kwh,
-                       cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot,
+                       cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot, cr.eta,
                        cr.arrival_time, cr.departure_time, cr.max_kw_snapshot,
-                       cr.station_id, cr.vehicle_id, cr.committed_kwh, cr.commit_until,
+                       cr.station_id, cr.vehicle_id, cr.committed_kwh, cr.commit_until, cr.hourly_rounding,
                        COALESCE(cr.cluster_id, st.cluster_id) AS cluster_id,
                        sc.port_id, sc.slot_start, sc.power_kw, sc.version, sc.unit_price_vnd,
                        p.max_power_kw AS port_max_kw, p.port_code,
@@ -862,7 +875,7 @@ def get_request_schedule(
                     expected_soc = soc_target
                 elif battery_kwh > 0:
                     delivered = max(0.0, energy_needed - shortfall)
-                    expected_soc = min(100.0, soc_now + (delivered / battery_kwh) * 100.0)
+                    expected_soc = snapshot_soc_pct(soc_now, delivered, battery_kwh, first.get("eta"))
 
             estimated_cost = money(total_slot_cost)
             if estimated_cost == 0 and first.get("estimated_cost_vnd") is not None:
@@ -900,8 +913,9 @@ def get_request_schedule(
                 "expected_soc": round(expected_soc, 1) if expected_soc is not None else None,
                 "summary": summary,
                 "slots": slots,
-                # Cam kết khi xác nhận (ticket 16): null khi chưa xác nhận.
+                # Cam kết khi xác nhận (EV-N06): null khi chưa xác nhận.
                 **commitment.fields(first.get("committed_kwh"), first.get("commit_until")),
+                "hourly_rounding": bool(first.get("hourly_rounding") or False),
             }
             for field in ("solver_status", "algorithm", "solve_ms", "explanation"):
                 if first.get(field) is not None:

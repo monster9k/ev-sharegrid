@@ -2,27 +2,25 @@
 
 from __future__ import annotations
 
-import os
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from ai_engine.schemas import (
-    ForecastModel, ForecastRequest, ForecastResponse,
+    ForecastModel,
 )
-from backend.ai_contract import AI_TIMEOUT_SECONDS
+from backend.ai_contract import AIUpstreamError
 from backend.clock import VN_TZ, vn_iso
 from backend.errors import api_error
 from backend.station_lifecycle import (
     StationEdit, dry_run_cluster_snapshot, edit_station, fail_requests_at_station, notify_station_owner,
 )
 from backend.jobs import enqueue_optimization, queued_fields
-from backend import audit, sessions, tariff_book
+from backend import audit, forecast_pipeline, sessions, tariff_book
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor, transaction
 
@@ -81,6 +79,23 @@ class AdminForecastRun(BaseModel):
     cluster_id: int = Field(gt=0)
     horizon_hours: int = Field(default=24, ge=1, le=168)
     model: ForecastModel = ForecastModel.BEST
+    # Mặc định chỉ dùng lượt check-in thật; bật lên thì kết quả mang nhãn SIMULATED.
+    include_simulated: bool = False
+
+
+class AdminForecastTrain(BaseModel):
+    cluster_id: int = Field(gt=0)
+    models: list[ForecastModel] = Field(
+        default_factory=lambda: [ForecastModel.RANDOM_FOREST, ForecastModel.XGBOOST], min_length=1, max_length=3,
+    )
+    include_simulated: bool = False
+
+    @field_validator("models")
+    @classmethod
+    def reject_best(cls, value: list[ForecastModel]) -> list[ForecastModel]:
+        if ForecastModel.BEST in value:
+            raise ValueError("models không nhận BEST")
+        return value
 
 
 class TariffWindowInput(BaseModel):
@@ -677,53 +692,54 @@ def replace_cluster_tariffs(
     }
 
 
-@router.post("/forecast", response_model=ForecastResponse)
+@router.post("/forecast")
 def run_forecast(
     body: AdminForecastRun,
     _admin: AuthUser = Depends(require_roles("ADMIN")),
 ):
-    ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
-    if not ai_url:
-        raise api_error(503, "AI_UNAVAILABLE", "Máy chủ chưa cấu hình địa chỉ AI Engine (AI_URL).")
-    history = _admin_rows("""
-        SELECT date_trunc('hour', s.start_time) AS hour_start, count(*) AS arrivals
-        FROM charging_session s JOIN charging_request r ON r.request_id = s.request_id
-        WHERE r.cluster_id = %s AND s.is_simulated IS FALSE AND s.start_time <= CURRENT_TIMESTAMP
-        GROUP BY 1
-        ORDER BY 1 DESC
-        LIMIT 672
-    """, (body.cluster_id,))
-    if not history:
-        raise api_error(409, "FORECAST_NO_HISTORY", "Cụm chưa có lịch sử check-in để dự báo.")
-    vietnam = timezone(timedelta(hours=7))
-    request = ForecastRequest(
-        cluster_id=str(body.cluster_id),
-        history=[
-            {"hour_start": row["hour_start"].astimezone(vietnam), "arrivals": row["arrivals"]}
-            for row in reversed(history)
-        ],
-        horizon_hours=body.horizon_hours,
-        model=body.model,
-    )
+    """Dự báo từ lượt check-in thực tế (điền 0 giờ trống) và lưu vào demand_forecast."""
     try:
-        response = httpx.post(
-            f"{ai_url}/ai/forecast", json=request.model_dump(mode="json"),
-            timeout=AI_TIMEOUT_SECONDS,
+        return forecast_pipeline.run_forecast(
+            body.cluster_id, horizon_hours=body.horizon_hours, model=body.model,
+            include_simulated=body.include_simulated,
         )
-    except httpx.TimeoutException as exc:
-        raise api_error(503, "AI_TIMEOUT", "AI Engine dự báo quá thời gian chờ. Vui lòng thử lại sau.") from exc
-    except httpx.RequestError as exc:
-        raise api_error(503, "AI_UNAVAILABLE", "Không kết nối được AI Engine. Vui lòng thử lại sau.") from exc
-    if response.status_code >= 500 or response.status_code == 429:
-        raise api_error(503, "AI_UNAVAILABLE", f"AI Engine đang lỗi (HTTP {response.status_code}). Vui lòng thử lại sau.",
-                        {"upstream_status": response.status_code})
-    if response.status_code >= 400:
-        raise api_error(502, "AI_BAD_RESPONSE", f"AI Engine dự báo trả lỗi HTTP {response.status_code}.",
-                        {"upstream_status": response.status_code})
+    except forecast_pipeline.NoHistoryError as exc:
+        raise api_error(409, "FORECAST_NO_HISTORY", str(exc)) from exc
+    except AIUpstreamError as exc:
+        raise _forecast_ai_error(exc) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không chạy hoặc không lưu được kết quả dự báo.") from exc
+
+
+@router.post("/forecast/train")
+def train_forecast(
+    body: AdminForecastTrain,
+    _admin: AuthUser = Depends(require_roles("ADMIN")),
+):
+    """Huấn luyện lại Hourly Mean + RF/XGBoost, lưu MAE/RMSE vào forecast_model."""
     try:
-        return ForecastResponse.model_validate(response.json())
-    except ValueError as exc:
-        raise api_error(502, "AI_BAD_RESPONSE", "AI Engine trả kết quả dự báo không hợp lệ.") from exc
+        return forecast_pipeline.run_training(
+            body.cluster_id, models=body.models, include_simulated=body.include_simulated,
+        )
+    except forecast_pipeline.NoHistoryError as exc:
+        raise api_error(409, "FORECAST_NO_HISTORY", str(exc)) from exc
+    except AIUpstreamError as exc:
+        raise _forecast_ai_error(exc) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không huấn luyện hoặc không lưu được mô hình dự báo.") from exc
+
+
+def _forecast_ai_error(exc: AIUpstreamError) -> HTTPException:
+    """Lỗi AI Engine khi dự báo/huấn luyện theo hợp đồng lỗi chung (503 tạm thời, 502 phản hồi hỏng)."""
+    if exc.status_code == 503:
+        return api_error(503, "AI_UNAVAILABLE", "AI Engine dự báo tạm thời không phản hồi. Vui lòng thử lại sau.",
+                         {"reason": exc.detail})
+    return api_error(502, "AI_BAD_RESPONSE", "AI Engine trả kết quả dự báo không hợp lệ.",
+                     {"reason": exc.detail, "upstream_status": exc.status_code})
 
 
 @router.get("/forecast")
@@ -742,13 +758,19 @@ def get_forecast(
         with dict_cursor(connection) as cursor:
             cursor.execute(
                 """
-                SELECT df.forecast_id, df.cluster_id, df.generated_at, df.hour_start,
-                       df.pred_arrivals, fm.model_id, fm.name AS model_name,
-                       fm.version AS model_version, fm.algorithm, fm.metrics_json
-                FROM demand_forecast df
-                LEFT JOIN forecast_model fm ON fm.model_id = df.model_id
-                WHERE (%s IS NULL OR df.cluster_id = %s)
-                ORDER BY df.hour_start DESC, df.forecast_id DESC
+                SELECT * FROM (
+                    SELECT DISTINCT ON (df.cluster_id, df.hour_start)
+                           df.forecast_id, df.cluster_id, df.generated_at, df.hour_start,
+                           df.pred_arrivals, fm.model_id, fm.name AS model_name,
+                           fm.version AS model_version, fm.algorithm, fm.metrics_json,
+                           COALESCE(fm.metrics_json->>'data_label', 'REAL') AS data_label,
+                           'FORECAST' AS value_kind
+                    FROM demand_forecast df
+                    LEFT JOIN forecast_model fm ON fm.model_id = df.model_id
+                    WHERE (%s IS NULL OR df.cluster_id = %s)
+                    ORDER BY df.cluster_id, df.hour_start, df.generated_at DESC, df.forecast_id DESC
+                ) latest
+                ORDER BY hour_start DESC, forecast_id DESC
                 LIMIT %s
                 """,
                 (cluster_id, cluster_id, limit),

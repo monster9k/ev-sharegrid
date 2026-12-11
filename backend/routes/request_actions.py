@@ -48,7 +48,8 @@ def confirm_request(
                 if status not in {"SCHEDULED", "CONFIRMED"}:
                     raise api_error(409, "INVALID_REQUEST_STATUS", f"Không thể xác nhận yêu cầu ở trạng thái {status}.",
                                     {"status": status})
-                # Chốt cam kết từ lịch hiện hành: kWh xếp xong trước departure − 15' (D-03).
+                # Cam kết kWh (EV-N06): số kWh lịch hiện tại cấp được cho cả phiên, tới giờ rời.
+                # Xác nhận lại không đổi cam kết đang có.
                 promised = commitment.confirm(cursor, request_id, user.user_id)
     except HTTPException:
         raise

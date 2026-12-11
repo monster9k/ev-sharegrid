@@ -14,16 +14,24 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import logging
+
 import httpx
 from pydantic import ValidationError
 
-from ai_engine.schemas import OptimizeRequest, OptimizeResponse
-from backend import commitment, tariff_book
+from ai_engine.schemas import FeasibilityResponse, OptimizeRequest, OptimizeResponse
+from backend import tariff_book
 from backend.clock import SLOT_MINUTES
+from backend.db import connect
 from backend.schedule_diff import schedule_change_notice
 
 
+LOG = logging.getLogger(__name__)
 AI_TIMEOUT_SECONDS = 15.0
+# POST /ai/feasibility chạy đồng bộ trong lúc đặt lịch nên chỉ chờ ngắn; quá hạn thì vẫn nhận đơn.
+FEASIBILITY_TIMEOUT_SECONDS = 3.0
+COMMIT_STATUSES = ("CONFIRMED", "CHARGING")
+COMMIT_EPS_KWH = Decimal("0.001")
 DEFAULT_HORIZON_SLOTS = 96
 TERMINAL_REQUEST_STATUSES = ("DONE", "CANCELLED", "NO_SHOW", "FAILED")
 
@@ -149,23 +157,51 @@ def station_open_windows(
         day += timedelta(days=1)
 
 
-def _station_interval(station: Mapping[str, Any], start: datetime, end: datetime) -> tuple[datetime, datetime]:
-    """The single window the AI snapshot can carry: the one open now or opening next.
+def _station_intervals(
+    station: Mapping[str, Any], start: datetime, end: datetime
+) -> list[tuple[datetime, datetime]]:
+    """Giờ mở cửa lặp hằng ngày gửi cho AI (EV-N01), cắt theo horizon [start, end).
 
-    The AI contract has one ``open_time``/``close_time`` per station, so later windows
-    inside the horizon are dropped (requests there get shortfall until the contract
-    supports several windows). A station with no window in the horizon gets its next
-    one, which the solver clips to an empty range.
+    Trạm 06:00-22:00 với horizon 24 h bắt đầu 08:00 cho hai khoảng:
+    08:00-22:00 hôm nay và 06:00-08:00 ngày mai. Các khoảng chạm nhau được gộp
+    (trạm mở 00:00-00:00 thành một khoảng liền).
     """
-    windows = station_open_windows(station, start, end)
-    if windows:
-        return windows[0]
-    day = end.date()
-    while True:
-        opening, closing = _time_interval(day, station["open_time"], station["close_time"], start.tzinfo)
-        if opening >= end:
-            return opening, closing
-        day += timedelta(days=1)
+    intervals: list[tuple[datetime, datetime]] = []
+    for opening, closing in station_open_windows(station, start, end):
+        if opening >= closing:
+            continue
+        if intervals and opening <= intervals[-1][1]:
+            intervals[-1] = (intervals[-1][0], max(intervals[-1][1], closing))
+        else:
+            intervals.append((opening, closing))
+    return intervals
+
+
+def snapshot_soc_pct(
+    soc_now: Any, delivered_kwh: Any, battery_kwh: Any, eta: Any
+) -> float | None:
+    """SOC hiện tại = SOC lúc đặt + điện lưới đã nạp × eta / dung lượng pin, tối đa 100.
+
+    Cùng công thức ngược với energy_needed_kwh = (soc_target - soc_now)/100 × pin / eta.
+    """
+    if soc_now is None or battery_kwh is None or float(battery_kwh) <= 0:
+        return None
+    efficiency = float(eta) if eta is not None and float(eta) > 0 else 1.0
+    gained = float(delivered_kwh or 0) * efficiency / float(battery_kwh) * 100.0
+    return max(0.0, min(100.0, float(soc_now) + gained))
+
+
+def _commitment_fields(row: Mapping[str, Any], status: str, tz: Any) -> dict[str, Any]:
+    """Cam kết kWh chỉ gửi cho AI khi request đang CONFIRMED/CHARGING (EV-N06)."""
+    committed = row.get("committed_kwh")
+    if committed is None or status not in COMMIT_STATUSES:
+        return {"committed_kwh": None, "commit_until": None}
+    until = row.get("commit_until")
+    return {
+        "committed_kwh": float(committed),
+        "commit_until": until.astimezone(tz).isoformat(timespec="seconds") if until is not None else None,
+    }
+
 
 
 def build_cluster_snapshot(
@@ -230,8 +266,8 @@ def build_cluster_snapshot(
         """
         SELECT cr.request_id, cr.station_id, cr.arrival_time, cr.departure_time,
                cr.battery_kwh_snapshot, cr.max_kw_snapshot, cr.energy_needed_kwh,
-               cr.priority_weight, cr.status, vm.connector_type,
-               cr.committed_kwh, cr.commit_until,
+               cr.priority_weight, cr.status, vm.connector_type, cr.soc_now, cr.eta,
+               cr.committed_kwh, cr.commit_until, cr.hourly_rounding,
                COALESCE(delivered.energy_delivered_kwh, 0) AS energy_delivered_kwh,
                -- Phiên đang mở khóa cổng; walk-in đang được giữ cổng (ticket 19) cũng vậy.
                COALESCE(active_session.port_id, held.port_id) AS locked_port_id
@@ -286,6 +322,10 @@ def build_cluster_snapshot(
             "station_id": int(row["station_id"]),
             "connector_type": to_ai_connector(str(row["connector_type"])),
             "battery_capacity_kwh": float(row["battery_kwh_snapshot"]),
+            "current_soc_pct": snapshot_soc_pct(
+                row.get("soc_now"), row["energy_delivered_kwh"], row["battery_kwh_snapshot"], row.get("eta")
+            ),
+            "eta": float(row["eta"]) if row.get("eta") is not None else None,
             "vehicle_max_kw": float(row["max_kw_snapshot"]),
             "arrival_time": row["arrival_time"].astimezone(tz).isoformat(timespec="seconds"),
             "departure_time": row["departure_time"].astimezone(tz).isoformat(timespec="seconds"),
@@ -294,20 +334,14 @@ def build_cluster_snapshot(
             "priority_weight": float(row["priority_weight"]),
             "status": status,
             "locked_port_id": int(locked_port) if locked_port is not None else None,
-            # Cam kết khi xác nhận (ticket 16, D-03): chỉ tham chiếu, không ép solver.
-            "committed_kwh": float(row["committed_kwh"]) if row.get("committed_kwh") is not None else None,
-            "commit_until": (
-                row["commit_until"].astimezone(tz).isoformat(timespec="seconds")
-                if row.get("commit_until") is not None else None
-            ),
+            **_commitment_fields(row, status, tz),
+            "hourly_rounding": bool(row.get("hourly_rounding") or False),
         })
 
     station_payloads = []
     for station in station_rows:
         station_id = int(station["station_id"])
-        opens, closes = _station_interval(station, now, horizon_end)
-        if closes <= opens:
-            raise ValueError(f"Invalid opening interval for station {station_id}")
+        intervals = _station_intervals(station, now, horizon_end)
         station_ports = []
         for port in port_rows:
             if int(port["station_id"]) != station_id:
@@ -340,13 +374,21 @@ def build_cluster_snapshot(
                 "max_power_kw": maximum,
                 "status": port_status,
             })
-        station_payloads.append({
+        station_payload: dict[str, Any] = {
             "station_id": station_id,
             "station_power_kw": float(station["station_power_kw"]),
-            "open_time": opens.isoformat(timespec="seconds"),
-            "close_time": closes.isoformat(timespec="seconds"),
             "ports": station_ports,
-        })
+        }
+        if len(intervals) == 1:
+            station_payload["open_time"] = intervals[0][0].isoformat(timespec="seconds")
+            station_payload["close_time"] = intervals[0][1].isoformat(timespec="seconds")
+        else:
+            # Nhiều khoảng theo ngày, hoặc danh sách rỗng khi trạm đóng suốt horizon.
+            station_payload["open_intervals"] = [
+                {"start_time": a.isoformat(timespec="seconds"), "end_time": b.isoformat(timespec="seconds")}
+                for a, b in intervals
+            ]
+        station_payloads.append(station_payload)
 
     # Lịch đã chạy và slot hiện tại (slot 0, bắt đầu đúng mốc ``now`` đã căn): AI đóng băng
     # slot 0 khi nó có trong previous_schedule (NEW-N09). Slot 0 trên cổng không còn ACTIVE
@@ -677,9 +719,6 @@ def save_schedule_version(
             return kept
         return next((price for start, end, price in tariffs if start <= slot_start < end), None)
 
-    # Phần điện đã xếp trước hạn cam kết, trước lượt này (ticket 16, D-03).
-    commitments_before = commitment.progress(cursor, cluster_id)
-
     # Retire rows from the snapshot's slot 0 on; elapsed slots remain active. The AI keeps
     # the running slot 0 (sent in previous_schedule) and it is written again below.
     cursor.execute(
@@ -762,9 +801,6 @@ def save_schedule_version(
             ),
         )
 
-    # Lượt này làm điện đã xếp trước hạn cam kết giảm dưới mức đã hứa → thông báo khẩn.
-    commitment.notify_broken(cursor, commitments_before, commitment.progress(cursor, cluster_id))
-
     new_schedule_by_request: dict[int, list[dict[str, Any]]] = {}
     for item in future_schedules:
         new_schedule_by_request.setdefault(int(item["request_id"]), []).append({
@@ -773,8 +809,35 @@ def save_schedule_version(
         })
     new_ids = {int(request_id) for request_id in new_request_ids}
     changed: list[tuple[int, Decimal, Decimal]] = []
+    # Cam kết vừa bị phá (lần trước còn giữ đủ): thông báo khẩn thay cho thông báo đổi lịch thường.
+    promised = {
+        int(item["request_id"]): (_decimal(item["committed_kwh"]), _decimal(item["energy_needed_kwh"]))
+        for item in snapshot["requests"]
+        if item.get("committed_kwh") is not None
+    }
+    urgent: set[int] = set()
+    for request_id, (committed, needed) in promised.items():
+        result = result_by_id.get(request_id)
+        if result is None or result.get("commitment_met") is not False or request_id not in old_requests:
+            continue
+        before = needed - old_shortfall.get(request_id, Decimal(0))
+        if before + COMMIT_EPS_KWH < committed:
+            continue  # Đã báo khẩn ở lượt trước, chưa giữ lại được.
+        urgent.add(request_id)
+        cursor.execute(
+            """
+            INSERT INTO notification (user_id, request_id, type, title, body)
+            VALUES (%s, %s, 'COMMITMENT_BROKEN', %s, %s)
+            """,
+            (
+                old_requests[request_id]["user_id"],
+                request_id,
+                "Khẩn: lịch sạc không giữ đủ điện đã cam kết",
+                str(result.get("explanation") or "Lịch mới cấp ít hơn số kWh đã cam kết khi bạn xác nhận lịch."),
+            ),
+        )
     for request_id, old in old_requests.items():
-        if request_id in new_ids or request_id not in result_by_id:
+        if request_id in new_ids or request_id not in result_by_id or request_id in urgent:
             continue
         new_result = result_by_id[request_id]
         old_signature = _schedule_signature(old_schedule_by_request.get(request_id, []))
@@ -842,3 +905,42 @@ def _call_ai(snapshot: Mapping[str, Any]) -> OptimizeResponse:
     if result.status.value == "ERROR" or result.algorithm is None:
         raise AIUpstreamError(502, "AI Engine returned status ERROR without a usable schedule")
     return result
+
+
+def check_booking_feasibility(
+    cluster_id: int,
+    request_id: int,
+    *,
+    snapshot_time: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Gọi đồng bộ POST /ai/feasibility cho request vừa tạo (EV-N06).
+
+    Dựng snapshot chỉ đọc (không khóa cụm, không tạo job), chờ tối đa
+    FEASIBILITY_TIMEOUT_SECONDS. Mọi lỗi trả None để Backend vẫn nhận đơn.
+    """
+    ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
+    if not ai_url:
+        return None
+    try:
+        connection = connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                snapshot = build_cluster_snapshot(cursor, int(cluster_id), 0, snapshot_time=snapshot_time)
+            finally:
+                cursor.close()
+                connection.rollback()
+        finally:
+            connection.close()
+        response = httpx.post(
+            f"{ai_url}/ai/feasibility",
+            json={"snapshot": snapshot, "request_id": int(request_id)},
+            timeout=FEASIBILITY_TIMEOUT_SECONDS,
+        )
+        if response.status_code != 200:
+            LOG.warning("AI feasibility HTTP %s cho request %s", response.status_code, request_id)
+            return None
+        return FeasibilityResponse.model_validate(response.json()).model_dump(mode="json")
+    except Exception as exc:  # Kiểm tra khả thi chỉ để tham khảo, không được chặn đơn.
+        LOG.warning("Bỏ qua kiểm tra khả thi cho request %s: %s", request_id, type(exc).__name__)
+        return None

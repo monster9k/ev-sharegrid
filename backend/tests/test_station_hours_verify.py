@@ -246,8 +246,8 @@ def _office_hours_window():
     """Tối đa 3 giờ trong cửa sổ 06:00–22:00 gần nhất, trong horizon 24 giờ (ticket 13 từ
     chối khung ra ngoài giờ mở cửa hoặc dài hơn max_session_minutes = 360).
 
-    Snapshot chỉ mang một cửa sổ mở cửa, cửa sổ đang mở hoặc mở kế tiếp
-    (``_station_interval``; đa khung là N01b). Khung đặt phải nằm trong cửa sổ đó, ở mọi
+    Snapshot mang mọi cửa sổ mở cửa trong horizon (``_station_intervals``, EV-N01); test
+    chọn cửa sổ đang mở hoặc mở kế tiếp. Khung đặt phải nằm trong cửa sổ đó, ở mọi
     giờ chạy test: trạm đang mở → từ slot kế tiếp (slot hiện tại có thể bị đóng băng) tới
     22:00 hôm nay; trạm đóng → 06:00 lần mở kế tiếp. Trả thêm ``expect_slots`` = False chỉ
     khi slot hiện tại là slot cuối trước 22:00: cửa sổ gần nhất không còn slot xếp được.

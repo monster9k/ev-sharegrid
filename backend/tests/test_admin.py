@@ -35,7 +35,7 @@ class AdminCursor:
             self.one = {"status": params[1]}
         elif "SELECT cluster_id FROM grid_cluster" in normalized:
             self.one = {"cluster_id": 7}
-        elif "SELECT df.forecast_id" in normalized:
+        elif "df.forecast_id" in normalized and "FROM demand_forecast" in normalized:
             self.many = [{
                 "forecast_id": 5,
                 "cluster_id": 7,

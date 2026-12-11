@@ -23,7 +23,7 @@ EV ShareGrid là nền tảng **điều phối sạc xe điện và tối ưu l�
 - Biểu giá điện theo khung giờ (TOU EVN) để dời sạc sang giờ rẻ.
 - Request mới và request cũ còn hoạt động được tối ưu **chung một pool** theo cụm + horizon.
 - Mô phỏng phiên sạc (simulator) để demo/đánh giá.
-- Model phụ: **dự báo số lượt request theo giờ**.
+- Model phụ: **dự báo số lượt check-in thực tế theo giờ** (chốt 10/12/2026: mỗi request có check-in đếm một lần theo giờ phiên sạc đầu tiên, giờ trống điền 0; dữ liệu mô phỏng chỉ dùng khi bật và mang nhãn SIMULATED).
 
 **Ngoài phạm vi (không được đưa vào input/UI như dữ liệu thật)**
 - Điện mặt trời (`solar_kw`), tải thiết yếu (`critical_load_kw`), tải toàn khu theo giờ, thời tiết, profile tải lưới biến thiên.
@@ -70,6 +70,7 @@ notification (trigger pg_notify) → SSE tới App/Web
 | `POST /ai/optimize` | Backend → AI | Input Snapshot JSON → Output Schedule JSON |
 | `POST /ai/benchmark` | Backend → AI | Chạy các thuật toán trên cùng scenario/seed |
 | `POST /ai/forecast` | Backend → AI | Dự báo `pred_arrivals` 24 h tới |
+| `POST /ai/forecast/train` | Backend → AI | Huấn luyện lại Hourly Mean + RF/XGBoost, trả MAE/RMSE |
 
 ## 4. Vai trò & chức năng
 
@@ -166,14 +167,15 @@ Request mới · hủy/đổi giờ/SOC · đến muộn/về sớm · cổng/tr
 ### 6.6 Thuật toán benchmark (cùng scenario, seed, giá, giới hạn)
 | Thuật toán | Vai trò |
 |---|---|
-| **MILP_MPC** (CP-SAT_MPC) | Phương pháp đề xuất chính |
+| **MILP_MPC** | Phương pháp đề xuất chính (SCIP qua OR-Tools) |
 | **LP_MPC** | Biến thể nhanh cho cổng liên tục |
 | **LLF** | Fallback + warm-start |
 | **FCFS** | Baseline: đến trước sạc trước |
 | **EDF** | Baseline: deadline sớm nhất trước |
 | **EQUAL_SHARE** | Baseline: chia đều công suất |
 | **ASAP** | Mốc "không điều phối" (có thể vi phạm cap; chỉ để đối chiếu) |
-| **NSGA_II** | Phụ: biên Pareto (shortfall, cost, peak) cho kịch bản nhỏ |
+
+NSGA-II và CP-SAT **nằm ngoài phạm vi prototype** (chốt 10/12/2026): enum `Algorithm` của API chỉ gồm thuật toán chạy được thật, khớp `GET /health`.
 
 KPI: tổng shortfall, on-time rate, tổng chi phí, peak power, cap violations, fairness, fallback count, `solve_ms` (tách với API latency).
 

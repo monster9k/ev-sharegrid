@@ -203,10 +203,13 @@ CREATE TABLE charging_request (
     shortfall_kwh NUMERIC(14,6) DEFAULT 0.0,
     priority_weight NUMERIC(8,3) DEFAULT 1.0,
     status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SCHEDULED', 'CONFIRMED', 'CHARGING', 'DONE', 'CANCELLED', 'NO_SHOW', 'FAILED')),
-    -- Cam kết khi xác nhận (migration 160, D-03): kWh đã xếp trong các slot kết thúc
-    -- trước commit_until = departure_time − 15 phút. NULL khi chưa xác nhận.
+    -- Cam kết khi xác nhận (EV-N06, migration 003/160): kWh lưới lịch hiện hành cấp được cho
+    -- cả phiên (gồm phần đã nạp), hiệu lực tới commit_until = departure_time. NULL khi chưa
+    -- xác nhận; trigger trg_clear_commitment_on_edit xóa khi sửa giờ/SOC.
     committed_kwh NUMERIC(14,6),
     commit_until TIMESTAMPTZ,
+    -- Tùy chọn "Làm tròn theo giờ" (EV-N06): khối sạc bắt đầu lúc :00, dài bội số 1 giờ.
+    hourly_rounding BOOLEAN NOT NULL DEFAULT FALSE,
     -- Walk-in và hàng chờ ảo theo trạm (migration 190): WAITING → HELD (giữ held_port_id tới
     -- hold_expires_at) → SEATED khi check-in, hoặc EXPIRED khi hết giờ giữ.
     is_walk_in BOOLEAN NOT NULL DEFAULT FALSE,
@@ -221,6 +224,7 @@ CREATE TABLE charging_request (
         (committed_kwh IS NULL AND commit_until IS NULL)
         OR (committed_kwh >= 0 AND commit_until IS NOT NULL)
     ),
+    CONSTRAINT chk_request_commit CHECK (committed_kwh IS NULL OR (committed_kwh >= 0 AND committed_kwh <= energy_needed_kwh)),
     CONSTRAINT chk_request_walkin CHECK (
         (NOT is_walk_in AND walkin_status IS NULL AND walkin_queued_at IS NULL
             AND held_port_id IS NULL AND hold_expires_at IS NULL)
@@ -228,6 +232,24 @@ CREATE TABLE charging_request (
             AND (walkin_status <> 'HELD' OR (held_port_id IS NOT NULL AND hold_expires_at IS NOT NULL)))
     )
 );
+
+-- Cam kết hết hiệu lực khi người dùng sửa giờ hoặc SOC (EV-N06).
+CREATE OR REPLACE FUNCTION clear_commitment_on_edit() RETURNS trigger AS $$
+BEGIN
+    NEW.committed_kwh := NULL;
+    NEW.commit_until := NULL;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_clear_commitment_on_edit
+    BEFORE UPDATE OF arrival_time, departure_time, soc_now, soc_target ON charging_request
+    FOR EACH ROW
+    WHEN (OLD.arrival_time IS DISTINCT FROM NEW.arrival_time
+          OR OLD.departure_time IS DISTINCT FROM NEW.departure_time
+          OR OLD.soc_now IS DISTINCT FROM NEW.soc_now
+          OR OLD.soc_target IS DISTINCT FROM NEW.soc_target)
+    EXECUTE FUNCTION clear_commitment_on_edit();
 
 -- 11. optimization_run
 CREATE TABLE optimization_run (
