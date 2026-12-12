@@ -130,7 +130,8 @@ Benchmark nhận một trong hai nguồn dữ liệu: snapshot inline hoặc sce
 Đo ngày 11/12/2026 bằng `ai_engine/scripts/benchmark_real.py` tại `code_version` `d3c3806` (commit trên nhánh PR `feature/ai-real-benchmark`), kết quả đầy đủ trong [benchmark_real.json](benchmark_real.json) và [benchmark_mpc_sweep.json](benchmark_mpc_sweep.json).
 
 - **Dữ liệu**: 22 kịch bản trong `data/benchmark/manifest.json` (SHA-256 `a7cd08e4410b…`, sinh bởi generator `33c21cd`): R ∈ {0,5; 0,8; 1,0; 1,2} × Overnight/Workplace/Hot-spot seed 42, seed 43–44 ở R = 1,0, bãi Hướng B 901 (Workplace) và 904 (Overnight) ở R 0,8/1,0. Mọi request là **mô phỏng**; catalog EV-A02 (cụm 1: 289 cổng, cụm 2: 189 cổng; trạm 901–903 mở 06:00–22:00 gửi `open_intervals`).
-- **Biểu giá**: TOU (`data/tariff_window_cleaned.csv`, 1.620/2.700/4.212 đ/kWh) và FLAT 2.700 đ/kWh (**giả định**, A01-1/4 chưa xác minh thực địa).
+- **Biểu giá**: TOU (`data/tariff_window_cleaned.csv`, 1.620/2.700/4.212 đ/kWh) là **kịch bản chính** (người dùng xác nhận ngày 11/12/2026 bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN); FLAT 2.700 đ/kWh chỉ chạy để so độ nhạy.
+- **Giả định cổng**: mỗi cổng được tính đủ công suất niêm yết; trụ 2 cổng ngoài thực tế có thể chia công suất giữa 2 xe. Trụ VinFast thường sạc được 2 xe cùng lúc, nhưng nguồn đếm theo cổng (đầu sạc) nên vẫn là 1 cổng = 1 xe.
 - **Cách chạy**: mỗi cụm một lượt `POST /ai/benchmark` qua FastAPI TestClient, không gửi `time_budget_ms` (mặc định 10 s; mọi cụm < 300 request). LLF cũ = mã ở `0a8d419` (trước EV-N04) chạy trong tiến trình riêng trên cùng snapshot. Cộng thiếu hụt/chi phí/vượt trần/`solve_ms` theo cụm; `solve_ms` là tổng các cụm chạy tuần tự.
 - **Máy đo**: Intel Core i5-13420H, RAM 15,7 GB, Windows 11; Docker Desktop 29.9.3 (12 CPU, 7,6 GiB), image `python:3.13-slim` + OR-Tools 9.15.6755. Trong lúc đo có stack Docker của phiên khác chạy song song, nên `solve_ms` có thể thấp hơn khi máy rảnh.
 - Lần đo đầu cùng ngày (kết quả bị mất, không công bố) cho cùng kết luận; số MILP/LP thay đổi giữa các lần vì phụ thuộc thời gian giải.
@@ -173,7 +174,7 @@ ASAP được phép vượt trần (số trong ngoặc là số slot vượt tr�
 | FCFS | 33.851 | 53.868 | 176,35 | 3.274 | 33.851 | 145,44 | 0 |
 
 - **Phần do chia trần**: MASTER_LP cấp 65.957 kWh, nhiều hơn EQUAL_SHARE 23,0 % và LLF 14,8 %, không vượt trần; ASAP cấp 57.566 kWh nhưng vượt trần ở 274 slot.
-- **Phần do TOU**: LLF xét giá (EV-N04) trả bình quân 2.689 đ/kWh so với 3.283 đ/kWh của LLF cũ (−18,1 %) với thiếu hụt gần như bằng nhau (30.260 so với 30.265 kWh); ASAP trả 3.353 đ/kWh. Với giá FLAT mọi thuật toán trả 2.700 đ/kWh, nên khoản tiết kiệm này chỉ có thật nếu bãi dùng công tơ TOU (A01-1/4).
+- **Phần do TOU**: LLF xét giá (EV-N04) trả bình quân 2.689 đ/kWh so với 3.283 đ/kWh của LLF cũ (−18,1 %) với thiếu hụt gần như bằng nhau (30.260 so với 30.265 kWh); ASAP trả 3.353 đ/kWh. Bãi tính tiền theo TOU (kịch bản chính); với giá FLAT (chỉ so độ nhạy) mọi thuật toán trả 2.700 đ/kWh.
 - MASTER_LP trả 2.762 đ/kWh bình quân vì cấp thêm điện cả ở giờ đắt: mục tiêu thiếu hụt đứng trước chi phí.
 
 #### LP_MPC so với MASTER_LP trên cụm ≤ 250 request (LP_MPC chạy đường riêng)
