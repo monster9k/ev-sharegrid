@@ -69,6 +69,11 @@ class ApiClient extends ChangeNotifier {
 
   String? get accessToken => _accessToken;
   String? get role => currentUser?['role']?.toString().toUpperCase();
+
+  bool get needsFirstVehicle =>
+      role == 'USER' &&
+      currentUser?['vehicles'] is List &&
+      (currentUser!['vehicles'] as List).isEmpty;
   int? get lastRequestId => (_lastBooking?['request_id'] as num?)?.toInt();
   Map<String, dynamic>? get lastBooking => _lastBooking;
 
@@ -325,7 +330,7 @@ class ApiClient extends ChangeNotifier {
 
   /// Scenarios in `simulation_scenario` plus unregistered AI Engine ones,
   /// each with `runnable` (descriptive-only scenarios cannot be run).
-  Future<List<Map<String, dynamic>>> getBenchmarkScenarios() => _getRows(
+  Future<Map<String, dynamic>> getBenchmarkScenarios() => getJson(
     '/api/v1/admin/benchmark/scenarios',
   ).timeout(const Duration(seconds: 10));
 
@@ -489,16 +494,27 @@ class ApiClient extends ChangeNotifier {
     },
   ).timeout(const Duration(seconds: 125));
 
-  Future<Map<String, dynamic>> runForecast(int clusterId, String model) =>
-      postJson(
-        '/api/v1/admin/forecast',
-        body: {'cluster_id': clusterId, 'horizon_hours': 24, 'model': model},
-      ).timeout(const Duration(seconds: 20));
+  Future<Map<String, dynamic>> runForecast(
+    int clusterId,
+    String model, {
+    bool includeSimulated = false,
+  }) => postJson(
+    '/api/v1/admin/forecast',
+    body: {
+      'cluster_id': clusterId,
+      'horizon_hours': 24,
+      'model': model,
+      'include_simulated': includeSimulated,
+    },
+  ).timeout(const Duration(seconds: 20));
 
   /// Huấn luyện lại Hourly Mean + Random Forest + XGBoost cho một cụm.
-  Future<Map<String, dynamic>> trainForecast(int clusterId) => postJson(
+  Future<Map<String, dynamic>> trainForecast(
+    int clusterId, {
+    bool includeSimulated = false,
+  }) => postJson(
     '/api/v1/admin/forecast/train',
-    body: {'cluster_id': clusterId},
+    body: {'cluster_id': clusterId, 'include_simulated': includeSimulated},
   ).timeout(const Duration(seconds: 130));
 
   /// `GET /stations`: ACTIVE + verified stations, optionally limited to a

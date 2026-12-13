@@ -334,21 +334,30 @@ class _MapScreenState extends State<MapScreen> {
                       const Gap(8),
                       Row(
                         children: [
-                          _selectedStation!['status'] == 'ACTIVE'
-                              ? Pill.success('Đang hoạt động')
-                              : const Pill('Chưa mở'),
-                          if (_selectedStation!['distance_km'] is num) ...[
-                            const Gap(8),
-                            MutedText(
-                              'Cách ${(_selectedStation!['distance_km'] as num).toStringAsFixed(1)} km',
-                              size: 12,
+                          Expanded(
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _selectedStation!['status'] == 'ACTIVE'
+                                    ? Pill.success('Đang hoạt động')
+                                    : const Pill('Chưa mở'),
+                                if (_selectedStation!['distance_km'] is num)
+                                  MutedText(
+                                    'Cách ${vnDec((_selectedStation!['distance_km'] as num).toDouble(), 1)} km',
+                                    size: 12,
+                                  ),
+                              ],
                             ),
-                          ],
-                          const Spacer(),
+                          ),
+                          const Gap(8),
                           AppButton(
                             label: 'Xem chi tiết',
                             radius: 999,
                             fontSize: 12,
+                            height: 40,
+                            expand: false,
                             onPressed: () => context.go(
                               '/station/${_selectedStation!['station_id']}',
                             ),
@@ -449,6 +458,7 @@ class OsmStationMap extends StatelessWidget {
                         width: 36,
                         height: 36,
                         child: GestureDetector(
+                          key: ValueKey('station-pin-${station['station_id']}'),
                           onTap: () => onSelectStation(station),
                           child: _MapPin(
                             active: station['status'] == 'ACTIVE',

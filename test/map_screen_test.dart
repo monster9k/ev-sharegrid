@@ -91,7 +91,24 @@ class _Backend {
       }
       final body = switch (request.url.path) {
         '/api/v1/auth/login' => {'access_token': 'fixture-token'},
-        '/api/v1/auth/me' => {'user_id': 5, 'role': 'USER', 'vehicles': []},
+        '/api/v1/auth/me' => {
+          'user_id': 5,
+          'role': 'USER',
+          'vehicles': [
+            {
+              'vehicle_id': 1,
+              'model_id': 1,
+              'plate_number': '43A-000.01',
+              'nickname': 'Xe 1',
+              'is_default': true,
+              'brand': 'VinFast',
+              'model_name': 'VF 5 Plus',
+              'connector_type': 'CCS2',
+              'battery_kwh': 37.23,
+              'max_kw': 50,
+            },
+          ],
+        },
         '/api/v1/stations' => {'data': _stations()},
         _ => {'data': []},
       };
@@ -304,5 +321,29 @@ void main() {
     expect(tileText(), contains('2/4 cổng trống'));
     expect(tileText(), contains('2.700 đ/kWh'));
     expect(tileText(), contains('phí dịch vụ 10.000 đ'));
+  });
+
+  testWidgets('bấm điểm trạm mở thẻ xem nhanh với nút Xem chi tiết', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    final backend = _Backend();
+    await backend.api.login(email: 'user@example.test', password: 'fixture');
+    await tester.pumpWidget(
+      EvShareGridApp(initialLocation: '/map', api: backend.api),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('station-pin-1')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Xem chi tiết'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Cách \d+,\d km$')), findsOneWidget);
   });
 }
