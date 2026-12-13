@@ -340,3 +340,49 @@ def test_hand_case_16_5_costs_5500_even_on_a_slow_machine(monkeypatch: pytest.Mo
     if factor == 1:
         assert runs[0].power == runs[1].power
 
+
+def twins(previous: list[dict] | None = None, extra_kwh: float = 0.0) -> dict:
+    t0 = datetime.fromisoformat("2026-12-14T16:00:00+07:00")
+
+    def at(slot: int) -> str:
+        return (t0 + timedelta(minutes=15 * slot)).isoformat()
+
+    port = {"port_id": "1", "port_code": "P1", "connector_type": "CCS2", "control_type": "CONTINUOUS",
+            "min_power_kw": 0, "max_power_kw": 7.4, "status": "ACTIVE"}
+    requests = [{"request_id": rid, "station_id": "906", "connector_type": "CCS2", "vehicle_max_kw": 7.4,
+                 "arrival_time": at(0), "departure_time": at(12), "energy_needed_kwh": 9.25 + extra_kwh,
+                 "energy_delivered_kwh": 0, "priority_weight": 1, "status": "SCHEDULED"} for rid in ("1", "2")]
+    return {"cluster_id": 1, "input_version": 2, "snapshot_time": at(0), "slot_minutes": 15, "horizon_slots": 12,
+            "grid_limit_kw": 22, "stations": [{"station_id": "906", "station_power_kw": 22, "open_time": at(0),
+                                               "close_time": at(12), "ports": [port]}],
+            "tariffs": [{"start_time": "00:00", "end_time": "24:00", "price_vnd_kwh": 2700}],
+            "requests": requests, "previous_schedule": previous or []}
+
+
+def published(sol: Solution, p: NormProblem) -> list[dict]:
+    return [{"request_id": rid, "port_id": pid, "slot_start": (p.t0_time + timedelta(minutes=15 * t)).isoformat(),
+             "power_kw": kw} for (rid, pid, t), kw in sorted(sol.power.items()) if t >= 1]
+
+
+def test_published_future_schedule_is_kept_when_new_one_is_not_better() -> None:
+    first_problem = problem(twins())
+    first = solve(first_problem)
+    assert all(v <= 1e-6 for v in first.shortfall.values())
+    swapped = [dict(row, request_id={"1": "2", "2": "1"}[row["request_id"]]) for row in published(first, first_problem)]
+    p = problem(twins(swapped))
+    again = solve(p)
+    assert valid(p, again)
+    assert {k: v for k, v in again.power.items() if k[2] >= 1} == {
+        (row["request_id"], row["port_id"], (datetime.fromisoformat(row["slot_start"]) - p.t0_time) // timedelta(minutes=15)):
+        row["power_kw"] for row in swapped}
+
+
+def test_published_schedule_is_replaced_when_new_one_is_better() -> None:
+    first_problem = problem(twins())
+    stale = published(solve(first_problem), first_problem)
+    stale = [row for row in stale if row["request_id"] == "1"]
+    p = problem(twins(stale))
+    sol = solve(p)
+    assert valid(p, sol)
+    assert sol.shortfall["2"] <= 1e-6
+    assert "kept_previous" not in sol.stage_ms

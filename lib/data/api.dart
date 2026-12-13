@@ -380,6 +380,11 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> getAdminRuns({int limit = 50}) =>
       _getMonitoring('/api/v1/admin/runs?limit=$limit', 'runs');
 
+  Future<Map<String, dynamic>> acknowledgeDeadEvents({int? clusterId}) =>
+      _writeJson('POST', '/api/v1/admin/events/dead/ack', {
+        'cluster_id': ?clusterId,
+      });
+
   Future<Map<String, dynamic>> _getMonitoring(String path, String key) async {
     final result = await getJson(path).timeout(const Duration(seconds: 10));
     if (result[key] is! List) {

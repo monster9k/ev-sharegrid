@@ -421,7 +421,9 @@ CREATE TABLE outbox_event (
     -- PENDING / PUBLISHED / FAILED (thử lại lúc next_attempt_at) / DEAD (migration 100).
     status VARCHAR(20) DEFAULT 'PENDING',
     next_attempt_at TIMESTAMPTZ,
-    last_error TEXT
+    last_error TEXT,
+    acknowledged_at TIMESTAMPTZ,
+    acknowledged_by BIGINT
 );
 
 -- 20. audit_log (ticket 17, D-09): thao tác ADMIN/HOST làm đổi dữ liệu, cũ -> mới.

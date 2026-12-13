@@ -568,7 +568,7 @@
           "type": "integer"
         },
         "previous_schedule": {
-          "description": "Lịch MPC cũ. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot.",
+          "description": "Lịch MPC cũ: slot đã chạy, slot hiện tại (đóng băng) và lịch tương lai đã công bố. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot; lịch tương lai chỉ dùng để phạt thay đổi và được giữ nguyên khi lịch mới không tốt hơn theo thứ tự mục tiêu.",
           "items": {
             "$ref": "#/$defs/ScheduleItem"
           },
@@ -1296,7 +1296,7 @@
               "type": "integer"
             },
             "previous_schedule": {
-              "description": "Lịch MPC cũ. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot.",
+              "description": "Lịch MPC cũ: slot đã chạy, slot hiện tại (đóng băng) và lịch tương lai đã công bố. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot; lịch tương lai chỉ dùng để phạt thay đổi và được giữ nguyên khi lịch mới không tốt hơn theo thứ tự mục tiêu.",
               "items": {
                 "$ref": "#/$defs/ScheduleItem"
               },
@@ -2493,7 +2493,7 @@
               "type": "integer"
             },
             "previous_schedule": {
-              "description": "Lịch MPC cũ. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot.",
+              "description": "Lịch MPC cũ: slot đã chạy, slot hiện tại (đóng băng) và lịch tương lai đã công bố. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot; lịch tương lai chỉ dùng để phạt thay đổi và được giữ nguyên khi lịch mới không tốt hơn theo thứ tự mục tiêu.",
               "items": {
                 "$ref": "#/$defs/ScheduleItem"
               },

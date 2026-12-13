@@ -1,0 +1,2 @@
+ALTER TABLE outbox_event ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ;
+ALTER TABLE outbox_event ADD COLUMN IF NOT EXISTS acknowledged_by BIGINT;

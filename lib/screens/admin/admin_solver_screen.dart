@@ -110,40 +110,75 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     'SOLVER_ERROR': 'bộ giải chính gặp lỗi',
   };
 
-  /// Cảnh báo khi outbox có event DEAD: thay đổi của người dùng chưa được
-  /// phản ánh vào lịch và worker không tự thử lại nữa (CLAUDE.md §8).
+  bool _acknowledging = false;
+
+  Future<void> _acknowledge() async {
+    setState(() => _acknowledging = true);
+    try {
+      await _api.acknowledgeDeadEvents();
+      if (!mounted) return;
+      _reload();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không đánh dấu được: ${error.message}')),
+      );
+    } finally {
+      if (mounted) setState(() => _acknowledging = false);
+    }
+  }
+
   Widget? _deadWarning(PortalRow totals, List<PortalRow> queue) {
     final dead = _int(totals['dead_events']) ?? 0;
     if (dead <= 0) return null;
+    final unscheduled = _int(totals['dead_unscheduled']) ?? dead;
+    final covered = dead - unscheduled;
+    final urgent = unscheduled > 0;
     final clusters = [
       for (final row in queue)
-        if ((_int(row['dead_events']) ?? 0) > 0)
+        if ((_int(row['dead_unscheduled'] ?? row['dead_events']) ?? 0) > 0)
           '${row['cluster_name'] ?? 'Cụm #${row['cluster_id']}'}: '
-              '${_count(row['dead_events'])}',
+              '${_count(row['dead_unscheduled'] ?? row['dead_events'])}',
     ].join(' · ');
+    final message = urgent
+        ? '${_count(unscheduled)} event hết lượt thử (DEAD) chưa có lượt tối ưu '
+              'nào chạy sau đó${clusters.isEmpty ? '' : ' – $clusters'}. '
+              'Kiểm tra AI Engine và worker rồi tối ưu lại cụm.'
+              '${covered > 0 ? ' ${_count(covered)} event DEAD khác đã được lượt tối ưu sau phản ánh.' : ''}'
+        : '${_count(dead)} event hết lượt thử (DEAD) đã được lượt tối ưu chạy '
+              'sau đó phản ánh vào lịch; lịch hiện tại không bị ảnh hưởng.';
+    final color = urgent ? AppColors.red : AppColors.navy;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.redBg,
-        border: Border.all(color: AppColors.red.withValues(alpha: .4)),
+        color: urgent ? AppColors.redBg : AppColors.sky100,
+        border: Border.all(color: color.withValues(alpha: .4)),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, color: AppColors.red, size: 20),
+          Icon(
+            urgent ? Icons.error_outline : Icons.info_outline,
+            color: color,
+            size: 20,
+          ),
           const Gap(10),
           Expanded(
             child: Text(
-              '${_count(dead)} event hết lượt thử (DEAD) chưa được xếp lịch'
-              '${clusters.isEmpty ? '' : ' – $clusters'}. Kiểm tra AI Engine '
-              'và worker rồi tối ưu lại cụm.',
+              message,
               style: AppFonts.body(
                 size: 13,
                 weight: FontWeight.w600,
-                color: AppColors.red,
+                color: color,
               ),
             ),
+          ),
+          const Gap(10),
+          WebBtn(
+            _acknowledging ? 'Đang lưu…' : 'Đã xử lý',
+            icon: Icons.done_all,
+            onTap: _acknowledging ? null : _acknowledge,
           ),
         ],
       ),

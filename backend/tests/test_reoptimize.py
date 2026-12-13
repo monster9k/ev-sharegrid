@@ -214,7 +214,66 @@ def test_the_running_slot_is_sent_as_previous_schedule_and_kept(db_conn, cluster
     assert [(row["slot_start"], row["power_kw"]) for row in snapshots[1]["previous_schedule"]] == [
         (slot0.isoformat(), 7.0)
     ]
-    assert active_slots(db_conn, rid) == [(slot0, second.input_version)]
+    assert active_slots(db_conn, rid) == [(slot0, first_version(db_conn, rid))]
+
+
+def first_version(db_conn, request_id):
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT MIN(version) FROM schedule WHERE request_id = %s", (request_id,))
+        value = cursor.fetchone()[0]
+    db_conn.commit()
+    return value
+
+
+def table_counts(db_conn, request_id):
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM schedule WHERE request_id = %s", (request_id,))
+        schedules = cursor.fetchone()[0]
+        cursor.execute("SELECT COUNT(*) FROM run_request WHERE request_id = %s", (request_id,))
+        results = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT COUNT(*) FROM notification WHERE request_id = %s AND type = 'SCHEDULE_CHANGED'", (request_id,),
+        )
+        notices = cursor.fetchone()[0]
+    db_conn.commit()
+    return schedules, results, notices
+
+
+def test_unchanged_schedule_keeps_its_rows_version_and_sends_no_notice(db_conn, cluster, monkeypatch):
+    from backend.reoptimize import reoptimize_cluster
+
+    slot0, rid, pid = cluster["slot0"], cluster["request_id"], cluster["port_id"]
+    later = slot0 + timedelta(hours=1)
+    snapshots = []
+
+    def ai(snapshot):
+        snapshots.append(snapshot)
+        return ai_answer(snapshot, [(rid, pid, later, 7), (rid, pid, later + timedelta(minutes=15), 7)])
+
+    monkeypatch.setattr(ai_contract, "_call_ai", ai)
+    first = reoptimize_cluster(cluster["cluster_id"], trigger_type="NEW_BOOKING")
+    before = table_counts(db_conn, rid)
+    second = reoptimize_cluster(cluster["cluster_id"], trigger_type="PERIODIC")
+
+    assert second.status == "COMPLETED", second
+    assert [(row["slot_start"], row["power_kw"]) for row in snapshots[1]["previous_schedule"]] == [
+        (later.isoformat(), 7.0), ((later + timedelta(minutes=15)).isoformat(), 7.0),
+    ]
+    assert table_counts(db_conn, rid) == before == (2, 1, 0)
+    assert active_slots(db_conn, rid) == [(later, first.input_version), (later + timedelta(minutes=15), first.input_version)]
+
+
+def test_changed_schedule_gets_a_new_version_and_a_notice(db_conn, cluster, monkeypatch):
+    from backend.reoptimize import reoptimize_cluster
+
+    slot0, rid, pid = cluster["slot0"], cluster["request_id"], cluster["port_id"]
+    starts = iter([slot0 + timedelta(hours=1), slot0 + timedelta(hours=2)])
+    monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: ai_answer(snapshot, [(rid, pid, next(starts), 7)]))
+    reoptimize_cluster(cluster["cluster_id"], trigger_type="NEW_BOOKING")
+    second = reoptimize_cluster(cluster["cluster_id"], trigger_type="PERIODIC")
+
+    assert active_slots(db_conn, rid) == [(slot0 + timedelta(hours=2), second.input_version)]
+    assert table_counts(db_conn, rid) == (2, 2, 1)
 
 
 def test_ai_failure_is_reported_as_an_outcome_not_raised(db_conn, cluster, monkeypatch):
