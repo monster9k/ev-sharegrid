@@ -95,7 +95,7 @@ class LateArrival(BaseModel):
     @model_validator(mode="after")
     def _exactly_one(self) -> "LateArrival":
         if (self.delay_minutes is None) == (self.new_arrival_time is None):
-            raise ValueError("Gửi đúng một trong delay_minutes hoặc new_arrival_time")
+            raise ValueError("Chọn một trong hai: số phút đến trễ hoặc giờ đến mới")
         return self
 
     def arrival_after(self, arrival: datetime) -> datetime:

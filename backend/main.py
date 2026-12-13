@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from backend.auth import check_startup_configuration, is_production
+from backend.errors import register_error_handlers
 from backend.routes.auth import router as auth_router
 from backend.routes.admin import router as admin_router
 from backend.routes.admin_monitoring import router as admin_monitoring_router
@@ -44,6 +45,7 @@ app = FastAPI(
     redoc_url="/redoc" if _docs_enabled else None,
     openapi_url="/openapi.json" if _docs_enabled else None,
 )
+register_error_handlers(app)
 
 cors_origins = [
     origin.strip()

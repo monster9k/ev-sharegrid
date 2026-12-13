@@ -422,12 +422,19 @@ def transition(
             cursor, result.request_id, "slot_start + INTERVAL '15 minutes' > %s", (at,),
         )
         _set_status(cursor, result.request_id, target)
-        _notify(
-            cursor, request, "NO_SHOW", "Lịch sạc đã bị giải phóng",
-            f"Yêu cầu sạc #{result.request_id}: quá giờ đến {_hhmm(request['arrival_time'])} "
-            f"mà chưa check-in nên lịch từ {_hhmm(at)} đã được nhả cho xe khác. "
-            "Hãy đặt lại nếu bạn vẫn cần sạc.",
-        )
+        if result.freed_slots and at < request["departure_time"]:
+            body = (
+                f"Yêu cầu sạc #{result.request_id}: quá giờ đến {_hhmm(request['arrival_time'])} "
+                f"mà chưa check-in nên lịch từ {_hhmm(at)} đã được nhả cho xe khác. "
+                "Hãy đặt lại nếu bạn vẫn cần sạc."
+            )
+        else:
+            body = (
+                f"Yêu cầu sạc #{result.request_id}: không check-in trong khung "
+                f"{_hhmm(request['arrival_time'])}–{_hhmm(request['departure_time'])} "
+                "nên được ghi nhận là không đến. Hãy đặt lại nếu bạn vẫn cần sạc."
+            )
+        _notify(cursor, request, "NO_SHOW", "Lịch sạc đã bị giải phóng", body)
     elif event == "HOLD_EXPIRED":
         result.freed_slots = _retire_slots(
             cursor, result.request_id, "slot_start + INTERVAL '15 minutes' > %s", (at,),

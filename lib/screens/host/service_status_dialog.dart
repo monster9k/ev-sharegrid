@@ -93,11 +93,3 @@ String? expectedBackLabel(Object? raw) {
   return 'Dự kiến hoạt động lại ${formatVietnamTime(instant)} '
       '${formatChargingDate(vietnamWallTime(instant))}';
 }
-
-/// Vietnamese label for a `port.status`.
-String portStatusLabel(String status) => switch (status) {
-  'ACTIVE' => 'Hoạt động',
-  'MAINTENANCE' => 'Bảo trì',
-  'OFFLINE' => 'Ngừng hoạt động',
-  final other => other,
-};

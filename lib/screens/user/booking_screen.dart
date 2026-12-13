@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../data/idempotency.dart';
 import '../../data/job_poller.dart';
@@ -59,6 +60,8 @@ class _BookingScreenState extends State<BookingScreen> {
   bool _submitting = false;
   String? _loadError;
   String? _submitError;
+  int? _conflictingRequestId;
+  final _scroll = ScrollController();
 
   /// `detail.suggestions` of the last rejected booking (ticket 13):
   /// `TIME_WINDOW` refills the times, `STATION` switches station.
@@ -91,6 +94,7 @@ class _BookingScreenState extends State<BookingScreen> {
   @override
   void dispose() {
     _poller?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -265,6 +269,7 @@ class _BookingScreenState extends State<BookingScreen> {
     setState(() {
       _submitting = true;
       _submitError = null;
+      _conflictingRequestId = null;
       _suggestions = const [];
     });
     try {
@@ -299,9 +304,26 @@ class _BookingScreenState extends State<BookingScreen> {
       setState(() {
         _submitError = _errorMessage(error);
         _suggestions = error is ApiException ? error.suggestions : const [];
+        _conflictingRequestId = error is ApiException
+            ? asNum(error.details['conflicting_request_id'])?.toInt()
+            : null;
       });
+      _revealSubmitError();
     } finally {
       if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _revealSubmitError() async {
+    await WidgetsBinding.instance.endOfFrame;
+    for (var i = 0; i < 4 && mounted && _scroll.hasClients; i++) {
+      final target = _scroll.position.maxScrollExtent;
+      if ((_scroll.offset - target).abs() < 1) break;
+      await _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
     }
   }
 
@@ -417,15 +439,7 @@ class _BookingScreenState extends State<BookingScreen> {
     return null;
   }
 
-  /// Errors in the shared contract carry a Vietnamese `message` meant for
-  /// the user as-is; older string details keep the HTTP status suffix.
-  String _errorMessage(Object error) => switch (error) {
-    ApiException(code: _?) => error.message,
-    ApiException() => error.userMessage,
-    FormatException(:final message) => message,
-    TimeoutException() => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
-    _ => 'Không thể kết nối máy chủ. Vui lòng thử lại.',
-  };
+  String _errorMessage(Object error) => describeError(error);
 
   String get _connector => _vehicle?['connector_type']?.toString() ?? '';
   String? get _vehicleTypeLabel => switch (_vehicle?['vehicle_type']) {
@@ -682,6 +696,7 @@ class _BookingScreenState extends State<BookingScreen> {
         : 'Đăng nhập để gửi yêu cầu';
 
     return UserScaffold(
+      scrollController: _scroll,
       showSimulationTag: false,
       gap: 14,
       actionBar: GlassActionBar(
@@ -720,7 +735,7 @@ class _BookingScreenState extends State<BookingScreen> {
         ),
         if (_loadingData || _loadingStation || _submitting)
           const LinearProgressIndicator(minHeight: 3),
-        if (_loadError != null) _ErrorBox(_loadError!),
+        if (_loadError != null) ErrorBanner(_loadError!),
         SegmentedButton<bool>(
           segments: const [
             ButtonSegment(value: true, label: Text('Nhanh 1 bước')),
@@ -750,7 +765,7 @@ class _BookingScreenState extends State<BookingScreen> {
                     BoldText(_station?['name']?.toString() ?? 'Chưa chọn trạm'),
                     MutedText(
                       _station == null
-                          ? 'Đang tải danh sách trạm thật từ máy chủ.'
+                          ? 'Đang tải danh sách trạm từ máy chủ.'
                           : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
                       size: 12,
                     ),
@@ -859,7 +874,7 @@ class _BookingScreenState extends State<BookingScreen> {
                 children: [
                   Expanded(
                     child: _TimeTile(
-                      label: 'Giờ đến (arrival)',
+                      label: 'Giờ đến',
                       value: _dateTimeLabel(_arrival),
                       onTap: () => _pick(true),
                     ),
@@ -867,7 +882,7 @@ class _BookingScreenState extends State<BookingScreen> {
                   const Gap(8),
                   Expanded(
                     child: _TimeTile(
-                      label: 'Giờ lấy xe (departure)',
+                      label: 'Giờ lấy xe',
                       value: _dateTimeLabel(_departure),
                       onTap: () => _pick(false),
                       error: !timeOk,
@@ -962,7 +977,18 @@ class _BookingScreenState extends State<BookingScreen> {
             ),
           ],
         ),
-        if (_submitError != null) _ErrorBox(_submitError!),
+        if (_submitError != null)
+          ErrorBanner(
+            _submitError!,
+            actions: [
+              if (_conflictingRequestId case final id?)
+                TextButton(
+                  key: const Key('open-conflicting-request'),
+                  onPressed: () => context.go('/schedule?requestId=$id'),
+                  child: Text('Xem ${requestRef(id).toLowerCase()} đang trùng'),
+                ),
+            ],
+          ),
         if (_suggestions.isNotEmpty)
           _Suggestions(
             suggestions: _suggestions,
@@ -1049,21 +1075,6 @@ class _Suggestions extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ErrorBox extends StatelessWidget {
-  const _ErrorBox(this.message);
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: AppColors.redBg,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Text(message, style: AppFonts.body(size: 13, color: AppColors.red)),
-  );
 }
 
 class _Section extends StatelessWidget {

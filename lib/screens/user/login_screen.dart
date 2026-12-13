@@ -107,7 +107,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'Email hoặc mật khẩu không đúng.',
       ApiException(statusCode: 409 || 422 || 429) when !profile =>
         cause.message,
-      ApiException(:final statusCode) => 'Máy chủ trả lỗi HTTP $statusCode.',
+      ApiException() => cause.userMessage,
       TimeoutException() => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
       http.ClientException() =>
         'Không thể kết nối máy chủ. Hãy kiểm tra kết nối và thử lại.',

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
+import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -76,8 +78,7 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
     }
   }
 
-  static String _num(Object? value) =>
-      value is num ? value.toStringAsFixed(2).replaceAll('.', ',') : '—';
+  static String _num(Object? value) => value is num ? vnDec(value, 2) : '—';
 
   static String _metrics(Object? metrics) {
     if (metrics is! Map) return 'Chưa có sai số holdout';
@@ -146,7 +147,10 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                       'RANDOM_FOREST',
                       'XGBOOST',
                     ])
-                      DropdownMenuItem(value: model, child: Text(model)),
+                      DropdownMenuItem(
+                        value: model,
+                        child: Text(forecastModelLabel(model)),
+                      ),
                   ],
                   onChanged: _running
                       ? null
@@ -219,14 +223,14 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 BoldText(
-                  'Đã huấn luyện ${_training!['trained_hours']} giờ lịch sử · Tốt nhất ${_training!['best_model']}',
+                  'Đã huấn luyện ${_training!['trained_hours']} giờ lịch sử · Tốt nhất: ${forecastModelLabel(_training!['best_model'])}',
                 ),
                 MutedText(_label(_training!['data_label'])),
                 for (final row in portalRows(_training!['results']))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: BoldText(
-                      '${row['requested_model']} → ${row['model']}',
+                      '${forecastModelLabel(row['requested_model'])} → ${forecastModelLabel(row['model'])}',
                     ),
                     trailing: MutedText(_metrics(row['metrics'])),
                   ),
@@ -239,7 +243,7 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 BoldText(
-                  'Cụm #${forecast['cluster_id']} · Mô hình thực tế ${forecast['model']} · $_ms ms',
+                  'Cụm #${forecast['cluster_id']} · Mô hình đã dùng: ${forecastModelLabel(forecast['model'])} · chạy ${vnDec((_ms ?? 0) / 1000, 1)} giây',
                 ),
                 MutedText(_label(forecast['data_label'])),
                 MutedText(_metrics(forecast['metrics'])),
@@ -250,7 +254,7 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: BoldText(_time(row['hour_start'])),
-                    trailing: MutedText('${row['pred_arrivals']} lượt'),
+                    trailing: MutedText('${vnNum(row['pred_arrivals'])} lượt'),
                   ),
               ],
             ),

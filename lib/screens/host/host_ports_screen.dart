@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
+import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
 import '../../widgets/source_badge.dart';
@@ -34,18 +36,29 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
       'control_type': PortalField(
         'Kiểu điều khiển',
         choices: ['CONTINUOUS', 'ON_OFF_SWITCH'],
+        choiceLabel: controlTypeLabel,
       ),
       'min_power_kw': PortalField(
         'Công suất nhỏ nhất (kW)',
         initial: '0',
         isNumber: true,
+        min: 0,
+        max: 100000,
       ),
-      'max_power_kw': PortalField('Công suất lớn nhất (kW)', isNumber: true),
+      'max_power_kw': PortalField(
+        'Công suất lớn nhất (kW)',
+        isNumber: true,
+        min: 0,
+        minInclusive: false,
+        max: 100000,
+      ),
     });
     if (!mounted || form == null) return;
     await perform(
       () => _api.addHostPort(stationId, form),
-      (result) => 'Cổng #${result['port_id']} · ${result['status']}',
+      (result) =>
+          'Đã thêm cổng ${result['port_code'] ?? form['port_code']} · '
+          '${portStatusLabel(result['status'])}',
     );
   }
 
@@ -152,10 +165,11 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
                     children: [
                       BoldText(
                         '${port['port_code']} · ${port['connector_type']} · '
-                        '${portStatusLabel('${port['status']}')}',
+                        '${portStatusLabel(port['status'])}',
                       ),
                       SourcedValue(
-                        '${port['min_power_kw']}–${port['max_power_kw']} kW',
+                        '${vnNum(port['min_power_kw'])}–${vnNum(port['max_power_kw'])} kW'
+                        ' · ${controlTypeLabel(port['control_type'])}',
                         port['source_type'],
                       ),
                       if (expectedBackLabel(port['expected_back_at'])

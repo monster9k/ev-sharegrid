@@ -25,6 +25,7 @@ import 'screens/admin/admin_solver_screen.dart';
 import 'screens/admin/admin_benchmark_screen.dart';
 import 'screens/admin/admin_forecast_screen.dart';
 import 'screens/admin/admin_audit_screen.dart';
+import 'screens/not_found_screen.dart';
 import 'widgets/mobile_frame.dart';
 
 GoRoute _page(String path, Widget Function() build) => GoRoute(
@@ -182,6 +183,15 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
       }
       return null;
     },
+    errorBuilder: (context, state) => NotFoundScreen(
+      path: state.uri.path,
+      home: switch (client.role) {
+        'HOST' => '/host/stations',
+        'ADMIN' => '/admin/clusters',
+        'USER' => '/home',
+        _ => '/',
+      },
+    ),
     routes: [
       ShellRoute(
         builder: (context, state, child) => MobileFrame(child: child),

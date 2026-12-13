@@ -208,12 +208,30 @@ def test_sweeper_marks_no_show_after_grace_and_releases_future_slots(site, db_co
         db_conn, "SELECT user_id, type, body FROM notification WHERE request_id = %s", (absent,),
     )
     assert (user_id, kind) == (absent_user, "NO_SHOW")
-    assert f"#{absent}" in body
+    assert f"#{absent}" in body and "đã được nhả cho xe khác" in body
     [(trigger, request_ids)] = fetch(
         db_conn, "SELECT trigger_type, request_ids FROM optimization_job "
         "WHERE cluster_id = %s AND status = 'QUEUED'", (site["cluster_id"],),
     )
     assert trigger == "SWEEP" and request_ids == [absent]
+
+
+def test_no_show_after_departure_does_not_claim_slots_were_released(site, db_conn):
+    now = datetime.now(TZ)
+    arrival = floor15(now) - timedelta(hours=3)
+    with db_conn.cursor() as cursor:
+        _, absent = add_request(
+            cursor, site["cluster_id"], site["station_id"], arrival=arrival,
+            departure=arrival + timedelta(hours=1), status="CONFIRMED",
+        )
+        add_slots(cursor, absent, site["port_id"], arrival, 4)
+    db_conn.commit()
+
+    sessions.sweep(grace_minutes=15)
+
+    [(body,)] = fetch(db_conn, "SELECT body FROM notification WHERE request_id = %s", (absent,))
+    assert "đã được nhả" not in body
+    assert "không đến" in body
 
 
 def test_simulator_records_energy_of_completed_slots_on_the_open_session(charging, db_conn):

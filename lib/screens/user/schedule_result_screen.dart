@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../data/models.dart';
 import '../../theme.dart';
@@ -99,9 +100,8 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     }
   }
 
-  String _errorMessage(Object error) => error is ApiException
-      ? error.userMessage
-      : 'Không thể tải lịch từ máy chủ: $error';
+  String _errorMessage(Object error) =>
+      describeError(error, fallback: 'Không thể tải lịch từ máy chủ.');
 
   Map<String, dynamic> get _data {
     final root = _schedule ?? const <String, dynamic>{};
@@ -226,10 +226,22 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     (maxPower, slot) => _power(slot) > maxPower ? _power(slot) : maxPower,
   );
 
+  String _solverLine(String? algorithm, String? solverStatus) {
+    final solveMs = asNum(_data['solve_ms']);
+    final parts = [
+      if (algorithm != null && algorithm != '—') 'Thuật toán $algorithm',
+      if (solverStatusHint(solverStatus).isNotEmpty)
+        solverStatusHint(solverStatus),
+      if (solveMs != null) 'giải trong ${vnDec(solveMs / 1000, 1)} giây',
+    ];
+    return parts.isEmpty
+        ? 'Thông tin bộ giải chưa được trả về'
+        : parts.join(' · ');
+  }
+
   String _fmtNumber(Object? value, {int fractionDigits = 2}) {
     if (value == null) return '—';
-    if (value is num) return value.toStringAsFixed(fractionDigits);
-    return value.toString();
+    return vnNum(value, maxDigits: fractionDigits);
   }
 
   /// Trường điền sẵn cho form đặt lại (không có endpoint "sửa request":
@@ -386,7 +398,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Pill(
-                      status ?? '—',
+                      requestStatusLabel(status),
                       bg: status == 'CONFIRMED'
                           ? AppColors.success
                           : AppColors.warning,
@@ -395,19 +407,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                     if (solverStatus != null) solverStatusPill(solverStatus),
                     if (version != null) Pill.neutral('Lịch v$version'),
                     MutedText(
-                      [
-                            if (algorithm != null && algorithm != '—')
-                              algorithm,
-                            if (_data['solve_ms'] != null)
-                              '${_fmtNumber(_data['solve_ms'])} ms',
-                          ].join(' · ').isEmpty
-                          ? 'Thông tin bộ giải chưa được trả về'
-                          : [
-                              if (algorithm != null && algorithm != '—')
-                                algorithm,
-                              if (_data['solve_ms'] != null)
-                                '${_fmtNumber(_data['solve_ms'])} ms',
-                            ].join(' · '),
+                      _solverLine(algorithm, solverStatus),
                       size: 12,
                       color: AppColors.skyInk,
                     ),
@@ -461,18 +461,15 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                 children: [
                   _Metric(
                     label: 'Đáp ứng nhu cầu',
-                    value:
-                        '${fulfillmentPct.toStringAsFixed(fulfillmentPct % 1 == 0 ? 0 : 1)}%',
+                    value: '${vnNum(fulfillmentPct, maxDigits: 1)}%',
                     note: expectedSoc != null
-                        ? 'SOC dự kiến: ${expectedSoc.toStringAsFixed(expectedSoc % 1 == 0 ? 0 : 1)}%'
-                        : 'theo kết quả API',
+                        ? 'Pin dự kiến: ${vnNum(expectedSoc, maxDigits: 1)}%'
+                        : 'theo kết quả máy chủ',
                     width: width,
                   ),
                   _Metric(
                     label: 'Điện thiếu',
-                    value: shortfall.toStringAsFixed(
-                      shortfall % 1 == 0 ? 0 : 2,
-                    ),
+                    value: vnNum(shortfall),
                     note: 'kWh',
                     width: width,
                   ),
@@ -867,7 +864,7 @@ class _SlotLine extends StatelessWidget {
               const Gap(6),
               Expanded(
                 child: Text(
-                  '${formatVietnamTime(start)} · Cổng $port · ${powerKw.toStringAsFixed(1)} kW',
+                  '${formatVietnamTime(start)} · Cổng $port · ${vnDec(powerKw, 1)} kW',
                   style: AppFonts.body(size: 12),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -889,7 +886,7 @@ class _SlotLine extends StatelessWidget {
                 size: 11,
               ),
               const Spacer(),
-              MutedText('${energyKwh.toStringAsFixed(2)} kWh', size: 11),
+              MutedText('${vnDec(energyKwh, 2)} kWh', size: 11),
             ],
           ),
         ],
@@ -910,10 +907,7 @@ class FeasibilityCard extends StatelessWidget {
     'OTHER_STATION': 'Trạm khác cùng cụm',
   };
 
-  static String _kwh(Object? value) {
-    final number = (value as num?)?.toDouble() ?? 0;
-    return number.toStringAsFixed(number % 1 == 0 ? 0 : 2);
-  }
+  static String _kwh(Object? value) => vnNum(asNum(value) ?? 0);
 
   @override
   Widget build(BuildContext context) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -20,6 +21,7 @@ class ApiException implements Exception {
     this.message, {
     this.code,
     this.suggestions = const [],
+    this.details = const {},
   });
 
   final int statusCode;
@@ -34,15 +36,51 @@ class ApiException implements Exception {
   /// `detail.suggestions`; each item is a map with a `type`.
   final List<Map<String, dynamic>> suggestions;
 
-  String get userMessage => switch (statusCode) {
-    401 => 'Vui lòng đăng nhập lại. (HTTP 401)',
-    403 => 'Tài khoản không có quyền thực hiện thao tác này. (HTTP 403)',
-    _ => '$message (HTTP $statusCode)',
-  };
+  final Map<String, dynamic> details;
+
+  static final _vietnamese = RegExp(
+    '[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]',
+    caseSensitive: false,
+  );
+
+  String get userMessage {
+    if (code != null && _vietnamese.hasMatch(message)) return message;
+    return switch (statusCode) {
+      401 => 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      403 => 'Tài khoản không có quyền thực hiện thao tác này.',
+      404 => 'Không tìm thấy dữ liệu cần mở.',
+      408 || 504 => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
+      409 => 'Dữ liệu vừa thay đổi. Vui lòng tải lại rồi thử lại.',
+      413 => 'Dữ liệu gửi lên quá lớn.',
+      422 => 'Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại.',
+      429 => 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.',
+      >= 500 => 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau.',
+      _ when _vietnamese.hasMatch(message) => message,
+      _ => 'Yêu cầu chưa thực hiện được. Vui lòng thử lại.',
+    };
+  }
 
   @override
   String toString() => 'HTTP $statusCode: $message';
 }
+
+String describeError(
+  Object error, {
+  String fallback = 'Không thể kết nối máy chủ. Vui lòng thử lại.',
+}) => switch (error) {
+  ApiException() => error.userMessage,
+  ProfileLoadException(:final cause) => describeError(
+    cause,
+    fallback: fallback,
+  ),
+  TimeoutException() => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
+  FormatException(:final message)
+      when ApiException._vietnamese.hasMatch(message) =>
+    message,
+  StateError(:final message) when ApiException._vietnamese.hasMatch(message) =>
+    message,
+  _ => fallback,
+};
 
 /// The credentials were accepted, but the account could not be loaded.
 class ProfileLoadException implements Exception {
@@ -810,6 +848,7 @@ class ApiClient extends ChangeNotifier {
       var detail = text.trim();
       String? code;
       var suggestions = const <Map<String, dynamic>>[];
+      var details = const <String, dynamic>{};
       try {
         final decoded = jsonDecode(text);
         if (decoded is Map && decoded['detail'] != null) {
@@ -822,6 +861,9 @@ class ApiClient extends ChangeNotifier {
           };
           if (value is Map) {
             code = value['code']?.toString();
+            if (value['details'] case final Map raw) {
+              details = Map<String, dynamic>.from(raw);
+            }
             final raw = value['suggestions'];
             if (raw is List) {
               suggestions = raw
@@ -839,6 +881,7 @@ class ApiClient extends ChangeNotifier {
         detail.isEmpty ? 'Yêu cầu API thất bại.' : detail,
         code: code,
         suggestions: suggestions,
+        details: details,
       );
     }
     if (text.trim().isEmpty) return <String, dynamic>{};

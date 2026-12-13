@@ -15,7 +15,7 @@ from ai_engine.schemas import (
 )
 from backend.ai_contract import AIUpstreamError
 from backend.clock import VN_TZ, vn_iso
-from backend.errors import api_error
+from backend.errors import FIELD_LABELS, api_error
 from backend.station_lifecycle import (
     StationEdit, dry_run_cluster_snapshot, edit_station, fail_requests_at_station, notify_station_owner,
 )
@@ -48,7 +48,7 @@ class ClusterPatch(BaseModel):
             return None
         value = value.strip()
         if not value:
-            raise ValueError("value must not be blank")
+            raise ValueError("không được để trống")
         return value
 
     @field_validator("timezone")
@@ -60,14 +60,14 @@ class ClusterPatch(BaseModel):
     def _consistent(self):
         given = self.model_fields_set
         if not given:
-            raise ValueError("gửi ít nhất một trường cần sửa")
+            raise ValueError("Cần gửi ít nhất một trường cần sửa")
         for name in ("name", "province", "grid_limit_kw", "timezone", "status"):
             if name in given and getattr(self, name) is None:
-                raise ValueError(f"{name} không được null")
+                raise ValueError(f"{FIELD_LABELS.get(name, name)} không được để trống")
         if ("centroid_lat" in given) != ("centroid_lng" in given) or (
             (self.centroid_lat is None) != (self.centroid_lng is None)
         ):
-            raise ValueError("centroid_lat and centroid_lng must be supplied together")
+            raise ValueError("Vĩ độ và kinh độ tâm cụm phải nhập cùng nhau")
         return self
 
 
@@ -94,7 +94,7 @@ class AdminForecastTrain(BaseModel):
     @classmethod
     def reject_best(cls, value: list[ForecastModel]) -> list[ForecastModel]:
         if ForecastModel.BEST in value:
-            raise ValueError("models không nhận BEST")
+            raise ValueError("Danh sách mô hình huấn luyện không nhận BEST")
         return value
 
 
@@ -109,7 +109,7 @@ class TariffWindowInput(BaseModel):
     @classmethod
     def validate_clock(cls, value: str) -> str:
         if not CLOCK_PATTERN.fullmatch(value):
-            raise ValueError("time must use HH:MM from 00:00 through 24:00")
+            raise ValueError("phải theo dạng HH:MM, từ 00:00 đến 24:00")
         return value
 
 
@@ -340,7 +340,7 @@ class StationModeration(BaseModel):
     def _nonblank(cls, value: str) -> str:
         value = value.strip()
         if len(value) < 3:
-            raise ValueError("reason phải có ít nhất 3 ký tự")
+            raise ValueError("Lý do phải có ít nhất 3 ký tự")
         return value
 
 
@@ -451,7 +451,7 @@ def _valid_timezone(value: str) -> str:
     try:
         ZoneInfo(value)
     except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError("timezone phải là tên múi giờ IANA, ví dụ Asia/Ho_Chi_Minh") from exc
+        raise ValueError("phải là tên múi giờ IANA, ví dụ Asia/Ho_Chi_Minh") from exc
     return value
 
 
@@ -470,7 +470,7 @@ class ClusterCreate(BaseModel):
     def _nonblank(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("value must not be blank")
+            raise ValueError("không được để trống")
         return value
 
     @field_validator("timezone")
@@ -481,7 +481,7 @@ class ClusterCreate(BaseModel):
     @model_validator(mode="after")
     def _centroid_pair(self):
         if (self.centroid_lat is None) != (self.centroid_lng is None):
-            raise ValueError("centroid_lat and centroid_lng must be supplied together")
+            raise ValueError("Vĩ độ và kinh độ tâm cụm phải nhập cùng nhau")
         return self
 
 
@@ -738,9 +738,9 @@ def train_forecast(
 def _forecast_ai_error(exc: AIUpstreamError) -> HTTPException:
     """Lỗi AI Engine khi dự báo/huấn luyện theo hợp đồng lỗi chung (503 tạm thời, 502 phản hồi hỏng)."""
     if exc.status_code == 503:
-        return api_error(503, "AI_UNAVAILABLE", "AI Engine dự báo tạm thời không phản hồi. Vui lòng thử lại sau.",
+        return api_error(503, "AI_UNAVAILABLE", "Bộ dự báo AI tạm thời không phản hồi. Vui lòng thử lại sau.",
                          {"reason": exc.detail})
-    return api_error(502, "AI_BAD_RESPONSE", "AI Engine trả kết quả dự báo không hợp lệ.",
+    return api_error(502, "AI_BAD_RESPONSE", "Bộ dự báo AI trả kết quả không hợp lệ.",
                      {"reason": exc.detail, "upstream_status": exc.status_code})
 
 

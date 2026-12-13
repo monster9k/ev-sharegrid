@@ -47,15 +47,15 @@ class HostStationCreate(BaseModel):
     def validate_nonblank_text(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("value must not be blank")
+            raise ValueError("không được để trống")
         return value
 
     @model_validator(mode="after")
     def validate_station_hours_and_location(self):
         if (self.lat is None) != (self.lng is None):
-            raise ValueError("lat and lng must be supplied together")
+            raise ValueError("Vĩ độ và kinh độ phải nhập cùng nhau")
         if not self.is_24h and self.open_time == self.close_time:
-            raise ValueError("non-24h station open_time and close_time must differ")
+            raise ValueError("Trạm không mở 24h thì giờ mở và giờ đóng cửa phải khác nhau")
         return self
 
 
@@ -71,15 +71,15 @@ class HostPortCreate(BaseModel):
     def validate_port_code(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("port_code must not be blank")
+            raise ValueError("không được để trống")
         return value
 
     @model_validator(mode="after")
     def validate_power(self):
         if self.min_power_kw > self.max_power_kw:
-            raise ValueError("min_power_kw must be <= max_power_kw")
+            raise ValueError("Công suất tối thiểu không được lớn hơn công suất tối đa")
         if self.control_type == "ON_OFF_SWITCH" and self.min_power_kw != self.max_power_kw:
-            raise ValueError("ON_OFF_SWITCH requires min_power_kw == max_power_kw")
+            raise ValueError("Cổng bật/tắt cần công suất tối thiểu bằng công suất tối đa")
         return self
 
 
@@ -93,9 +93,9 @@ class PortStatusPatch(BaseModel):
         if self.expected_back_at is None:
             return self
         if self.status == "ACTIVE":
-            raise ValueError("expected_back_at chỉ dùng khi cổng MAINTENANCE hoặc OFFLINE")
+            raise ValueError("Thời gian dự kiến hoạt động lại chỉ dùng khi cổng đang bảo trì hoặc ngừng hoạt động")
         if self.expected_back_at <= datetime.now(timezone.utc):
-            raise ValueError("expected_back_at phải ở tương lai")
+            raise ValueError("Thời gian dự kiến hoạt động lại phải ở tương lai")
         return self
 
 

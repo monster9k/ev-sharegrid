@@ -1,7 +1,8 @@
 """Hợp đồng lỗi API dùng chung: {"detail": {"code", "message", "details", "suggestions"}}.
 
 Mọi lỗi do route tự ném phải theo hợp đồng này với message tiếng Việt; FE hiển thị
-``detail.message``. Lỗi 422 do FastAPI tự sinh (validate body/query) giữ dạng danh sách.
+``detail.message``. Lỗi 422 do FastAPI tự sinh (validate body/query) cũng theo hợp đồng này
+(``VALIDATION_ERROR``) và không chép lại dữ liệu gửi lên.
 """
 
 from __future__ import annotations
@@ -108,3 +109,82 @@ def test_unknown_notification_uses_the_contract():
         app.dependency_overrides.clear()
 
     _assert_contract(response, 404, "NOTIFICATION_NOT_FOUND")
+
+
+def _as_admin():
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(1, "ADMIN", "a@x.vn", "A")
+
+
+def test_body_validation_error_is_vietnamese_contract_without_input():
+    _as_admin()
+    try:
+        response = TestClient(app).patch("/api/v1/admin/clusters/1", json={"grid_limit_kw": -5})
+    finally:
+        app.dependency_overrides.clear()
+
+    detail = _assert_contract(response, 422, "VALIDATION_ERROR")
+    assert detail["message"] == "Trần công suất cụm phải lớn hơn 0."
+    [error] = detail["details"]["errors"]
+    assert error == {
+        "field": "grid_limit_kw", "location": "body", "label": "Trần công suất cụm",
+        "type": "greater_than", "message": "Phải lớn hơn 0",
+    }
+    assert "-5" not in response.text
+    assert "Input should" not in response.text
+
+
+def test_query_validation_error_uses_the_contract():
+    _as_admin()
+    try:
+        response = TestClient(app).get("/api/v1/admin/audit-logs", params={"limit": "nhiều"})
+    finally:
+        app.dependency_overrides.clear()
+
+    detail = _assert_contract(response, 422, "VALIDATION_ERROR")
+    assert detail["details"]["errors"][0]["location"] == "query"
+    assert "nhiều" not in response.text
+
+
+def test_model_validator_message_is_shown_as_written():
+    _as_admin()
+    try:
+        response = TestClient(app).patch("/api/v1/admin/clusters/1", json={})
+    finally:
+        app.dependency_overrides.clear()
+
+    detail = _assert_contract(response, 422, "VALIDATION_ERROR")
+    assert detail["message"] == "Cần gửi ít nhất một trường cần sửa."
+
+
+def test_malformed_json_body_uses_the_contract():
+    _as_admin()
+    try:
+        response = TestClient(app).patch(
+            "/api/v1/admin/clusters/1", content=b"{not json", headers={"Content-Type": "application/json"})
+    finally:
+        app.dependency_overrides.clear()
+
+    detail = _assert_contract(response, 422, "VALIDATION_ERROR")
+    assert "not json" not in response.text
+    assert detail["details"]["errors"][0]["type"] == "json_invalid"
+
+
+def test_many_errors_are_summarised():
+    from backend.errors import validation_failed
+
+    errors = [{"type": "missing", "loc": ("body", f"f{i}"), "msg": "Field required"} for i in range(5)]
+    detail = validation_failed(errors).detail
+
+    assert detail["message"].endswith("(và 2 lỗi khác).")
+    assert len(detail["details"]["errors"]) == 5
+
+
+def test_no_validator_raises_an_english_message():
+    english = re.compile(r"raise ValueError\(f?\"[A-Za-z_ ,<=>.]+\"\)")
+    offenders = [
+        f"{path.relative_to(BACKEND_DIR)}:{number}"
+        for path in sorted((BACKEND_DIR / "routes").glob("*.py"))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if english.search(line)
+    ]
+    assert offenders == []

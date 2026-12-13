@@ -325,7 +325,7 @@ def _classify(exc: Exception, stage: str) -> _Abort:
         code = "AI_UNAVAILABLE" if stage == "solve" and exc.status_code == 503 else (
             "AI_REJECTED" if stage == "solve" else "AI_RESULT_INVALID"
         )
-        return _Abort(code, f"AI Engine không trả được lịch dùng được ({exc.detail}).", exc)
+        return _Abort(code, f"Bộ lập lịch AI chưa trả được lịch dùng được: {exc.detail}.", exc)
     if isinstance(exc, (ValueError, ValidationError)):
         if stage == "snapshot":
             return _Abort(

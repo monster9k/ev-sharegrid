@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -121,7 +122,7 @@ class _StationSlotsState extends State<_StationSlots> {
                 subtitle: MutedText(
                   'Yêu cầu #${slot['request_id']} · Cổng #${slot['port_id']} · Lịch v${slot['version']}',
                 ),
-                trailing: MutedText('${slot['power_kw']} kW'),
+                trailing: MutedText('${vnNum(slot['power_kw'])} kW'),
               ),
           ],
         ),
