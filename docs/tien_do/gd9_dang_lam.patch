@@ -1,0 +1,1982 @@
+From 18c167a0ff4235f7384beb4124d00bcf47f85f69 Mon Sep 17 00:00:00 2001
+From: Ngoc Anh <anhngocnguyen190906@gmail.com>
+Date: Mon, 14 Dec 2026 06:15:32 +0700
+Subject: [PATCH] =?UTF-8?q?chore(app):=20Giai=20=C4=91o=E1=BA=A1n=209=20?=
+ =?UTF-8?q?=C4=91ang=20l=C3=A0m=20d=E1=BB=9F=20=E2=80=93=20giao=20di?=
+ =?UTF-8?q?=E1=BB=87n=20nh=E1=BA=B9,=20tr=E1=BB=A3=20n=C4=83ng,=20s?=
+ =?UTF-8?q?=E1=BA=AFp=20c=E1=BB=95ng=20theo=20s=E1=BB=91?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Commit giữ việc đang làm của phiên GĐ5+9 khi dừng ngày 14/12 để người khác làm tiếp; chưa xong, chưa chạy hết test. Gồm: backend/port_order.py sắp cổng P1, P2, …, P10 theo số (kèm test_port_order.py), sửa các màn đăng nhập, garage, bản đồ, đặt lịch, thông báo, cổng quản lý và test/gd9_ui_test.dart. Đối chiếu mục 12 của docs/Ke_hoach_sua_loi_2026-12-13.md để biết mã nào còn thiếu.
+---
+ backend/booking_validation.py                 |   5 +-
+ backend/port_order.py                         |   8 +
+ backend/routes/host.py                        |   5 +-
+ backend/routes/requests.py                    |   6 +-
+ backend/tests/test_port_order.py              |  54 ++
+ lib/data/api.dart                             |  10 +
+ lib/router.dart                               |   6 +
+ lib/screens/admin/admin_benchmark_screen.dart |   4 +-
+ lib/screens/admin/admin_review_screen.dart    |   1 +
+ lib/screens/admin/admin_solver_screen.dart    |   9 +-
+ lib/screens/host/host_ports_screen.dart       |   2 +-
+ lib/screens/host/host_stations_screen.dart    |   1 +
+ lib/screens/user/booking_screen.dart          | 106 ++--
+ lib/screens/user/garage_screen.dart           |  26 +-
+ lib/screens/user/login_screen.dart            | 136 +++--
+ lib/screens/user/map_screen.dart              |  50 +-
+ lib/screens/user/notifications_screen.dart    |  36 +-
+ lib/screens/user/onboarding_screen.dart       |   6 +-
+ lib/screens/user/profile_screen.dart          |  45 +-
+ lib/screens/user/walk_in_screen.dart          |   4 +-
+ lib/theme.dart                                |  15 +
+ lib/widgets/common.dart                       |  47 +-
+ lib/widgets/glass.dart                        |  48 +-
+ lib/widgets/web_shell.dart                    | 184 +++---
+ test/gd9_ui_test.dart                         | 565 ++++++++++++++++++
+ test/widget_test.dart                         |  12 +-
+ 26 files changed, 1133 insertions(+), 258 deletions(-)
+ create mode 100644 backend/port_order.py
+ create mode 100644 backend/tests/test_port_order.py
+ create mode 100644 test/gd9_ui_test.dart
+
+diff --git a/backend/booking_validation.py b/backend/booking_validation.py
+index e395813..448062a 100644
+--- a/backend/booking_validation.py
++++ b/backend/booking_validation.py
+@@ -27,11 +27,13 @@ try:
+     from backend.clock import SLOT, VN_TZ
+     from backend.db import dict_cursor, transaction
+     from backend.errors import api_error
++    from backend.port_order import port_code_order
+ except ModuleNotFoundError:  # `python backend/main.py`
+     from ai_contract import station_open_windows
+     from clock import SLOT, VN_TZ
+     from db import dict_cursor, transaction
+     from errors import api_error
++    from port_order import port_code_order
+ 
+ MIN_WINDOW = SLOT
+ MAX_STATION_SUGGESTIONS = 3
+@@ -262,7 +264,8 @@ def _station(cursor, station_id: int):
+ 
+ def _ports(cursor, station_id: int):
+     cursor.execute(
+-        "SELECT port_code, connector_type, status FROM port WHERE station_id = %s ORDER BY port_code",
++        "SELECT port_code, connector_type, status FROM port WHERE station_id = %s "
++        f"ORDER BY {port_code_order()}, port_id",
+         (station_id,),
+     )
+     return cursor.fetchall()
+diff --git a/backend/port_order.py b/backend/port_order.py
+new file mode 100644
+index 0000000..b2e3f75
+--- /dev/null
++++ b/backend/port_order.py
+@@ -0,0 +1,8 @@
++from __future__ import annotations
++
++
++def port_code_order(column: str = "port_code") -> str:
++    return (
++        rf"substring({column} from '^\D*'), "
++        rf"NULLIF(substring({column} from '\d+'), '')::numeric NULLS FIRST, {column}"
++    )
+diff --git a/backend/routes/host.py b/backend/routes/host.py
+index eef08bf..d976347 100644
+--- a/backend/routes/host.py
++++ b/backend/routes/host.py
+@@ -13,6 +13,7 @@ from backend import audit, host_report, tariff_book
+ from backend.clock import SLOT, vn_iso
+ from backend.errors import api_error
+ from backend.jobs import enqueue_optimization, queued_fields
++from backend.port_order import port_code_order
+ from backend.auth import AuthUser, require_roles
+ from backend.db import connect, dict_cursor, transaction
+ from backend.station_lifecycle import MAX_STATION_POWER_KW, StationEdit, edit_station, set_station_status
+@@ -108,7 +109,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
+     try:
+         with dict_cursor(connection) as cursor:
+             cursor.execute(
+-                """
++                f"""
+                 SELECT s.station_id, s.cluster_id, s.name, s.address, s.province, s.area_label,
+                        s.status, s.verified, s.lat, s.lng, s.station_power_kw,
+                        s.supported_vehicle_type, s.is_24h,
+@@ -131,7 +132,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
+                             expected_back_at AT TIME ZONE 'Asia/Ho_Chi_Minh',
+                             'YYYY-MM-DD"T"HH24:MI:SS"+07:00"'
+                         )
+-                    ) ORDER BY port_id) AS ports
++                    ) ORDER BY {port_code_order()}, port_id) AS ports
+                     FROM port
+                     WHERE station_id = s.station_id
+                 ) p ON TRUE
+diff --git a/backend/routes/requests.py b/backend/routes/requests.py
+index 9ee1671..af9d417 100644
+--- a/backend/routes/requests.py
++++ b/backend/routes/requests.py
+@@ -23,6 +23,7 @@ try:
+     from backend.booking_validation import check_booking
+     from backend.jobs import enqueue_optimization, job_for_request
+     from backend import walkin
++    from backend.port_order import port_code_order
+ except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
+     from auth import AuthUser, require_roles
+     from db import connect, dict_cursor
+@@ -35,6 +36,7 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
+     from booking_validation import check_booking
+     from jobs import enqueue_optimization, job_for_request
+     import walkin
++    from port_order import port_code_order
+ 
+ router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
+ 
+@@ -320,10 +322,10 @@ def get_station_detail(station_id: int):
+                 raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc", station_id=station_id)
+             station = dict(station)
+             cursor.execute(
+-                """
++                f"""
+                 SELECT port_id, port_code, connector_type, control_type, status,
+                        min_power_kw, max_power_kw, expected_back_at, source_type
+-                FROM port WHERE station_id = %s ORDER BY port_code, port_id
++                FROM port WHERE station_id = %s ORDER BY {port_code_order()}, port_id
+                 """,
+                 (station_id,),
+             )
+diff --git a/backend/tests/test_port_order.py b/backend/tests/test_port_order.py
+new file mode 100644
+index 0000000..94ab03a
+--- /dev/null
++++ b/backend/tests/test_port_order.py
+@@ -0,0 +1,54 @@
++from __future__ import annotations
++
++from fastapi.testclient import TestClient
++
++from backend.db import close_pool
++from backend.main import app
++from backend.port_order import port_code_order
++from backend.tests.test_tariff_book import add_cluster, add_station_with_port, add_tariffs
++
++
++CODES = ["P10", "P2", "A1", "P11", "P9", "P3", "B"]
++EXPECTED = ["A1", "B", "P1", "P2", "P3", "P9", "P10", "P11"]
++
++
++def _station_with_ports(db_conn):
++    with db_conn.cursor() as cursor:
++        cluster_id = add_cluster(cursor)
++        add_tariffs(cursor, cluster_id)
++        station_id, _ = add_station_with_port(cursor, cluster_id)
++        for code in CODES:
++            cursor.execute(
++                "INSERT INTO port (station_id, port_code, connector_type, control_type, min_power_kw, "
++                "max_power_kw) VALUES (%s, %s, 'Type2', 'CONTINUOUS', 0, 7)",
++                (station_id, code),
++            )
++    db_conn.commit()
++    return station_id
++
++
++def test_port_codes_sort_by_number_not_by_text(db_conn):
++    station_id = _station_with_ports(db_conn)
++    with db_conn.cursor() as cursor:
++        cursor.execute(
++            f"SELECT port_code FROM port WHERE station_id = %s ORDER BY {port_code_order()}, port_id",
++            (station_id,),
++        )
++        codes = [row[0] for row in cursor.fetchall()]
++    db_conn.commit()
++
++    assert codes == EXPECTED
++
++
++def test_station_detail_lists_ports_in_number_order(db_conn):
++    station_id = _station_with_ports(db_conn)
++    close_pool()
++    try:
++        response = TestClient(app).get(f"/api/v1/stations/{station_id}")
++    finally:
++        close_pool()
++
++    assert response.status_code == 200, response.text
++    body = response.json()
++    station = body.get("data", body)
++    assert [port["port_code"] for port in station["ports"]] == EXPECTED
+diff --git a/lib/data/api.dart b/lib/data/api.dart
+index c06b1a2..122b258 100644
+--- a/lib/data/api.dart
++++ b/lib/data/api.dart
+@@ -95,6 +95,8 @@ class ApiClient extends ChangeNotifier {
+       _baseUrl = (baseUrl ?? apiBase).replaceFirst(RegExp(r'/+$'), '');
+ 
+   static const _tokenKey = 'access_token';
++  static const _introKey = 'intro_seen';
++  bool introSeen = false;
+   final http.Client _client;
+   final String _baseUrl;
+   String? _accessToken;
+@@ -180,9 +182,17 @@ class ApiClient extends ChangeNotifier {
+     }
+   }
+ 
++  Future<void> markIntroSeen() async {
++    if (introSeen) return;
++    introSeen = true;
++    final prefs = await SharedPreferences.getInstance();
++    await prefs.setBool(_introKey, true);
++  }
++
+   Future<void> restoreSession() async {
+     final version = _sessionVersion;
+     final prefs = await SharedPreferences.getInstance();
++    introSeen = prefs.getBool(_introKey) ?? introSeen;
+     if (version != _sessionVersion) return;
+     final token = prefs.getString(_tokenKey);
+     if (token == null) return;
+diff --git a/lib/router.dart b/lib/router.dart
+index c1a61ad..e847d07 100644
+--- a/lib/router.dart
++++ b/lib/router.dart
+@@ -157,8 +157,13 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
+     redirect: (context, state) {
+       final path = state.uri.path;
+       final role = client.role;
++      final intro =
++          path == '/' ||
++          path == '/onboarding' ||
++          path.startsWith('/onboarding/');
+       if (client.accessToken == null || role == null) {
+         if (client.sessionExpired && path != '/login') return '/login';
++        if (path == '/' && client.introSeen) return '/login';
+         final isPublic =
+             path == '/' ||
+             path == '/login' ||
+@@ -169,6 +174,7 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
+       final host = path == '/host' || path.startsWith('/host/');
+       final admin = path == '/admin' || path.startsWith('/admin/');
+       if (path == '/login' ||
++          intro ||
+           (host && role != 'HOST') ||
+           (admin && role != 'ADMIN')) {
+         return switch (role) {
+diff --git a/lib/screens/admin/admin_benchmark_screen.dart b/lib/screens/admin/admin_benchmark_screen.dart
+index e7bbaeb..45f534a 100644
+--- a/lib/screens/admin/admin_benchmark_screen.dart
++++ b/lib/screens/admin/admin_benchmark_screen.dart
+@@ -588,8 +588,8 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
+                   child: const Text('Xem mọi kịch bản'),
+                 ),
+           children: [
+-            SingleChildScrollView(
+-              scrollDirection: Axis.horizontal,
++            WideTable(
++              width: 1710,
+               child: SizedBox(
+                 width: 1710,
+                 child: SimpleTable(
+diff --git a/lib/screens/admin/admin_review_screen.dart b/lib/screens/admin/admin_review_screen.dart
+index 12c333a..a5efbad 100644
+--- a/lib/screens/admin/admin_review_screen.dart
++++ b/lib/screens/admin/admin_review_screen.dart
+@@ -118,6 +118,7 @@ class _AdminReviewScreenState extends PortalRowsState<AdminReviewScreen> {
+       ...operationFeedback,
+       dataPane(
+         (rows) => Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
+           children: [
+             if (rows.isEmpty)
+               const AppCard(child: MutedText('Chưa có trạm ở trạng thái này.')),
+diff --git a/lib/screens/admin/admin_solver_screen.dart b/lib/screens/admin/admin_solver_screen.dart
+index a7975bd..86743f0 100644
+--- a/lib/screens/admin/admin_solver_screen.dart
++++ b/lib/screens/admin/admin_solver_screen.dart
+@@ -358,11 +358,8 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
+     required List<String> columns,
+     required List<int> flex,
+     required List<List<Widget>> rows,
+-  }) => SingleChildScrollView(
+-    scrollDirection: Axis.horizontal,
+-    child: SizedBox(
+-      width: width,
+-      child: SimpleTable(columns: columns, flex: flex, rows: rows),
+-    ),
++  }) => WideTable(
++    width: width,
++    child: SimpleTable(columns: columns, flex: flex, rows: rows),
+   );
+ }
+diff --git a/lib/screens/host/host_ports_screen.dart b/lib/screens/host/host_ports_screen.dart
+index f515d53..cd12fb5 100644
+--- a/lib/screens/host/host_ports_screen.dart
++++ b/lib/screens/host/host_ports_screen.dart
+@@ -128,7 +128,7 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
+         final stationId = (station['station_id'] as num).toInt();
+         final ports = portalRows(station['ports']);
+         return Column(
+-          crossAxisAlignment: CrossAxisAlignment.start,
++          crossAxisAlignment: CrossAxisAlignment.stretch,
+           children: [
+             PortalStationPicker(
+               stations: stations,
+diff --git a/lib/screens/host/host_stations_screen.dart b/lib/screens/host/host_stations_screen.dart
+index c43211c..2be1dab 100644
+--- a/lib/screens/host/host_stations_screen.dart
++++ b/lib/screens/host/host_stations_screen.dart
+@@ -137,6 +137,7 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
+       ...operationFeedback,
+       dataPane(
+         (stations) => Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
+           children: [
+             if (stations.isEmpty)
+               const AppCard(child: MutedText('Chưa có trạm đăng ký.')),
+diff --git a/lib/screens/user/booking_screen.dart b/lib/screens/user/booking_screen.dart
+index 831ccd0..f273463 100644
+--- a/lib/screens/user/booking_screen.dart
++++ b/lib/screens/user/booking_screen.dart
+@@ -754,45 +754,55 @@ class _BookingScreenState extends State<BookingScreen> {
+         ),
+         AppCard(
+           padding: const EdgeInsets.all(12),
+-          child: Row(
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
+             children: [
+-              const IconBox(AppIcons.station, size: 48),
+-              const Gap(12),
+-              Expanded(
+-                child: Column(
+-                  crossAxisAlignment: CrossAxisAlignment.start,
+-                  children: [
+-                    BoldText(_station?['name']?.toString() ?? 'Chưa chọn trạm'),
+-                    MutedText(
+-                      _station == null
+-                          ? 'Đang tải danh sách trạm từ máy chủ.'
+-                          : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
+-                      size: 12,
++              Row(
++                children: [
++                  const IconBox(AppIcons.station, size: 48),
++                  const Gap(12),
++                  Expanded(
++                    child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        BoldText(
++                          _station?['name']?.toString() ?? 'Chưa chọn trạm',
++                        ),
++                        MutedText(
++                          _station == null
++                              ? 'Đang tải danh sách trạm từ máy chủ.'
++                              : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
++                          size: 12,
++                        ),
++                      ],
+                     ),
+-                  ],
+-                ),
++                  ),
++                ],
+               ),
+               if (_stations.isNotEmpty &&
+-                  (_stations.length > 1 || _station == null))
+-                SizedBox(
+-                  width: 110,
+-                  child: DropdownButtonFormField<int>(
+-                    initialValue: (_station?['station_id'] as num?)?.toInt(),
+-                    isExpanded: true,
+-                    isDense: true,
+-                    decoration: const InputDecoration(labelText: 'Đổi trạm'),
+-                    items: [
+-                      for (final station in _stations)
+-                        DropdownMenuItem(
+-                          value: (station['station_id'] as num).toInt(),
+-                          child: Text('#${station['station_id']}'),
++                  (_stations.length > 1 || _station == null)) ...[
++                const Gap(10),
++                DropdownButtonFormField<int>(
++                  key: const Key('booking-station-picker'),
++                  initialValue: (_station?['station_id'] as num?)?.toInt(),
++                  isExpanded: true,
++                  isDense: true,
++                  decoration: const InputDecoration(labelText: 'Đổi trạm'),
++                  items: [
++                    for (final station in _stations)
++                      DropdownMenuItem(
++                        value: (station['station_id'] as num).toInt(),
++                        child: Text(
++                          '${station['name'] ?? 'Trạm'} · #${station['station_id']}',
++                          overflow: TextOverflow.ellipsis,
+                         ),
+-                    ],
+-                    onChanged: (id) {
+-                      if (id != null) _selectStation(id);
+-                    },
+-                  ),
++                      ),
++                  ],
++                  onChanged: (id) {
++                    if (id != null) _selectStation(id);
++                  },
+                 ),
++              ],
+             ],
+           ),
+         ),
+@@ -874,16 +884,18 @@ class _BookingScreenState extends State<BookingScreen> {
+                 children: [
+                   Expanded(
+                     child: _TimeTile(
++                      key: const Key('time-arrival'),
+                       label: 'Giờ đến',
+-                      value: _dateTimeLabel(_arrival),
++                      instant: _arrival,
+                       onTap: () => _pick(true),
+                     ),
+                   ),
+                   const Gap(8),
+                   Expanded(
+                     child: _TimeTile(
++                      key: const Key('time-departure'),
+                       label: 'Giờ lấy xe',
+-                      value: _dateTimeLabel(_departure),
++                      instant: _departure,
+                       onTap: () => _pick(false),
+                       error: !timeOk,
+                     ),
+@@ -1097,13 +1109,14 @@ class _Section extends StatelessWidget {
+ 
+ class _TimeTile extends StatelessWidget {
+   const _TimeTile({
++    super.key,
+     required this.label,
+-    required this.value,
++    required this.instant,
+     required this.onTap,
+     this.error = false,
+   });
+   final String label;
+-  final String value;
++  final DateTime instant;
+   final VoidCallback onTap;
+   final bool error;
+ 
+@@ -1129,10 +1142,21 @@ class _TimeTile extends StatelessWidget {
+                 const Icon(AppIcons.clock, size: 17, color: AppColors.blue),
+                 const Gap(6),
+                 Expanded(
+-                  child: Text(
+-                    value,
+-                    overflow: TextOverflow.ellipsis,
+-                    style: AppFonts.body(size: 14, weight: FontWeight.w700),
++                  child: Column(
++                    crossAxisAlignment: CrossAxisAlignment.start,
++                    children: [
++                      Text(
++                        formatVietnamTime(instant),
++                        maxLines: 1,
++                        style: AppFonts.body(size: 16, weight: FontWeight.w700),
++                      ),
++                      Text(
++                        formatChargingDate(vietnamWallTime(instant)),
++                        maxLines: 1,
++                        overflow: TextOverflow.ellipsis,
++                        style: AppFonts.body(size: 12, color: AppColors.muted),
++                      ),
++                    ],
+                   ),
+                 ),
+               ],
+diff --git a/lib/screens/user/garage_screen.dart b/lib/screens/user/garage_screen.dart
+index 1945e5f..cb4ca5c 100644
+--- a/lib/screens/user/garage_screen.dart
++++ b/lib/screens/user/garage_screen.dart
+@@ -303,7 +303,7 @@ class _GarageScreenState extends State<GarageScreen> {
+                         AppButton(
+                           label: 'Xóa',
+                           expand: false,
+-                          kind: AppButtonKind.danger,
++                          kind: AppButtonKind.dangerText,
+                           radius: 999,
+                           fontSize: 12,
+                           onPressed: () => _confirmDelete(vehicle),
+@@ -318,9 +318,6 @@ class _GarageScreenState extends State<GarageScreen> {
+         FutureBuilder<List<Map<String, dynamic>>>(
+           future: _modelsFuture,
+           builder: (context, snapshot) {
+-            if (snapshot.connectionState == ConnectionState.waiting) {
+-              return const LinearProgressIndicator();
+-            }
+             if (snapshot.hasError) {
+               return ApiErrorCard(
+                 error: snapshot.error!,
+@@ -328,26 +325,7 @@ class _GarageScreenState extends State<GarageScreen> {
+                     setState(() => _modelsFuture = _api.getVehicleModels()),
+               );
+             }
+-            final models = snapshot.data ?? const [];
+-            return AppCard(
+-              child: Column(
+-                crossAxisAlignment: CrossAxisAlignment.start,
+-                children: [
+-                  BoldText('Danh mục mẫu xe · ${models.length} mẫu'),
+-                  if (models.isEmpty) const MutedText('Chưa có mẫu xe.'),
+-                  for (final model in models)
+-                    ListTile(
+-                      contentPadding: EdgeInsets.zero,
+-                      title: BoldText(
+-                        '${model['brand']} ${model['model_name']}',
+-                      ),
+-                      subtitle: MutedText(
+-                        '${model['connector_type']} · Pin ${vnNum(model['battery_kwh'])} kWh · Tối đa ${vnNum(model['max_kw'])} kW',
+-                      ),
+-                    ),
+-                ],
+-              ),
+-            );
++            return const SizedBox.shrink();
+           },
+         ),
+       ],
+diff --git a/lib/screens/user/login_screen.dart b/lib/screens/user/login_screen.dart
+index cf2e5fc..a933482 100644
+--- a/lib/screens/user/login_screen.dart
++++ b/lib/screens/user/login_screen.dart
+@@ -1,5 +1,6 @@
+ import 'dart:async';
+ 
++import 'package:flutter/foundation.dart';
+ import 'package:flutter/material.dart';
+ import 'package:http/http.dart' as http;
+ 
+@@ -39,6 +40,12 @@ class _LoginScreenState extends State<LoginScreen> {
+     setState(() => _error = null);
+   }
+ 
++  @override
++  void initState() {
++    super.initState();
++    (widget.client ?? apiClient).markIntroSeen();
++  }
++
+   @override
+   void dispose() {
+     _name.dispose();
+@@ -185,69 +192,77 @@ class _LoginScreenState extends State<LoginScreen> {
+                   const Gap(12),
+                 ],
+                 if (_registering) ...[
+-                  const _Label('Họ tên'),
+-                  TextField(
+-                    controller: _name,
+-                    enabled: !_busy,
+-                    keyboardType: TextInputType.name,
+-                    autofillHints: const [AutofillHints.name],
+-                    textInputAction: TextInputAction.next,
++                  _Labeled(
++                    label: 'Họ tên',
++                    child: TextField(
++                      controller: _name,
++                      enabled: !_busy,
++                      keyboardType: TextInputType.name,
++                      autofillHints: const [AutofillHints.name],
++                      textInputAction: TextInputAction.next,
++                    ),
+                   ),
+                   const Gap(14),
+                 ],
+-                const _Label('Email'),
+-                TextField(
+-                  key: const ValueKey('auth-email'),
+-                  enabled: !_busy,
+-                  controller: _email,
+-                  keyboardType: TextInputType.emailAddress,
+-                  autofillHints: const [AutofillHints.username],
+-                  style: AppFonts.body(size: 15, weight: FontWeight.w600),
+-                  decoration: const InputDecoration(
+-                    prefixIcon: Icon(Icons.email_outlined),
++                _Labeled(
++                  label: 'Email',
++                  child: TextField(
++                    key: const ValueKey('auth-email'),
++                    enabled: !_busy,
++                    controller: _email,
++                    keyboardType: TextInputType.emailAddress,
++                    autofillHints: const [AutofillHints.username],
++                    style: AppFonts.body(size: 15, weight: FontWeight.w600),
++                    decoration: const InputDecoration(
++                      prefixIcon: Icon(Icons.email_outlined),
++                    ),
++                    textInputAction: TextInputAction.next,
+                   ),
+-                  textInputAction: TextInputAction.next,
+                 ),
+                 const Gap(14),
+-                const _Label('Mật khẩu'),
+-                TextField(
+-                  key: const ValueKey('auth-password'),
+-                  enabled: !_busy,
+-                  controller: _password,
+-                  obscureText: _obscure,
+-                  autofillHints: [
+-                    _registering
+-                        ? AutofillHints.newPassword
+-                        : AutofillHints.password,
+-                  ],
+-                  style: AppFonts.body(size: 15, weight: FontWeight.w600),
+-                  decoration: InputDecoration(
+-                    prefixIcon: const Icon(
+-                      AppIcons.lock,
+-                      color: AppColors.muted,
+-                    ),
+-                    suffixIcon: IconButton(
+-                      tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+-                      onPressed: () => setState(() => _obscure = !_obscure),
+-                      icon: Icon(
+-                        _obscure
+-                            ? Icons.visibility_outlined
+-                            : Icons.visibility_off_outlined,
++                _Labeled(
++                  label: 'Mật khẩu',
++                  child: TextField(
++                    key: const ValueKey('auth-password'),
++                    enabled: !_busy,
++                    controller: _password,
++                    obscureText: _obscure,
++                    autofillHints: [
++                      _registering
++                          ? AutofillHints.newPassword
++                          : AutofillHints.password,
++                    ],
++                    style: AppFonts.body(size: 15, weight: FontWeight.w600),
++                    decoration: InputDecoration(
++                      prefixIcon: const Icon(
++                        AppIcons.lock,
+                         color: AppColors.muted,
+                       ),
++                      suffixIcon: IconButton(
++                        tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
++                        onPressed: () => setState(() => _obscure = !_obscure),
++                        icon: Icon(
++                          _obscure
++                              ? Icons.visibility_outlined
++                              : Icons.visibility_off_outlined,
++                          color: AppColors.muted,
++                        ),
++                      ),
+                     ),
++                    onSubmitted: _registering ? null : (_) => _submit(),
+                   ),
+-                  onSubmitted: _registering ? null : (_) => _submit(),
+                 ),
+                 if (_registering) ...[
+                   const Gap(14),
+-                  const _Label('Nhập lại mật khẩu'),
+-                  TextField(
+-                    controller: _confirmation,
+-                    enabled: !_busy,
+-                    obscureText: _obscure,
+-                    autofillHints: const [AutofillHints.newPassword],
+-                    onSubmitted: (_) => _submit(),
++                  _Labeled(
++                    label: 'Nhập lại mật khẩu',
++                    child: TextField(
++                      controller: _confirmation,
++                      enabled: !_busy,
++                      obscureText: _obscure,
++                      autofillHints: const [AutofillHints.newPassword],
++                      onSubmitted: (_) => _submit(),
++                    ),
+                   ),
+                 ],
+                 if (_error != null) ...[
+@@ -277,8 +292,10 @@ class _LoginScreenState extends State<LoginScreen> {
+                   onPressed: _busy ? null : _submit,
+                 ),
+                 const Gap(12),
+-                const MutedText(
+-                  'Phiên đăng nhập được khôi phục khi tải lại trang.',
++                MutedText(
++                  kIsWeb
++                      ? 'Phiên đăng nhập được khôi phục khi tải lại trang.'
++                      : 'Phiên đăng nhập được giữ khi mở lại ứng dụng.',
+                   size: 12,
+                 ),
+                 if (!_registering) ...[
+@@ -306,6 +323,21 @@ class _LoginScreenState extends State<LoginScreen> {
+   }
+ }
+ 
++class _Labeled extends StatelessWidget {
++  const _Labeled({required this.label, required this.child});
++  final String label;
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) => Column(
++    crossAxisAlignment: CrossAxisAlignment.stretch,
++    children: [
++      ExcludeSemantics(child: _Label(label)),
++      Semantics(label: label, child: child),
++    ],
++  );
++}
++
+ class _Label extends StatelessWidget {
+   const _Label(this.text);
+   final String text;
+diff --git a/lib/screens/user/map_screen.dart b/lib/screens/user/map_screen.dart
+index 73ebb2b..a9816a3 100644
+--- a/lib/screens/user/map_screen.dart
++++ b/lib/screens/user/map_screen.dart
+@@ -124,11 +124,16 @@ class _MapScreenState extends State<MapScreen> {
+     String label, {
+     required bool selected,
+     required VoidCallback onTap,
++    bool compact = false,
+   }) => FilterChip(
+     key: ValueKey(key),
+     label: Text(label),
+     selected: selected,
+     showCheckmark: false,
++    visualDensity: compact ? VisualDensity.compact : null,
++    materialTapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
++    labelPadding: compact ? const EdgeInsets.symmetric(horizontal: 2) : null,
++    padding: compact ? const EdgeInsets.symmetric(horizontal: 6) : null,
+     onSelected: (_) => onTap(),
+   );
+ 
+@@ -148,6 +153,10 @@ class _MapScreenState extends State<MapScreen> {
+     final hidden = [_openNow, _activeOnly].where((on) => on).length;
+     return TextButton(
+       key: const ValueKey('filter-toggle'),
++      style: TextButton.styleFrom(
++        visualDensity: VisualDensity.compact,
++        padding: const EdgeInsets.symmetric(horizontal: 8),
++      ),
+       onPressed: () => setState(() => _filtersExpanded = !_filtersExpanded),
+       child: Text(
+         _filtersExpanded
+@@ -161,20 +170,35 @@ class _MapScreenState extends State<MapScreen> {
+ 
+   Widget _filters() => _filtersExpanded ? _allFilters() : _collapsedFilters();
+ 
+-  Widget _collapsedFilters() => _chipRow([
+-    for (final (key, label) in [
+-      ('vehicle', _vehicleLabels[_vehicleType]!),
+-      ('connector', _connector ?? 'Mọi đầu nối'),
+-      ('distance', _distanceLabel(_radiusKm)),
+-    ])
+-      _choice(
+-        'filter-summary-$key',
+-        label,
+-        selected: true,
+-        onTap: () => setState(() => _filtersExpanded = true),
++  Widget _collapsedFilters() => Row(
++    key: const ValueKey('filter-summary-row'),
++    children: [
++      Expanded(
++        child: SingleChildScrollView(
++          scrollDirection: Axis.horizontal,
++          child: Row(
++            children: [
++              for (final (key, label) in [
++                ('vehicle', _vehicleLabels[_vehicleType]!),
++                ('connector', _connector ?? 'Mọi đầu nối'),
++                ('distance', _distanceLabel(_radiusKm)),
++              ]) ...[
++                _choice(
++                  'filter-summary-$key',
++                  label,
++                  selected: true,
++                  compact: true,
++                  onTap: () => setState(() => _filtersExpanded = true),
++                ),
++                const SizedBox(width: 6),
++              ],
++            ],
++          ),
++        ),
+       ),
+-    _filterToggle(),
+-  ]);
++      _filterToggle(),
++    ],
++  );
+ 
+   Widget _allFilters() => Column(
+     crossAxisAlignment: CrossAxisAlignment.stretch,
+diff --git a/lib/screens/user/notifications_screen.dart b/lib/screens/user/notifications_screen.dart
+index b21a7f7..cbc258d 100644
+--- a/lib/screens/user/notifications_screen.dart
++++ b/lib/screens/user/notifications_screen.dart
+@@ -103,11 +103,45 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
+     final requestId = (item['request_id'] as num?)?.toInt();
+     final timestamp = DateTime.tryParse(item['created_at']?.toString() ?? '');
+     final payload = item['payload'];
++    final unread = item['read_at'] == null;
++    final title = item['title']?.toString() ?? 'Thông báo';
+     return AppCard(
++      key: ValueKey('notification-${id ?? title}'),
++      color: unread ? AppColors.sky100 : Colors.white,
++      borderColor: unread ? AppColors.sky200 : AppColors.border,
+       child: Column(
+         crossAxisAlignment: CrossAxisAlignment.start,
+         children: [
+-          BoldText(item['title']?.toString() ?? 'Thông báo'),
++          Row(
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              if (unread) ...[
++                Semantics(
++                  label: 'Chưa đọc',
++                  child: Container(
++                    key: const ValueKey('unread-dot'),
++                    width: 9,
++                    height: 9,
++                    margin: const EdgeInsets.only(top: 6, right: 8),
++                    decoration: const BoxDecoration(
++                      color: AppColors.blue,
++                      shape: BoxShape.circle,
++                    ),
++                  ),
++                ),
++              ],
++              Expanded(
++                child: Text(
++                  title,
++                  style: AppFonts.body(
++                    size: 15,
++                    weight: unread ? FontWeight.w800 : FontWeight.w500,
++                    color: unread ? AppColors.ink : AppColors.body,
++                  ),
++                ),
++              ),
++            ],
++          ),
+           if (timestamp != null)
+             MutedText(
+               '${formatChargingDate(vietnamWallTime(timestamp))} · ${formatVietnamTime(timestamp)}',
+diff --git a/lib/screens/user/onboarding_screen.dart b/lib/screens/user/onboarding_screen.dart
+index 9e28dd8..17ab163 100644
+--- a/lib/screens/user/onboarding_screen.dart
++++ b/lib/screens/user/onboarding_screen.dart
+@@ -58,6 +58,7 @@ class OnboardingScreen extends StatelessWidget {
+                           right: 12,
+                           top: 16 + MediaQuery.paddingOf(context).top,
+                           child: TextButton(
++                            key: const ValueKey('onboarding-skip'),
+                             onPressed: () => context.go('/login'),
+                             child: Text(
+                               'Bỏ qua',
+@@ -297,9 +298,10 @@ class _PriceHero extends StatelessWidget {
+       alignment: Alignment.center,
+       children: [
+         Positioned(
+-          right: 46,
+-          top: 78,
++          left: 34,
++          bottom: 40,
+           child: Container(
++            key: const ValueKey('onboarding-price-dot'),
+             width: 70,
+             height: 70,
+             decoration: BoxDecoration(
+diff --git a/lib/screens/user/profile_screen.dart b/lib/screens/user/profile_screen.dart
+index 59aea73..d1ed290 100644
+--- a/lib/screens/user/profile_screen.dart
++++ b/lib/screens/user/profile_screen.dart
+@@ -346,19 +346,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
+               ),
+             ),
+           if (_api.accessToken != null) ...[
+-            AppCard(
++            _NavRow(
++              icon: Icons.directions_car_outlined,
++              label: 'Quản lý xe',
+               onTap: () => context.go('/garage'),
+-              child: const BoldText('Quản lý xe'),
+             ),
+-            AppCard(
++            _NavRow(
++              icon: Icons.notifications_none_rounded,
++              label: 'Thông báo',
+               onTap: () => context.go('/notifications'),
+-              child: const BoldText('Thông báo'),
+             ),
+             if (_api.role case 'HOST' || 'ADMIN')
+-              AppCard(
++              _NavRow(
++                icon: Icons.dashboard_outlined,
++                label: _api.role == 'HOST' ? 'Cổng chủ trạm' : 'Quản trị',
+                 onTap: () =>
+                     context.go(_api.role == 'HOST' ? '/host' : '/admin'),
+-                child: Text(_api.role == 'HOST' ? 'Cổng chủ trạm' : 'Quản trị'),
+               ),
+             AppButton(
+               label: 'Đăng xuất',
+@@ -374,3 +377,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
+     },
+   );
+ }
++
++class _NavRow extends StatelessWidget {
++  const _NavRow({required this.icon, required this.label, required this.onTap});
++
++  final IconData icon;
++  final String label;
++  final VoidCallback onTap;
++
++  @override
++  Widget build(BuildContext context) => Semantics(
++    button: true,
++    label: label,
++    excludeSemantics: true,
++    child: AppCard(
++      onTap: onTap,
++      child: Row(
++        children: [
++          Icon(icon, size: 20, color: AppColors.blue),
++          const Gap(10),
++          Expanded(child: BoldText(label)),
++          const Icon(
++            Icons.chevron_right_rounded,
++            size: 22,
++            color: AppColors.muted,
++          ),
++        ],
++      ),
++    ),
++  );
++}
+diff --git a/lib/screens/user/walk_in_screen.dart b/lib/screens/user/walk_in_screen.dart
+index 94204cf..00cf12e 100644
+--- a/lib/screens/user/walk_in_screen.dart
++++ b/lib/screens/user/walk_in_screen.dart
+@@ -222,7 +222,9 @@ class _WalkInScreenState extends State<WalkInScreen> {
+     children: [
+       MobileHeader(
+         title: 'Sạc không đặt trước',
+-        onBack: () => context.go('/map'),
++        onBack: () => context.go(
++          widget.stationId == null ? '/map' : '/station/${widget.stationId}',
++        ),
+       ),
+       if (_error != null) ErrorBanner(_error!),
+       if (_requestId == null) ..._form() else ..._queue(),
+diff --git a/lib/theme.dart b/lib/theme.dart
+index 32bcc52..907addf 100644
+--- a/lib/theme.dart
++++ b/lib/theme.dart
+@@ -112,6 +112,21 @@ ThemeData buildAppTheme() {
+       bodyColor: AppColors.ink,
+       displayColor: AppColors.ink,
+     ),
++    dialogTheme: DialogThemeData(
++      backgroundColor: Colors.white,
++      surfaceTintColor: Colors.transparent,
++      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
++    ),
++    bottomSheetTheme: const BottomSheetThemeData(
++      backgroundColor: Colors.white,
++      surfaceTintColor: Colors.transparent,
++    ),
++    datePickerTheme: const DatePickerThemeData(
++      backgroundColor: Colors.white,
++      surfaceTintColor: Colors.transparent,
++    ),
++    timePickerTheme: const TimePickerThemeData(backgroundColor: Colors.white),
++    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+     sliderTheme: const SliderThemeData(
+       activeTrackColor: AppColors.blue,
+       thumbColor: AppColors.blue,
+diff --git a/lib/widgets/common.dart b/lib/widgets/common.dart
+index 3b40109..e485d6a 100644
+--- a/lib/widgets/common.dart
++++ b/lib/widgets/common.dart
+@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
+ import '../theme.dart';
+ 
+ /// Nút chính / viền / chữ dùng chung toàn app.
+-enum AppButtonKind { primary, outline, soft, ghost, danger }
++enum AppButtonKind { primary, outline, soft, ghost, danger, dangerText }
+ 
+ class AppButton extends StatelessWidget {
+   const AppButton({
+@@ -47,6 +47,7 @@ class AppButton extends StatelessWidget {
+         AppColors.red,
+         const BorderSide(color: AppColors.red, width: 1.5),
+       ),
++      AppButtonKind.dangerText => (Colors.transparent, AppColors.red, null),
+     };
+     final child = Row(
+       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+@@ -955,6 +956,50 @@ class SimpleTable extends StatelessWidget {
+   }
+ }
+ 
++class WideTable extends StatefulWidget {
++  const WideTable({super.key, required this.width, required this.child});
++
++  final double width;
++  final Widget child;
++
++  @override
++  State<WideTable> createState() => _WideTableState();
++}
++
++class _WideTableState extends State<WideTable> {
++  final _scroll = ScrollController();
++
++  @override
++  void dispose() {
++    _scroll.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) => LayoutBuilder(
++    builder: (context, constraints) {
++      if (constraints.maxWidth >= widget.width) return widget.child;
++      return Column(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          const MutedText('Kéo ngang để xem đủ các cột →', size: 12),
++          const Gap(6),
++          Scrollbar(
++            controller: _scroll,
++            thumbVisibility: true,
++            child: SingleChildScrollView(
++              controller: _scroll,
++              scrollDirection: Axis.horizontal,
++              padding: const EdgeInsets.only(bottom: 12),
++              child: SizedBox(width: widget.width, child: widget.child),
++            ),
++          ),
++        ],
++      );
++    },
++  );
++}
++
+ /// Ô chữ bảng.
+ Widget cellText(
+   String t, {
+diff --git a/lib/widgets/glass.dart b/lib/widgets/glass.dart
+index b7835c2..9c84ae4 100644
+--- a/lib/widgets/glass.dart
++++ b/lib/widgets/glass.dart
+@@ -287,31 +287,13 @@ class UserScaffold extends StatelessWidget {
+     };
+     return Scaffold(
+       backgroundColor: background,
+-      body: SafeArea(
+-        bottom: false,
+-        child: Column(
+-          children: [
+-            Expanded(
+-              child: ListView(
+-                controller: scrollController,
+-                padding: padding.copyWith(bottom: 24),
+-                children: [
+-                  if (showSimulationTag) ...[
+-                    const Align(
+-                      alignment: Alignment.centerLeft,
+-                      child: SimTag(text: 'Dữ liệu mô phỏng'),
+-                    ),
+-                    const SizedBox(height: 8),
+-                  ],
+-                  for (var i = 0; i < children.length; i++) ...[
+-                    if (i > 0) SizedBox(height: gap),
+-                    children[i],
+-                  ],
+-                ],
++      bottomNavigationBar: bottomBar == null
++          ? null
++          : Padding(
++              padding: EdgeInsets.only(
++                bottom: MediaQuery.viewInsetsOf(context).bottom,
+               ),
+-            ),
+-            if (bottomBar != null)
+-              SafeArea(
++              child: SafeArea(
+                 top: false,
+                 left: false,
+                 right: false,
+@@ -320,6 +302,24 @@ class UserScaffold extends StatelessWidget {
+                   child: bottomBar,
+                 ),
+               ),
++            ),
++      body: SafeArea(
++        bottom: false,
++        child: ListView(
++          controller: scrollController,
++          padding: padding.copyWith(bottom: 24),
++          children: [
++            if (showSimulationTag) ...[
++              const Align(
++                alignment: Alignment.centerLeft,
++                child: SimTag(text: 'Dữ liệu mô phỏng'),
++              ),
++              const SizedBox(height: 8),
++            ],
++            for (var i = 0; i < children.length; i++) ...[
++              if (i > 0) SizedBox(height: gap),
++              children[i],
++            ],
+           ],
+         ),
+       ),
+diff --git a/lib/widgets/web_shell.dart b/lib/widgets/web_shell.dart
+index 15db0f2..13da101 100644
+--- a/lib/widgets/web_shell.dart
++++ b/lib/widgets/web_shell.dart
+@@ -134,13 +134,33 @@ class WebShell extends StatelessWidget {
+   }
+ }
+ 
+-class _Sidebar extends StatelessWidget {
++class _Sidebar extends StatefulWidget {
+   const _Sidebar({required this.portal, required this.route});
+   final Portal portal;
+   final String route;
+ 
++  @override
++  State<_Sidebar> createState() => _SidebarState();
++}
++
++class _SidebarState extends State<_Sidebar> {
++  static final _offsets = <Portal, double>{};
++  late final _scroll = ScrollController(
++    initialScrollOffset: _offsets[widget.portal] ?? 0,
++  )..addListener(_remember);
++
++  void _remember() => _offsets[widget.portal] = _scroll.offset;
++
++  @override
++  void dispose() {
++    _scroll.dispose();
++    super.dispose();
++  }
++
+   @override
+   Widget build(BuildContext context) {
++    final portal = widget.portal;
++    final route = widget.route;
+     final session = PortalSession.of(context);
+     final items = portal == Portal.host ? _hostItems : _adminItems;
+     return ClipRect(
+@@ -153,98 +173,106 @@ class _Sidebar extends StatelessWidget {
+           ),
+           padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+           child: SafeArea(
+-            child: Column(
+-              crossAxisAlignment: CrossAxisAlignment.stretch,
+-              children: [
+-                Padding(
+-                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 20),
+-                  child: Row(
++            child: CustomScrollView(
++              key: const ValueKey('portal-sidebar-scroll'),
++              controller: _scroll,
++              slivers: [
++                SliverFillRemaining(
++                  hasScrollBody: false,
++                  child: Column(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                     children: [
+-                      const BrandMark(size: 38),
+-                      const Gap(10),
+-                      Expanded(
+-                        child: Column(
+-                          crossAxisAlignment: CrossAxisAlignment.start,
++                      Padding(
++                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 20),
++                        child: Row(
+                           children: [
+-                            Text(
+-                              'EV ShareGrid',
+-                              style: AppFonts.display(size: 17),
+-                            ),
+-                            MutedText(
+-                              portal == Portal.host
+-                                  ? 'Cổng chủ trạm (HOST)'
+-                                  : 'Bảng quản trị (ADMIN)',
+-                              size: 11,
+-                              weight: FontWeight.w600,
++                            const BrandMark(size: 38),
++                            const Gap(10),
++                            Expanded(
++                              child: Column(
++                                crossAxisAlignment: CrossAxisAlignment.start,
++                                children: [
++                                  Text(
++                                    'EV ShareGrid',
++                                    style: AppFonts.display(size: 17),
++                                  ),
++                                  MutedText(
++                                    portal == Portal.host
++                                        ? 'Cổng chủ trạm (HOST)'
++                                        : 'Bảng quản trị (ADMIN)',
++                                    size: 11,
++                                    weight: FontWeight.w600,
++                                  ),
++                                ],
++                              ),
+                             ),
+                           ],
+                         ),
+                       ),
+-                    ],
+-                  ),
+-                ),
+-                Expanded(
+-                  child: ListView(
+-                    padding: EdgeInsets.zero,
+-                    children: [
+                       for (final it in items) ...[
+                         _SideLink(item: it, selected: it.route == route),
+                         const Gap(6),
+                       ],
+-                    ],
+-                  ),
+-                ),
+-                const Divider(color: AppColors.border, height: 1),
+-                const Gap(14),
+-                Padding(
+-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+-                  child: Row(
+-                    children: [
+-                      CircleAvatar(
+-                        radius: 17,
+-                        backgroundColor: AppColors.blue,
+-                        child: Text(
+-                          portal == Portal.host ? 'CT' : 'QT',
+-                          style: AppFonts.body(
+-                            size: 12,
+-                            weight: FontWeight.w700,
+-                            color: Colors.white,
+-                          ),
+-                        ),
+-                      ),
+-                      const Gap(10),
+-                      Expanded(
+-                        child: Column(
+-                          crossAxisAlignment: CrossAxisAlignment.start,
++                      const Spacer(),
++                      const Gap(8),
++                      const Divider(color: AppColors.border, height: 1),
++                      const Gap(14),
++                      Padding(
++                        padding: const EdgeInsets.symmetric(horizontal: 6),
++                        child: Row(
+                           children: [
+-                            BoldText(
+-                              session.currentUser?['full_name']?.toString() ??
+-                                  (portal == Portal.host
+-                                      ? 'Chủ trạm'
+-                                      : 'Quản trị viên'),
+-                              size: 13,
++                            CircleAvatar(
++                              radius: 17,
++                              backgroundColor: AppColors.blue,
++                              child: Text(
++                                portal == Portal.host ? 'CT' : 'QT',
++                                style: AppFonts.body(
++                                  size: 12,
++                                  weight: FontWeight.w700,
++                                  color: Colors.white,
++                                ),
++                              ),
+                             ),
+-                            MutedText(
+-                              session.currentUser?['email']?.toString() ?? '',
+-                              size: 11,
++                            const Gap(10),
++                            Expanded(
++                              child: Column(
++                                crossAxisAlignment: CrossAxisAlignment.start,
++                                children: [
++                                  BoldText(
++                                    session.currentUser?['full_name']
++                                            ?.toString() ??
++                                        (portal == Portal.host
++                                            ? 'Chủ trạm'
++                                            : 'Quản trị viên'),
++                                    size: 13,
++                                    maxLines: 1,
++                                  ),
++                                  MutedText(
++                                    session.currentUser?['email']?.toString() ??
++                                        '',
++                                    size: 11,
++                                    maxLines: 1,
++                                  ),
++                                ],
++                              ),
+                             ),
+                           ],
+                         ),
+                       ),
++                      const Gap(10),
++                      TextButton.icon(
++                        onPressed: () => context.go('/home'),
++                        icon: const Icon(Icons.phone_iphone_rounded, size: 18),
++                        label: const Text('Mở app người dùng'),
++                      ),
++                      TextButton.icon(
++                        onPressed: session.logout,
++                        icon: const Icon(Icons.logout, size: 18),
++                        label: const Text('Đăng xuất'),
++                      ),
+                     ],
+                   ),
+                 ),
+-                const Gap(10),
+-                TextButton.icon(
+-                  onPressed: () => context.go('/home'),
+-                  icon: const Icon(Icons.phone_iphone_rounded, size: 18),
+-                  label: const Text('Mở app người dùng'),
+-                ),
+-                TextButton.icon(
+-                  onPressed: session.logout,
+-                  icon: const Icon(Icons.logout, size: 18),
+-                  label: const Text('Đăng xuất'),
+-                ),
+               ],
+             ),
+           ),
+@@ -273,10 +301,10 @@ class _SideLink extends StatelessWidget {
+           }
+           context.go(item.route);
+         },
+-        child: SizedBox(
+-          height: 44,
++        child: ConstrainedBox(
++          constraints: const BoxConstraints(minHeight: 44),
+           child: Padding(
+-            padding: const EdgeInsets.symmetric(horizontal: 14),
++            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+             child: Row(
+               children: [
+                 Icon(item.icon, size: 20, color: fg),
+@@ -284,6 +312,8 @@ class _SideLink extends StatelessWidget {
+                 Expanded(
+                   child: Text(
+                     item.label,
++                    maxLines: 2,
++                    overflow: TextOverflow.ellipsis,
+                     style: AppFonts.body(
+                       size: 14,
+                       weight: FontWeight.w600,
+diff --git a/test/gd9_ui_test.dart b/test/gd9_ui_test.dart
+new file mode 100644
+index 0000000..7c15fcf
+--- /dev/null
++++ b/test/gd9_ui_test.dart
+@@ -0,0 +1,565 @@
++import 'dart:convert';
++
++import 'package:ev_sharegrid/data/api.dart';
++import 'package:ev_sharegrid/main.dart';
++import 'package:ev_sharegrid/theme.dart';
++import 'package:ev_sharegrid/widgets/common.dart';
++import 'package:ev_sharegrid/widgets/glass.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter/rendering.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:go_router/go_router.dart';
++import 'package:http/http.dart' as http;
++import 'package:http/testing.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++const _phone = Size(360, 760);
++const _portalWide = Size(1280, 800);
++const _portalNarrow = Size(600, 800);
++
++http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
++  utf8.encode(jsonEncode(body)),
++  status,
++  headers: {'content-type': 'application/json'},
++);
++
++const _car = {
++  'vehicle_id': 9,
++  'model_id': 1,
++  'is_default': true,
++  'nickname': 'Xe đi làm',
++  'plate_number': '43A-123.45',
++  'brand': 'VinFast',
++  'model_name': 'VF 5 Plus',
++  'connector_type': 'CCS2',
++  'battery_kwh': 37.23,
++  'max_kw': 50.0,
++  'default_soc_target': 80,
++};
++
++ApiClient _client(
++  String role, {
++  http.Response? Function(http.Request request)? reply,
++  List<Object> vehicles = const [_car],
++}) => ApiClient(
++  client: MockClient((request) async {
++    final path = request.url.path;
++    if (path == '/api/v1/auth/login') {
++      return _json({'access_token': 'fixture'});
++    }
++    if (path == '/api/v1/auth/me') {
++      return _json({
++        'user_id': 3,
++        'role': role,
++        'full_name': 'Nguyễn Văn Một Cái Tên Rất Dài Để Thử Xuống Dòng',
++        'email': 'mot.cai.ten.rat.dai@sharegrid.vn',
++        'vehicles': vehicles,
++      });
++    }
++    if (path == '/api/v1/vehicles') return _json({'data': vehicles});
++    return reply?.call(request) ?? _json({'data': <Object>[]});
++  }),
++);
++
++Future<void> _open(
++  WidgetTester tester,
++  ApiClient? client,
++  String location, {
++  Size size = _phone,
++}) async {
++  tester.view.devicePixelRatio = 1;
++  tester.view.physicalSize = size;
++  addTearDown(tester.view.reset);
++  if (client != null) {
++    await client.login(email: 'u@example.test', password: 'fixture');
++  }
++  await tester.pumpWidget(
++    EvShareGridApp(
++      initialLocation: location,
++      api:
++          client ??
++          ApiClient(client: MockClient((_) async => http.Response('{}', 401))),
++    ),
++  );
++  await tester.pumpAndSettle();
++}
++
++String _path(WidgetTester tester) => GoRouter.of(
++  tester.element(find.byType(Scaffold).first),
++).routerDelegate.currentConfiguration.uri.path;
++
++void main() {
++  setUpAll(() => AppFonts.enabled = false);
++  setUp(() => SharedPreferences.setMockInitialValues({}));
++
++  group('T3: màn giới thiệu', () {
++    testWidgets('đã đăng nhập thì "/" vào thẳng trang chủ', (tester) async {
++      await _open(tester, _client('USER'), '/');
++      expect(_path(tester), '/home');
++      expect(find.byKey(const ValueKey('onboarding-skip')), findsNothing);
++    });
++
++    testWidgets('đã xem giới thiệu thì lần sau "/" mở đăng nhập', (
++      tester,
++    ) async {
++      SharedPreferences.setMockInitialValues({'intro_seen': true});
++      final client = ApiClient(
++        client: MockClient((_) async => http.Response('{}', 401)),
++      );
++      await client.restoreSession();
++      tester.view.devicePixelRatio = 1;
++      tester.view.physicalSize = _phone;
++      addTearDown(tester.view.reset);
++      await tester.pumpWidget(
++        EvShareGridApp(initialLocation: '/', api: client),
++      );
++      await tester.pumpAndSettle();
++      expect(_path(tester), '/login');
++    });
++
++    testWidgets('lần đầu vẫn xem giới thiệu, tới đăng nhập thì lưu cờ', (
++      tester,
++    ) async {
++      final client = ApiClient(
++        client: MockClient((_) async => http.Response('{}', 401)),
++      );
++      await _open(tester, null, '/');
++      await tester.pumpWidget(
++        EvShareGridApp(initialLocation: '/', api: client),
++      );
++      await tester.pumpAndSettle();
++      expect(_path(tester), '/');
++      await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
++      await tester.pumpAndSettle();
++      expect(_path(tester), '/login');
++      final prefs = await SharedPreferences.getInstance();
++      expect(prefs.getBool('intro_seen'), isTrue);
++    });
++  });
++
++  testWidgets('G4: vòng tròn trang trí không đè nút Bỏ qua (360 dp)', (
++    tester,
++  ) async {
++    tester.view.padding = const FakeViewPadding(top: 24);
++    await _open(tester, null, '/onboarding/2', size: const Size(360, 640));
++    final skip = tester.getRect(find.byKey(const ValueKey('onboarding-skip')));
++    final dot = tester.getRect(
++      find.byKey(const ValueKey('onboarding-price-dot')),
++    );
++    expect(skip.overlaps(dot), isFalse);
++  });
++
++  testWidgets('G6: câu khôi phục phiên đúng cho ứng dụng', (tester) async {
++    await _open(tester, null, '/login');
++    expect(
++      find.text('Phiên đăng nhập được giữ khi mở lại ứng dụng.'),
++      findsOne,
++    );
++    expect(find.textContaining('tải lại trang'), findsNothing);
++  });
++
++  group('V2-24: trợ năng đăng nhập', () {
++    testWidgets('ô nhập có nhãn trong cây semantics và Tab chuyển ô', (
++      tester,
++    ) async {
++      final semantics = tester.ensureSemantics();
++      await _open(tester, null, '/login');
++      for (final label in ['Email', 'Mật khẩu']) {
++        final node = tester.getSemantics(
++          find.bySemanticsLabel(RegExp('^$label')).first,
++        );
++        expect(node.flagsCollection.isTextField, isTrue, reason: label);
++      }
++      await tester.tap(find.byKey(const ValueKey('auth-email')));
++      await tester.pumpAndSettle();
++      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
++      await tester.pumpAndSettle();
++      final password = tester.widget<TextField>(
++        find.byKey(const ValueKey('auth-password')),
++      );
++      expect(password.focusNode?.hasFocus ?? _focused(tester), isTrue);
++      semantics.dispose();
++    });
++
++    testWidgets('hộp thoại Đăng ký xe mới có tiêu đề và ô có nhãn', (
++      tester,
++    ) async {
++      final semantics = tester.ensureSemantics();
++      await _open(
++        tester,
++        _client(
++          'USER',
++          reply: (request) => request.url.path == '/api/v1/vehicle-models'
++              ? _json({
++                  'data': [
++                    {
++                      'model_id': 1,
++                      'brand': 'VinFast',
++                      'model_name': 'VF 5 Plus',
++                      'vehicle_type': 'CAR',
++                      'connector_type': 'CCS2',
++                      'battery_kwh': 37.23,
++                      'max_kw': 50,
++                    },
++                  ],
++                })
++              : null,
++        ),
++        '/garage',
++      );
++      await tester.tap(find.text('+ Thêm xe').first);
++      await tester.pumpAndSettle();
++      expect(find.bySemanticsLabel('Đăng ký xe mới'), findsWidgets);
++      for (final label in ['Biển số xe', 'Tên gợi nhớ (tùy chọn)']) {
++        expect(find.bySemanticsLabel(RegExp(label)), findsWidgets);
++      }
++      semantics.dispose();
++    });
++  });
++
++  testWidgets('T5: back ở Sạc không đặt trước quay về chi tiết trạm', (
++    tester,
++  ) async {
++    final semantics = tester.ensureSemantics();
++    await _open(tester, _client('USER'), '/walk-in?stationId=10');
++    debugPrint(
++      'T5 ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).take(12).toList()}',
++    );
++    await tester.tap(find.bySemanticsLabel('Quay lại').first);
++    await tester.pumpAndSettle();
++    semantics.dispose();
++    expect(_path(tester), '/station/10');
++  });
++
++  testWidgets('T7: thông báo chưa đọc nổi bật hơn đã đọc', (tester) async {
++    await _open(
++      tester,
++      _client(
++        'USER',
++        reply: (request) => request.url.path == '/api/v1/notifications'
++            ? _json({
++                'notifications': [
++                  {
++                    'notif_id': 1,
++                    'title': 'Lịch đã đổi',
++                    'body': 'Yêu cầu #11 chuyển sang cổng P2.',
++                    'created_at': '2026-12-13T20:00:00+07:00',
++                    'read_at': null,
++                  },
++                  {
++                    'notif_id': 2,
++                    'title': 'Đã xếp lịch',
++                    'body': 'Yêu cầu #10 đã có lịch.',
++                    'created_at': '2026-12-13T19:00:00+07:00',
++                    'read_at': '2026-12-13T19:30:00+07:00',
++                  },
++                ],
++                'unread_count': 1,
++              })
++            : null,
++      ),
++      '/notifications',
++    );
++    final unread = find.byKey(const ValueKey('notification-1'));
++    final read = find.byKey(const ValueKey('notification-2'));
++    expect(
++      find.descendant(
++        of: unread,
++        matching: find.byKey(const ValueKey('unread-dot')),
++      ),
++      findsOne,
++    );
++    expect(
++      find.descendant(
++        of: read,
++        matching: find.byKey(const ValueKey('unread-dot')),
++      ),
++      findsNothing,
++    );
++    expect(tester.widget<AppCard>(unread).color, AppColors.sky100);
++    expect(tester.widget<AppCard>(read).color, Colors.white);
++  });
++
++  testWidgets('G1: chip bộ lọc và Xem thêm cùng một hàng (360 dp)', (
++    tester,
++  ) async {
++    await _open(tester, _client('USER'), '/map');
++    final toggle = tester.getRect(find.byKey(const ValueKey('filter-toggle')));
++    final chip = tester.getRect(
++      find.byKey(const ValueKey('filter-summary-vehicle')),
++    );
++    expect((toggle.center.dy - chip.center.dy).abs(), lessThan(8));
++    expect(toggle.right, lessThanOrEqualTo(360));
++  });
++
++  testWidgets('G3: ô giờ tách giờ/ngày, ô đổi trạm hiện tên trạm (360 dp)', (
++    tester,
++  ) async {
++    await _open(
++      tester,
++      _client(
++        'USER',
++        reply: (request) => switch (request.url.path) {
++          '/api/v1/stations' => _json({
++            'data': [
++              {
++                'station_id': 10,
++                'cluster_id': 1,
++                'name': 'ShareGrid Bạch Đằng',
++              },
++              {
++                'station_id': 11,
++                'cluster_id': 1,
++                'name': 'ShareGrid Nguyễn Văn Linh',
++              },
++            ],
++          }),
++          '/api/v1/stations/10' => _json({
++            'data': {'station_id': 10, 'is_24h': true, 'ports': <Object>[]},
++          }),
++          _ => null,
++        },
++      ),
++      '/booking?stationId=10',
++    );
++    expect(tester.takeException(), isNull);
++    final picker = find.byKey(const Key('booking-station-picker'));
++    expect(
++      find.descendant(
++        of: picker,
++        matching: find.textContaining('ShareGrid Bạch Đằng'),
++      ),
++      findsOne,
++    );
++    final arrival = find.byKey(const Key('time-arrival'));
++    final time = find.descendant(
++      of: arrival,
++      matching: find.textContaining(RegExp(r'^\d{2}:\d{2}$')),
++    );
++    expect(time, findsOne);
++    final date = find.descendant(
++      of: arrival,
++      matching: find.textContaining(RegExp(r'^\d{2}/\d{2}/\d{4}$')),
++    );
++    expect(date, findsOne);
++  });
++
++  testWidgets('G5 + G7: nút Xóa xe cùng kiểu chữ với Sửa, hàng có mũi tên', (
++    tester,
++  ) async {
++    await _open(tester, _client('USER'), '/garage');
++    expect(find.textContaining('Danh mục mẫu xe'), findsNothing);
++    final delete = tester.widget<Material>(
++      find
++          .ancestor(of: find.text('Xóa'), matching: find.byType(Material))
++          .first,
++    );
++    final edit = tester.widget<Material>(
++      find
++          .ancestor(of: find.text('Sửa'), matching: find.byType(Material))
++          .first,
++    );
++    expect(delete.color, edit.color);
++
++    await tester.pumpWidget(const SizedBox.shrink());
++    await _open(tester, _client('USER'), '/profile');
++    for (final label in ['Quản lý xe', 'Thông báo']) {
++      final row = find.ancestor(
++        of: find.text(label),
++        matching: find.byType(AppCard),
++      );
++      expect(
++        find.descendant(
++          of: row,
++          matching: find.byIcon(Icons.chevron_right_rounded),
++        ),
++        findsOne,
++        reason: label,
++      );
++    }
++  });
++
++  group('cổng quản lý hẹp/rộng', () {
++    for (final size in const [_portalWide, _portalNarrow]) {
++      testWidgets('G9: thẻ trạm cùng độ rộng (${size.width})', (tester) async {
++        await _open(
++          tester,
++          _client(
++            'HOST',
++            reply: (request) => request.url.path == '/api/v1/host/stations'
++                ? _json({
++                    'data': [
++                      {
++                        'station_id': 1,
++                        'name': 'A',
++                        'address': 'Ngắn',
++                        'status': 'ACTIVE',
++                        'ports': <Object>[],
++                      },
++                      {
++                        'station_id': 2,
++                        'name': 'Trạm có tên rất dài để thử bề rộng thẻ',
++                        'address': '123 Đường Bạch Đằng, Hải Châu, Đà Nẵng',
++                        'status': 'PENDING',
++                        'ports': <Object>[],
++                      },
++                    ],
++                  })
++                : null,
++          ),
++          '/host/stations',
++          size: size,
++        );
++        final first = tester.getRect(
++          find.ancestor(
++            of: find.text('#1 · A'),
++            matching: find.byType(AppCard),
++          ),
++        );
++        final second = tester.getRect(
++          find.ancestor(
++            of: find.textContaining('#2 · Trạm có tên'),
++            matching: find.byType(AppCard),
++          ),
++        );
++        expect(first.width, second.width);
++        expect(first.left, second.left);
++      });
++    }
++
++    testWidgets('G8: sidebar thấp vẫn cuộn tới mục cuối, nhãn không bị cắt', (
++      tester,
++    ) async {
++      await _open(
++        tester,
++        _client('ADMIN'),
++        '/admin/clusters',
++        size: const Size(1280, 520),
++      );
++      final scroll = find.byKey(const ValueKey('portal-sidebar-scroll'));
++      await tester.scrollUntilVisible(
++        find.text('Audit log'),
++        80,
++        scrollable: find.descendant(
++          of: scroll,
++          matching: find.byType(Scrollable),
++        ),
++      );
++      debugPrint('G8 ${tester.getRect(find.text('Audit log'))}');
++      expect(find.text('Audit log').hitTestable(), findsOne);
++      final label = tester.renderObject<RenderParagraph>(
++        find.text('Mô phỏng & Benchmark'),
++      );
++      expect(label.didExceedMaxLines, isFalse);
++    });
++
++    testWidgets('G13: bảng nhiều cột có gợi ý kéo ngang khi hẹp', (
++      tester,
++    ) async {
++      await _open(
++        tester,
++        _client(
++          'ADMIN',
++          reply: (request) => switch (request.url.path) {
++            '/api/v1/admin/jobs' => _json({'jobs': <Object>[]}),
++            '/api/v1/admin/runs' => _json({
++              'runs': [
++                {
++                  'run_id': 1,
++                  'cluster_id': 1,
++                  'algorithm': 'LLF',
++                  'status': 'FALLBACK',
++                  'solve_ms': 12,
++                  'n_requests': 3,
++                },
++              ],
++            }),
++            _ => null,
++          },
++        ),
++        '/admin/solver',
++        size: _portalNarrow,
++      );
++      expect(find.text('Kéo ngang để xem đủ các cột →'), findsWidgets);
++    });
++  });
++
++  testWidgets('V2-28: SnackBar không che nút hành động cuối trang', (
++    tester,
++  ) async {
++    tester.view.devicePixelRatio = 1;
++    tester.view.physicalSize = _phone;
++    addTearDown(tester.view.reset);
++    await tester.pumpWidget(
++      MaterialApp(
++        theme: buildAppTheme(),
++        home: Builder(
++          builder: (context) => UserScaffold(
++            showNav: false,
++            actionBar: GlassActionBar(
++              children: [
++                Expanded(
++                  child: AppButton(
++                    label: 'Gửi',
++                    onPressed: () => ScaffoldMessenger.of(
++                      context,
++                    ).showSnackBar(const SnackBar(content: Text('Đã lưu'))),
++                  ),
++                ),
++              ],
++            ),
++            children: const [Text('Nội dung')],
++          ),
++        ),
++      ),
++    );
++    await tester.tap(find.text('Gửi'));
++    await tester.pumpAndSettle();
++    final snack = tester.getRect(find.byType(SnackBar));
++    final bar = tester.getRect(find.byType(GlassActionBar));
++    expect(snack.bottom, lessThanOrEqualTo(bar.top));
++  });
++
++  testWidgets('V2-27: hộp thoại có nền đục', (tester) async {
++    await tester.pumpWidget(
++      MaterialApp(
++        theme: buildAppTheme(),
++        home: Builder(
++          builder: (context) => TextButton(
++            onPressed: () => showDialog<void>(
++              context: context,
++              builder: (_) => const AlertDialog(title: Text('Hỏi')),
++            ),
++            child: const Text('Mở'),
++          ),
++        ),
++      ),
++    );
++    await tester.tap(find.text('Mở'));
++    await tester.pumpAndSettle();
++    final material = tester.widget<Material>(
++      find
++          .descendant(
++            of: find.byType(AlertDialog),
++            matching: find.byType(Material),
++          )
++          .first,
++    );
++    expect(material.color, Colors.white);
++    expect(material.color!.a, 1.0);
++  });
++}
++
++bool _focused(WidgetTester tester) {
++  final focus = FocusManager.instance.primaryFocus;
++  final password = find.byKey(const ValueKey('auth-password'));
++  return focus?.context != null &&
++      find
++          .ancestor(
++            of: find.byElementPredicate((e) => e == focus!.context),
++            matching: password,
++          )
++          .evaluate()
++          .isNotEmpty;
++}
+diff --git a/test/widget_test.dart b/test/widget_test.dart
+index 0f08a46..74f5a65 100644
+--- a/test/widget_test.dart
++++ b/test/widget_test.dart
+@@ -97,7 +97,10 @@ void main() {
+     expect(find.text('Dữ liệu mô phỏng'), findsNothing);
+ 
+     final timeTile = find
+-        .textContaining(RegExp(r'\d{2}/\d{2}/\d{4} · \d{2}:\d{2}'))
++        .descendant(
++          of: find.byKey(const Key('time-arrival')),
++          matching: find.textContaining(RegExp(r'^\d{2}:\d{2}$')),
++        )
+         .first;
+     await Scrollable.ensureVisible(tester.element(timeTile), alignment: .5);
+     await tester.pumpAndSettle();
+@@ -136,7 +139,12 @@ void main() {
+       tester.view.physicalSize = size;
+       await tester.pumpWidget(const SizedBox.shrink());
+       await tester.pumpWidget(
+-        EvShareGridApp(initialLocation: '/', api: await signedIn()),
++        EvShareGridApp(
++          initialLocation: '/',
++          api: ApiClient(
++            client: MockClient((_) async => http.Response('{}', 401)),
++          ),
++        ),
+       );
+       await tester.pumpAndSettle();
+ 
+-- 
+2.56.1.windows.1
+
