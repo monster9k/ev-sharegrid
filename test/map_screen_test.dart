@@ -1,12 +1,14 @@
 import 'dart:convert';
 
 import 'package:ev_sharegrid/data/api.dart';
+import 'package:ev_sharegrid/data/location.dart';
 import 'package:ev_sharegrid/main.dart';
 import 'package:ev_sharegrid/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:latlong2/latlong.dart';
 
 String _hhmm(DateTime wall) =>
     '${wall.hour.toString().padLeft(2, '0')}:'
@@ -98,7 +100,10 @@ class _Backend {
   );
 }
 
-Future<_Backend> _openMap(WidgetTester tester) async {
+Future<_Backend> _openMap(
+  WidgetTester tester, {
+  bool expandFilters = true,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(430, 3000);
   addTearDown(tester.view.reset);
@@ -108,6 +113,10 @@ Future<_Backend> _openMap(WidgetTester tester) async {
     EvShareGridApp(initialLocation: '/map', api: backend.api),
   );
   await tester.pumpAndSettle();
+  if (expandFilters) {
+    await tester.tap(find.byKey(const ValueKey('filter-toggle')));
+    await tester.pumpAndSettle();
+  }
   return backend;
 }
 
@@ -128,6 +137,95 @@ Set<String> _listed() => {
 
 void main() {
   setUpAll(() => AppFonts.enabled = false);
+
+  testWidgets('mặc định chỉ hiện 3 chip Mọi… và nút Xem thêm', (tester) async {
+    await _openMap(tester, expandFilters: false);
+
+    for (final label in ['Mọi loại xe', 'Mọi đầu nối', 'Mọi khoảng cách']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('Xem thêm (1)'), findsOneWidget);
+    expect(find.text('Ô tô'), findsNothing);
+    expect(find.byKey(const ValueKey('filter-active')), findsNothing);
+    expect(_listed(), isNot(contains('Trạm Chờ Duyệt')));
+
+    await _tapKey(tester, 'filter-toggle');
+    expect(find.text('Ô tô'), findsOneWidget);
+    expect(find.text('CHAdeMO'), findsOneWidget);
+    expect(find.byKey(const ValueKey('filter-active')), findsOneWidget);
+    expect(find.text('Thu gọn'), findsOneWidget);
+  });
+
+  testWidgets('thu gọn thì 3 chip hiện lựa chọn hiện tại, bấm chip mở lại', (
+    tester,
+  ) async {
+    await _openMap(tester);
+    await _tapKey(tester, 'filter-connector-CCS2');
+    await _tapKey(tester, 'filter-distance-5');
+    await _tapKey(tester, 'filter-active');
+    await _tapKey(tester, 'filter-toggle');
+
+    expect(find.byKey(const ValueKey('filter-connector-Type2')), findsNothing);
+    expect(find.text('Mọi loại xe'), findsOneWidget);
+    expect(find.text('CCS2'), findsOneWidget);
+    expect(find.text('≤ 5 km'), findsOneWidget);
+    expect(find.text('Xem thêm'), findsOneWidget);
+
+    await _tapKey(tester, 'filter-summary-connector');
+    expect(
+      find.byKey(const ValueKey('filter-connector-Type2')),
+      findsOneWidget,
+    );
+  });
+
+  group('vị trí của tôi', () {
+    final original = locateUser;
+    tearDown(() => locateUser = original);
+
+    testWidgets('định vị được: tính khoảng cách từ vị trí và hiện chấm xanh', (
+      tester,
+    ) async {
+      locateUser = () async => const LatLng(16.0700, 108.2300);
+      final backend = await _openMap(tester);
+      await _tapKey(tester, 'filter-distance-5');
+
+      await _tapKey(tester, 'locate-me');
+
+      final query = backend.queries.last;
+      expect(double.parse(query['lat']!), closeTo(16.07, 1e-6));
+      expect(double.parse(query['lng']!), closeTo(108.23, 1e-6));
+      expect(double.parse(query['radius_km']!), 5);
+      expect(
+        find.byKey(const ValueKey('user-location-marker')),
+        findsOneWidget,
+      );
+      expect(find.text('Khoảng cách tính từ vị trí của bạn.'), findsOneWidget);
+    });
+
+    testWidgets('bị từ chối quyền: báo lỗi, vẫn tính từ trung tâm Đà Nẵng', (
+      tester,
+    ) async {
+      locateUser = () async =>
+          throw const LocationUnavailable('Bạn chưa cấp quyền vị trí cho app.');
+      final backend = await _openMap(tester);
+      await _tapKey(tester, 'filter-distance-5');
+
+      await _tapKey(tester, 'locate-me');
+
+      expect(find.text('Bạn chưa cấp quyền vị trí cho app.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('user-location-marker')), findsNothing);
+      final query = backend.queries.last;
+      expect(double.parse(query['lat']!), closeTo(16.0544, 1e-6));
+      expect(find.textContaining('trung tâm Đà Nẵng'), findsOneWidget);
+    });
+  });
+
+  testWidgets('màn bản đồ không có nút back', (tester) async {
+    await _openMap(tester);
+
+    expect(find.text('Bản đồ trạm sạc'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+  });
 
   testWidgets('mặc định chỉ hiện trạm ACTIVE; tắt bộ lọc thì hiện trạm khác', (
     tester,
