@@ -15,6 +15,8 @@ COPY scripts /app/scripts
 COPY docs/dataofanh /app/docs/dataofanh
 
 ENV FORWARDED_ALLOW_IPS=127.0.0.1
+ARG CODE_VERSION=
+ENV CODE_VERSION=${CODE_VERSION}
 USER 10001:10001
 
 EXPOSE 8000

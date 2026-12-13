@@ -13,7 +13,7 @@ from .settings import COMMIT_EPS_KWH, EPS_KW, HOURLY_BLOCK_SLOTS, HOURLY_HOLD_SL
 class _Usage:
     """Các tổng dùng chung để chỉ quét lịch một lần khi dựng toàn bộ kết quả."""
     rows: dict[str, dict[int, float]] = field(default_factory=lambda: defaultdict(dict))
-    occupied: set[tuple[str, int]] = field(default_factory=set)
+    occupied: dict[tuple[str, int], str] = field(default_factory=dict)
     grid: dict[int, float] = field(default_factory=lambda: defaultdict(float))
     station: dict[tuple[str, int], float] = field(default_factory=lambda: defaultdict(float))
 
@@ -24,7 +24,7 @@ def _index(problem: NormProblem, solution: Solution) -> _Usage:
     for (rid, pid, t), kw in solution.power.items():
         if not is_leq(kw, 0, EPS_KW):
             usage.rows[rid][t] = kw
-            usage.occupied.add((pid, t))
+            usage.occupied[pid, t] = rid
             usage.grid[t] += kw
             usage.station[problem.ports[pid].station_id, t] += kw
     return usage
@@ -47,10 +47,14 @@ def _intervals(problem: NormProblem, slots: list[int]) -> str:
     return ", ".join(spans)
 
 
+def _label(p: NormProblem, pid: str | None) -> str:
+    port = p.ports.get(pid) if pid else None
+    return port.label if port else str(pid)
+
+
 def _reason(p: NormProblem, r: NormRequest, use: _Usage, slots: list[int], pid: str | None) -> str:
-    """Nêu giới hạn quan sát được trong cửa sổ xe có thể sạc."""
     if r.port_lost and not pid:
-        return f"cổng khóa {r.locked_port_id} không hoạt động"
+        return f"cổng khóa {_label(p, r.locked_port_id)} không hoạt động"
     if not r.candidate_ports:
         return "không có cổng hoạt động tương thích tại trạm"
     if not slots:
@@ -66,6 +70,11 @@ def _reason(p: NormProblem, r: NormRequest, use: _Usage, slots: list[int], pid: 
         return f"một slot cần ít nhất {_number(quantum)} kWh, vượt nhu cầu còn lại"
     if not use.rows[r.request_id] and all((port.port_id,t) in use.occupied for port in compatible for t in slots):
         return "các cổng tương thích đều đang cấp điện cho xe khác trong toàn bộ thời gian khả dụng"
+    switch = p.ports[pid] if pid and p.ports[pid].control_type == "ON_OFF_SWITCH" else None
+    if switch is not None and use.rows[r.request_id] and gap > 0 and not is_leq(switch.max_power_kw * p.dt, gap):
+        step = switch.max_power_kw * p.dt
+        return (f"cổng bật/tắt {_label(p, pid)} chỉ cấp theo bước {_number(switch.max_power_kw)} kW × 15 phút"
+                f" ({_number(step)} kWh), không thể khớp chính xác nhu cầu còn lại nên để thiếu thay vì sạc dư")
     local = p.stations[r.station_id].station_power_kw
     for label, cap, loads in (("cụm", p.grid_limit_kw, use.grid), ("trạm", local, None)):
         for t in slots:
@@ -78,6 +87,22 @@ def _reason(p: NormProblem, r: NormRequest, use: _Usage, slots: list[int], pid: 
     if not is_leq(r.remaining_kwh, len(slots)*p.dt*limit):
         return f"chỉ có {len(slots)} slot có thể sạc trong kỳ với công suất tối đa {_number(limit)} kW"
     return "lịch hiện tại chưa phân bổ đủ điện trong các slot khả dụng"
+
+
+def _delay_text(p: NormProblem, r: NormRequest, use: _Usage, slots: list[int], ts: list[int], pid: str) -> str:
+    earlier = [t for t in slots if t < ts[0]]
+    if not earlier or ts[0] < p.first_mutable_slot or r.request_id in p.prior_on_slot:
+        return ""
+    start = p.t0_time + ts[0] * STEP
+    if all(use.occupied.get((pid, t), r.request_id) != r.request_id for t in earlier):
+        return f"; bắt đầu lúc {start:%H:%M} vì cổng {_label(p, pid)} đang cấp điện cho xe khác trước đó"
+    local = p.stations[r.station_id].station_power_kw
+    if all(is_leq(p.grid_limit_kw, use.grid.get(t, 0.0), EPS_KW)
+           or is_leq(local, use.station.get((r.station_id, t), 0.0), EPS_KW) for t in earlier):
+        return f"; bắt đầu lúc {start:%H:%M} vì trần trạm hoặc trần cụm đã dùng hết trước đó"
+    if min(p.price[t] for t in ts) < min(p.price[t] for t in earlier):
+        return f"; dời đến {start:%H:%M} vì giá điện từ lúc đó thấp hơn"
+    return ""
 
 
 def _fault(p: NormProblem, r: NormRequest) -> bool:
@@ -130,13 +155,14 @@ def _result(p: NormProblem, sol: Solution, rid: str, use: _Usage) -> RequestResu
         slots = [t for t in r.active_slots if p.first_mutable_slot <= t < p.T]
         if rows:
             ts = sorted(rows)
-            text = f"Cổng {pid} cấp {_number(allocated)} kWh trong {_intervals(p, ts)}"
+            text = f"Cổng {_label(p, pid)} cấp {_number(allocated)} kWh trong {_intervals(p, ts)}"
             if r.port_lost and pid in r.replacement_ports:
-                text += f", thay cổng {r.locked_port_id} không hoạt động"
+                text += f", thay cổng {_label(p, r.locked_port_id)} không hoạt động"
             if src and src.previous_port_id and src.previous_port_id != pid:
                 old = p.ports.get(src.previous_port_id)
                 if old and old.status == "MAINTENANCE":
-                    text += f", thay cổng {old.port_id} đang bảo trì"
+                    text += f", thay cổng {old.label} đang bảo trì"
+            text += _delay_text(p, r, use, slots, ts, pid)
             cheapest = min((p.price[t] for t in slots), default=None)
             if cheapest is not None and all(p.price[t] == cheapest for t in ts):
                 variable = any(p.price[t] > cheapest for t in slots)

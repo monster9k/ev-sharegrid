@@ -251,7 +251,7 @@ def build_cluster_snapshot(
     port_rows = _fetchall(
         cursor,
         """
-        SELECT p.port_id, p.station_id, p.connector_type, p.control_type,
+        SELECT p.port_id, p.port_code, p.station_id, p.connector_type, p.control_type,
                p.status, p.min_power_kw, p.max_power_kw
         FROM port p
         JOIN charging_station s ON s.station_id = p.station_id
@@ -368,6 +368,7 @@ def build_cluster_snapshot(
                 minimum = maximum
             station_ports.append({
                 "port_id": int(port["port_id"]),
+                **({"port_code": str(port["port_code"])} if port.get("port_code") else {}),
                 "connector_type": to_ai_connector(str(port["connector_type"])),
                 "control_type": control,
                 "min_power_kw": minimum,
@@ -739,8 +740,8 @@ def save_schedule_version(
         """
         INSERT INTO optimization_run (
             cluster_id, job_id, algorithm, trigger_type, status, fallback_reason, solve_ms,
-            seed, slot_minutes, n_requests, input_json, kpi_json
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 42, 15, %s, %s::jsonb, %s::jsonb)
+            time_budget_ms, seed, slot_minutes, n_requests, input_json, kpi_json
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 42, 15, %s, %s::jsonb, %s::jsonb)
         RETURNING run_id
         """,
         (
@@ -751,6 +752,7 @@ def save_schedule_version(
             status,
             fallback_reason,
             int(_decimal(response["solve_ms"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+            response.get("time_budget_ms"),
             len(snapshot["requests"]),
             _json({**dict(snapshot), "input_version": input_version}),
             _json(kpi),

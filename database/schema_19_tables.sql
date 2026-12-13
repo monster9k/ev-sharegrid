@@ -289,7 +289,8 @@ CREATE TABLE optimization_run (
     input_json JSONB,
     kpi_json JSONB,
     -- FallbackReason AI trả (NULL khi NONE); xem migration 330.
-    fallback_reason VARCHAR(30)
+    fallback_reason VARCHAR(30),
+    time_budget_ms INT CHECK (time_budget_ms IS NULL OR time_budget_ms > 0)
 );
 
 -- 12. run_request

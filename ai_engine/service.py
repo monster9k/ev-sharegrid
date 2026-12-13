@@ -3,6 +3,7 @@
 import importlib
 import logging
 import sys
+from dataclasses import replace
 from time import perf_counter
 from typing import Callable
 
@@ -15,6 +16,8 @@ from .settings import DECOMPOSE_THRESHOLD
 from .validator import safe_solve, validate_solution
 
 Solver = Callable[[NormProblem], Solution]
+BUILD_RESERVE_MS = 50
+BUILD_RESERVE_MS_PER_REQUEST = 0.08
 ENGINES: dict[str, Solver] = dict(SOLVERS, MILP_MPC=solve_milp, LP_MPC=solve_lp, MASTER_LP=solve_master_lp)
 
 FALLBACK_TEXT = {
@@ -31,9 +34,8 @@ def _ms(since: float) -> float:
 
 
 def failure(ms: float, reason: FallbackReason = FallbackReason.SOLVER_ERROR,
-            stage_ms: dict[str, float] | None = None) -> OptimizeResponse:
-    """Trả trạng thái lỗi, không công bố kết quả hoặc lịch chưa kiểm tra."""
-    return OptimizeResponse(status="ERROR",algorithm=None,solve_ms=ms,fallback_reason=reason,
+            stage_ms: dict[str, float] | None = None, budget_ms: int | None = None) -> OptimizeResponse:
+    return OptimizeResponse(status="ERROR",algorithm=None,solve_ms=ms,fallback_reason=reason,time_budget_ms=budget_ms,
         stage_ms=stage_ms or {},
         kpi=KPI(total_shortfall_kwh=0,total_cost_vnd=0,peak_power_kw=0,on_time_rate=0,
                 cap_violations=0,fairness=None),request_results=[],schedules=[])
@@ -58,24 +60,26 @@ def evaluate(req: OptimizeRequest, solver: Solver = solve, asap: bool = False) -
     stages: dict[str, float] = {}
     p=normalize(req)
     stages["normalize"]=_ms(start)
+    reserve=min(0.3*req.time_budget_ms, BUILD_RESERVE_MS+BUILD_RESERVE_MS_PER_REQUEST*len(req.requests))
+    p=replace(p,time_budget_ms=max(1,int(req.time_budget_ms-stages["normalize"]-reserve)))
     mark=perf_counter()
     if asap:
         sol=solver(p)
         report=validate_solution(p,sol)
         stages["solve"]=_ms(mark)
         if any(v.code not in {"STATION_CAP","GRID_CAP"} for v in report.violations):
-            return failure(_ms(start), stage_ms=stages)
+            return failure(_ms(start), stage_ms=stages, budget_ms=req.time_budget_ms)
     else:
         sol,status,report=safe_solve(p,solver)
         stages["solve"]=_ms(mark)
         if not report.ok or status==SolverStatus.ERROR:
-            return failure(_ms(start),sol.fallback_reason,{**stages,**sol.stage_ms})
+            return failure(_ms(start),sol.fallback_reason,{**stages,**sol.stage_ms},req.time_budget_ms)
     stages.update(sol.stage_ms)
     mark=perf_counter()
     results=build_all_results(p,sol)
     if sol.status==SolverStatus.FALLBACK:
         results=annotate_fallback(results,sol.fallback_reason)
-    response=OptimizeResponse(status=sol.status,algorithm=sol.algorithm,solve_ms=0,
+    response=OptimizeResponse(status=sol.status,algorithm=sol.algorithm,solve_ms=0,time_budget_ms=req.time_budget_ms,
         fallback_reason=sol.fallback_reason,
         kpi=compute_kpi(p,sol).model_copy(update={"interruptions":report.interruptions,
                                                   "commitment_breaches":len(report.commitment_breaches)}),

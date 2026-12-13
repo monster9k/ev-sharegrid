@@ -86,7 +86,7 @@ def optimize(body: OptimizeRequest, request: Request) -> OptimizeResponse:
     """
     request.state.cluster_id, request.state.input_version = body.cluster_id, body.input_version
     start = perf_counter()
-    deadline = start + body.time_budget_ms / 1000 + 0.5
+    deadline = start + body.time_budget_ms / 1000 + max(0.5, 0.15 * body.time_budget_ms / 1000)
     try:
         raw = get_pool(SOLVER_PROCESSES).run(SOLVER_ENTRY, body.model_dump_json().encode("utf8"),
                                              timeout=deadline-perf_counter())
@@ -114,7 +114,8 @@ def optimize(body: OptimizeRequest, request: Request) -> OptimizeResponse:
             LOG.warning("request_id=%s LLF không tạo được lịch hợp lệ", request.state.request_id)
         except Exception:
             LOG.exception("request_id=%s LLF thất bại sau khi worker hết thời gian", request.state.request_id)
-        return failure(_elapsed(start), FallbackReason.TIME_BUDGET_EXHAUSTED, {"worker_timeout": waited})
+        return failure(_elapsed(start), FallbackReason.TIME_BUDGET_EXHAUSTED, {"worker_timeout": waited},
+                       body.time_budget_ms)
     except Exception as exc:
         LOG.warning("request_id=%s optimize thất bại: %s",request.state.request_id,type(exc).__name__)
         return failure(_elapsed(start))

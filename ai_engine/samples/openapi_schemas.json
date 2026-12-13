@@ -261,6 +261,21 @@
               "description": "Mã cổng duy nhất trong toàn cụm.",
               "title": "Port Id"
             },
+            "port_code": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã cổng hiển thị cho người dùng (P1, P2…); thiếu thì lời giải thích dùng port_id.",
+              "title": "Port Code"
+            },
             "connector_type": {
               "$ref": "#/$defs/ConnectorType",
               "description": "Chuẩn đầu nối của cổng."
@@ -568,7 +583,7 @@
         },
         "time_budget_ms": {
           "default": 10000,
-          "description": "Ngân sách thời gian giải tối đa, mili giây.",
+          "description": "Ngân sách thời gian giải tối đa, mili giây. Không gửi thì dùng mặc định theo quy mô (DEFAULT_TIME_BUDGET_MS, hoặc LARGE_SCENARIO_TIME_BUDGET_MS từ SMALL_SCENARIO_REQUEST_LIMIT request); giá trị gửi lên được giữ nguyên.",
           "exclusiveMinimum": 0,
           "title": "Time Budget Ms",
           "type": "integer"
@@ -909,6 +924,20 @@
           "$ref": "#/$defs/FallbackReason",
           "default": "NONE",
           "description": "Lý do fallback hoặc lỗi; NONE nếu có nghiệm từ thuật toán yêu cầu."
+        },
+        "time_budget_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ngân sách thời gian thực dùng cho lượt giải, mili giây, sau khi áp mặc định theo quy mô.",
+          "title": "Time Budget Ms"
         },
         "solve_ms": {
           "description": "Tổng thời gian thực AI Engine xử lý lượt gọi này, mili giây (gồm cả thời gian chờ worker và LLF dự phòng; không gồm mạng giữa Backend và AI).",
@@ -1282,7 +1311,7 @@
             },
             "time_budget_ms": {
               "default": 10000,
-              "description": "Ngân sách thời gian giải tối đa, mili giây.",
+              "description": "Ngân sách thời gian giải tối đa, mili giây. Không gửi thì dùng mặc định theo quy mô (DEFAULT_TIME_BUDGET_MS, hoặc LARGE_SCENARIO_TIME_BUDGET_MS từ SMALL_SCENARIO_REQUEST_LIMIT request); giá trị gửi lên được giữ nguyên.",
               "exclusiveMinimum": 0,
               "title": "Time Budget Ms",
               "type": "integer"
@@ -1341,6 +1370,21 @@
               ],
               "description": "Mã cổng duy nhất trong toàn cụm.",
               "title": "Port Id"
+            },
+            "port_code": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã cổng hiển thị cho người dùng (P1, P2…); thiếu thì lời giải thích dùng port_id.",
+              "title": "Port Code"
             },
             "connector_type": {
               "$ref": "#/$defs/ConnectorType",
@@ -1882,6 +1926,20 @@
               "$ref": "#/$defs/FallbackReason",
               "default": "NONE",
               "description": "Lý do fallback hoặc lỗi; NONE nếu có nghiệm từ thuật toán yêu cầu."
+            },
+            "time_budget_ms": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Ngân sách thời gian thực dùng cho lượt giải, mili giây, sau khi áp mặc định theo quy mô.",
+              "title": "Time Budget Ms"
             },
             "solve_ms": {
               "description": "Tổng thời gian thực AI Engine xử lý lượt gọi này, mili giây (gồm cả thời gian chờ worker và LLF dự phòng; không gồm mạng giữa Backend và AI).",
@@ -2450,7 +2508,7 @@
             },
             "time_budget_ms": {
               "default": 10000,
-              "description": "Ngân sách thời gian giải tối đa, mili giây.",
+              "description": "Ngân sách thời gian giải tối đa, mili giây. Không gửi thì dùng mặc định theo quy mô (DEFAULT_TIME_BUDGET_MS, hoặc LARGE_SCENARIO_TIME_BUDGET_MS từ SMALL_SCENARIO_REQUEST_LIMIT request); giá trị gửi lên được giữ nguyên.",
               "exclusiveMinimum": 0,
               "title": "Time Budget Ms",
               "type": "integer"
@@ -2509,6 +2567,21 @@
               ],
               "description": "Mã cổng duy nhất trong toàn cụm.",
               "title": "Port Id"
+            },
+            "port_code": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã cổng hiển thị cho người dùng (P1, P2…); thiếu thì lời giải thích dùng port_id.",
+              "title": "Port Code"
             },
             "connector_type": {
               "$ref": "#/$defs/ConnectorType",

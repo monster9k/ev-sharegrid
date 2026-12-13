@@ -50,7 +50,7 @@ def _runs(cursor: Any, cluster_id: int | None, status: str | None, algorithm: st
     cursor.execute(
         f"""
         SELECT r.run_id, r.job_id, r.cluster_id, c.name AS cluster_name, r.algorithm, r.status, r.fallback_reason,
-               r.trigger_type, r.solve_ms, r.n_requests, r.started_at, r.kpi_json,
+               r.trigger_type, r.solve_ms, r.time_budget_ms, r.n_requests, r.started_at, r.kpi_json,
                COALESCE((r.input_json ->> 'input_version')::bigint, j.target_version) AS version
         FROM optimization_run r
         LEFT JOIN grid_cluster c ON c.cluster_id = r.cluster_id
@@ -74,6 +74,7 @@ def _runs(cursor: Any, cluster_id: int | None, status: str | None, algorithm: st
             "fallback_reason": row["fallback_reason"],
             "trigger_type": row["trigger_type"],
             "solve_ms": int(row["solve_ms"]),
+            "time_budget_ms": int(row["time_budget_ms"]) if row["time_budget_ms"] is not None else None,
             "n_requests": int(row["n_requests"]),
             "kpi": row["kpi_json"],
             "started_at": vn_iso(row["started_at"]),

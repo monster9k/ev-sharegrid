@@ -62,9 +62,14 @@ def request_snapshot(count: int) -> dict[str, Any]:
 
 @pytest.mark.parametrize(("count", "expected_ms"), [(299, 10000), (300, 2000)])
 def test_default_time_budget_depends_on_request_count(count: int, expected_ms: int) -> None:
-    """Chỉ snapshot dưới 300 request nhận mặc định 10 giây."""
     request = OptimizeRequest.model_validate(request_snapshot(count))
     assert request.time_budget_ms == expected_ms
+
+
+@pytest.mark.parametrize("budget", [5000, 10000, 20000])
+def test_explicit_time_budget_is_kept_for_large_snapshots(budget: int) -> None:
+    request = OptimizeRequest.model_validate({**request_snapshot(300), "time_budget_ms": budget})
+    assert request.time_budget_ms == budget
 
 
 def test_61_requests_finish_without_fallback() -> None:
