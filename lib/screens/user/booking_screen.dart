@@ -754,45 +754,55 @@ class _BookingScreenState extends State<BookingScreen> {
         ),
         AppCard(
           padding: const EdgeInsets.all(12),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const IconBox(AppIcons.station, size: 48),
-              const Gap(12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    BoldText(_station?['name']?.toString() ?? 'Chưa chọn trạm'),
-                    MutedText(
-                      _station == null
-                          ? 'Đang tải danh sách trạm từ máy chủ.'
-                          : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
-                      size: 12,
+              Row(
+                children: [
+                  const IconBox(AppIcons.station, size: 48),
+                  const Gap(12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        BoldText(
+                          _station?['name']?.toString() ?? 'Chưa chọn trạm',
+                        ),
+                        MutedText(
+                          _station == null
+                              ? 'Đang tải danh sách trạm từ máy chủ.'
+                              : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
+                          size: 12,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
               if (_stations.isNotEmpty &&
-                  (_stations.length > 1 || _station == null))
-                SizedBox(
-                  width: 110,
-                  child: DropdownButtonFormField<int>(
-                    initialValue: (_station?['station_id'] as num?)?.toInt(),
-                    isExpanded: true,
-                    isDense: true,
-                    decoration: const InputDecoration(labelText: 'Đổi trạm'),
-                    items: [
-                      for (final station in _stations)
-                        DropdownMenuItem(
-                          value: (station['station_id'] as num).toInt(),
-                          child: Text('#${station['station_id']}'),
+                  (_stations.length > 1 || _station == null)) ...[
+                const Gap(10),
+                DropdownButtonFormField<int>(
+                  key: const Key('booking-station-picker'),
+                  initialValue: (_station?['station_id'] as num?)?.toInt(),
+                  isExpanded: true,
+                  isDense: true,
+                  decoration: const InputDecoration(labelText: 'Đổi trạm'),
+                  items: [
+                    for (final station in _stations)
+                      DropdownMenuItem(
+                        value: (station['station_id'] as num).toInt(),
+                        child: Text(
+                          '${station['name'] ?? 'Trạm'} · #${station['station_id']}',
+                          overflow: TextOverflow.ellipsis,
                         ),
-                    ],
-                    onChanged: (id) {
-                      if (id != null) _selectStation(id);
-                    },
-                  ),
+                      ),
+                  ],
+                  onChanged: (id) {
+                    if (id != null) _selectStation(id);
+                  },
                 ),
+              ],
             ],
           ),
         ),
@@ -874,16 +884,18 @@ class _BookingScreenState extends State<BookingScreen> {
                 children: [
                   Expanded(
                     child: _TimeTile(
+                      key: const Key('time-arrival'),
                       label: 'Giờ đến',
-                      value: _dateTimeLabel(_arrival),
+                      instant: _arrival,
                       onTap: () => _pick(true),
                     ),
                   ),
                   const Gap(8),
                   Expanded(
                     child: _TimeTile(
+                      key: const Key('time-departure'),
                       label: 'Giờ lấy xe',
-                      value: _dateTimeLabel(_departure),
+                      instant: _departure,
                       onTap: () => _pick(false),
                       error: !timeOk,
                     ),
@@ -1097,13 +1109,14 @@ class _Section extends StatelessWidget {
 
 class _TimeTile extends StatelessWidget {
   const _TimeTile({
+    super.key,
     required this.label,
-    required this.value,
+    required this.instant,
     required this.onTap,
     this.error = false,
   });
   final String label;
-  final String value;
+  final DateTime instant;
   final VoidCallback onTap;
   final bool error;
 
@@ -1129,10 +1142,21 @@ class _TimeTile extends StatelessWidget {
                 const Icon(AppIcons.clock, size: 17, color: AppColors.blue),
                 const Gap(6),
                 Expanded(
-                  child: Text(
-                    value,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppFonts.body(size: 14, weight: FontWeight.w700),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        formatVietnamTime(instant),
+                        maxLines: 1,
+                        style: AppFonts.body(size: 16, weight: FontWeight.w700),
+                      ),
+                      Text(
+                        formatChargingDate(vietnamWallTime(instant)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppFonts.body(size: 12, color: AppColors.muted),
+                      ),
+                    ],
                   ),
                 ),
               ],

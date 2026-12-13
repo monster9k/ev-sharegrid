@@ -23,6 +23,7 @@ try:
     from backend.booking_validation import check_booking
     from backend.jobs import enqueue_optimization, job_for_request
     from backend import schedule_scope, walkin
+    from backend.port_order import port_code_order
 except ModuleNotFoundError:  # Support `python backend/main.py` as well as package imports.
     from auth import AuthUser, require_roles
     from db import connect, dict_cursor
@@ -36,6 +37,7 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     from jobs import enqueue_optimization, job_for_request
     import schedule_scope
     import walkin
+    from port_order import port_code_order
 
 router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
 
@@ -323,10 +325,10 @@ def get_station_detail(station_id: int):
                 raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc", station_id=station_id)
             station = dict(station)
             cursor.execute(
-                """
+                f"""
                 SELECT port_id, port_code, connector_type, control_type, status,
                        min_power_kw, max_power_kw, expected_back_at, source_type
-                FROM port WHERE station_id = %s ORDER BY port_code, port_id
+                FROM port WHERE station_id = %s ORDER BY {port_code_order()}, port_id
                 """,
                 (station_id,),
             )

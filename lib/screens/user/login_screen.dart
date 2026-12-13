@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -37,6 +38,12 @@ class _LoginScreenState extends State<LoginScreen> {
     _password.clear();
     _email.text = email;
     setState(() => _error = null);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    (widget.client ?? apiClient).markIntroSeen();
   }
 
   @override
@@ -185,69 +192,77 @@ class _LoginScreenState extends State<LoginScreen> {
                   const Gap(12),
                 ],
                 if (_registering) ...[
-                  const _Label('Họ tên'),
-                  TextField(
-                    controller: _name,
-                    enabled: !_busy,
-                    keyboardType: TextInputType.name,
-                    autofillHints: const [AutofillHints.name],
-                    textInputAction: TextInputAction.next,
+                  _Labeled(
+                    label: 'Họ tên',
+                    child: TextField(
+                      controller: _name,
+                      enabled: !_busy,
+                      keyboardType: TextInputType.name,
+                      autofillHints: const [AutofillHints.name],
+                      textInputAction: TextInputAction.next,
+                    ),
                   ),
                   const Gap(14),
                 ],
-                const _Label('Email'),
-                TextField(
-                  key: const ValueKey('auth-email'),
-                  enabled: !_busy,
-                  controller: _email,
-                  keyboardType: TextInputType.emailAddress,
-                  autofillHints: const [AutofillHints.username],
-                  style: AppFonts.body(size: 15, weight: FontWeight.w600),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.email_outlined),
+                _Labeled(
+                  label: 'Email',
+                  child: TextField(
+                    key: const ValueKey('auth-email'),
+                    enabled: !_busy,
+                    controller: _email,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const [AutofillHints.username],
+                    style: AppFonts.body(size: 15, weight: FontWeight.w600),
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.email_outlined),
+                    ),
+                    textInputAction: TextInputAction.next,
                   ),
-                  textInputAction: TextInputAction.next,
                 ),
                 const Gap(14),
-                const _Label('Mật khẩu'),
-                TextField(
-                  key: const ValueKey('auth-password'),
-                  enabled: !_busy,
-                  controller: _password,
-                  obscureText: _obscure,
-                  autofillHints: [
-                    _registering
-                        ? AutofillHints.newPassword
-                        : AutofillHints.password,
-                  ],
-                  style: AppFonts.body(size: 15, weight: FontWeight.w600),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(
-                      AppIcons.lock,
-                      color: AppColors.muted,
-                    ),
-                    suffixIcon: IconButton(
-                      tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
-                      onPressed: () => setState(() => _obscure = !_obscure),
-                      icon: Icon(
-                        _obscure
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                _Labeled(
+                  label: 'Mật khẩu',
+                  child: TextField(
+                    key: const ValueKey('auth-password'),
+                    enabled: !_busy,
+                    controller: _password,
+                    obscureText: _obscure,
+                    autofillHints: [
+                      _registering
+                          ? AutofillHints.newPassword
+                          : AutofillHints.password,
+                    ],
+                    style: AppFonts.body(size: 15, weight: FontWeight.w600),
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(
+                        AppIcons.lock,
                         color: AppColors.muted,
                       ),
+                      suffixIcon: IconButton(
+                        tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                        icon: Icon(
+                          _obscure
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          color: AppColors.muted,
+                        ),
+                      ),
                     ),
+                    onSubmitted: _registering ? null : (_) => _submit(),
                   ),
-                  onSubmitted: _registering ? null : (_) => _submit(),
                 ),
                 if (_registering) ...[
                   const Gap(14),
-                  const _Label('Nhập lại mật khẩu'),
-                  TextField(
-                    controller: _confirmation,
-                    enabled: !_busy,
-                    obscureText: _obscure,
-                    autofillHints: const [AutofillHints.newPassword],
-                    onSubmitted: (_) => _submit(),
+                  _Labeled(
+                    label: 'Nhập lại mật khẩu',
+                    child: TextField(
+                      controller: _confirmation,
+                      enabled: !_busy,
+                      obscureText: _obscure,
+                      autofillHints: const [AutofillHints.newPassword],
+                      onSubmitted: (_) => _submit(),
+                    ),
                   ),
                 ],
                 if (_error != null) ...[
@@ -277,8 +292,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: _busy ? null : _submit,
                 ),
                 const Gap(12),
-                const MutedText(
-                  'Phiên đăng nhập được khôi phục khi tải lại trang.',
+                MutedText(
+                  kIsWeb
+                      ? 'Phiên đăng nhập được khôi phục khi tải lại trang.'
+                      : 'Phiên đăng nhập được giữ khi mở lại ứng dụng.',
                   size: 12,
                 ),
                 if (!_registering) ...[
@@ -304,6 +321,21 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+class _Labeled extends StatelessWidget {
+  const _Labeled({required this.label, required this.child});
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ExcludeSemantics(child: _Label(label)),
+      Semantics(label: label, child: child),
+    ],
+  );
 }
 
 class _Label extends StatelessWidget {

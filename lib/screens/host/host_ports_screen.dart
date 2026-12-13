@@ -124,7 +124,7 @@ class _HostPortsScreenState extends PortalRowsState<HostPortsScreen> {
         final stationId = (station['station_id'] as num).toInt();
         final ports = portalRows(station['ports']);
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             PortalStationPicker(
               stations: stations,

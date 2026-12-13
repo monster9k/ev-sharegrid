@@ -124,11 +124,16 @@ class _MapScreenState extends State<MapScreen> {
     String label, {
     required bool selected,
     required VoidCallback onTap,
+    bool compact = false,
   }) => FilterChip(
     key: ValueKey(key),
     label: Text(label),
     selected: selected,
     showCheckmark: false,
+    visualDensity: compact ? VisualDensity.compact : null,
+    materialTapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
+    labelPadding: compact ? const EdgeInsets.symmetric(horizontal: 2) : null,
+    padding: compact ? const EdgeInsets.symmetric(horizontal: 6) : null,
     onSelected: (_) => onTap(),
   );
 
@@ -148,6 +153,10 @@ class _MapScreenState extends State<MapScreen> {
     final hidden = [_openNow, _activeOnly].where((on) => on).length;
     return TextButton(
       key: const ValueKey('filter-toggle'),
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
       onPressed: () => setState(() => _filtersExpanded = !_filtersExpanded),
       child: Text(
         _filtersExpanded
@@ -161,20 +170,35 @@ class _MapScreenState extends State<MapScreen> {
 
   Widget _filters() => _filtersExpanded ? _allFilters() : _collapsedFilters();
 
-  Widget _collapsedFilters() => _chipRow([
-    for (final (key, label) in [
-      ('vehicle', _vehicleLabels[_vehicleType]!),
-      ('connector', _connector ?? 'Mọi đầu nối'),
-      ('distance', _distanceLabel(_radiusKm)),
-    ])
-      _choice(
-        'filter-summary-$key',
-        label,
-        selected: true,
-        onTap: () => setState(() => _filtersExpanded = true),
+  Widget _collapsedFilters() => Row(
+    key: const ValueKey('filter-summary-row'),
+    children: [
+      Expanded(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (key, label) in [
+                ('vehicle', _vehicleLabels[_vehicleType]!),
+                ('connector', _connector ?? 'Mọi đầu nối'),
+                ('distance', _distanceLabel(_radiusKm)),
+              ]) ...[
+                _choice(
+                  'filter-summary-$key',
+                  label,
+                  selected: true,
+                  compact: true,
+                  onTap: () => setState(() => _filtersExpanded = true),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ),
       ),
-    _filterToggle(),
-  ]);
+      _filterToggle(),
+    ],
+  );
 
   Widget _allFilters() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,

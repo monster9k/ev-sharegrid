@@ -196,6 +196,7 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
       dataPane((stations) {
         final visible = _visible(stations);
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (stations.isNotEmpty) ...[
               TextField(

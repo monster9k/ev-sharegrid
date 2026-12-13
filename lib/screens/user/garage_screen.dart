@@ -303,7 +303,7 @@ class _GarageScreenState extends State<GarageScreen> {
                         AppButton(
                           label: 'Xóa',
                           expand: false,
-                          kind: AppButtonKind.danger,
+                          kind: AppButtonKind.dangerText,
                           radius: 999,
                           fontSize: 12,
                           onPressed: () => _confirmDelete(vehicle),
@@ -318,9 +318,6 @@ class _GarageScreenState extends State<GarageScreen> {
         FutureBuilder<List<Map<String, dynamic>>>(
           future: _modelsFuture,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const LinearProgressIndicator();
-            }
             if (snapshot.hasError) {
               return ApiErrorCard(
                 error: snapshot.error!,
@@ -328,26 +325,7 @@ class _GarageScreenState extends State<GarageScreen> {
                     setState(() => _modelsFuture = _api.getVehicleModels()),
               );
             }
-            final models = snapshot.data ?? const [];
-            return AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  BoldText('Danh mục mẫu xe · ${models.length} mẫu'),
-                  if (models.isEmpty) const MutedText('Chưa có mẫu xe.'),
-                  for (final model in models)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: BoldText(
-                        '${model['brand']} ${model['model_name']}',
-                      ),
-                      subtitle: MutedText(
-                        '${model['connector_type']} · Pin ${vnNum(model['battery_kwh'])} kWh · Tối đa ${vnNum(model['max_kw'])} kW',
-                      ),
-                    ),
-                ],
-              ),
-            );
+            return const SizedBox.shrink();
           },
         ),
       ],
