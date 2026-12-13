@@ -71,7 +71,7 @@ def checkin_history(cursor: Any, cluster_id: int, now: datetime, *,
 def _ai_url() -> str:
     url = os.getenv("AI_URL", "").strip().rstrip("/")
     if not url:
-        raise AIUpstreamError(503, "AI_URL is not configured")
+        raise AIUpstreamError(503, "Máy chủ chưa cấu hình địa chỉ bộ lập lịch AI")
     return url
 
 
@@ -79,13 +79,13 @@ def _post_ai(path: str, payload: dict[str, Any], timeout: float) -> dict[str, An
     try:
         response = httpx.post(f"{_ai_url()}{path}", json=payload, timeout=timeout)
     except httpx.TimeoutException as exc:
-        raise AIUpstreamError(503, f"AI Engine {path} timed out") from exc
+        raise AIUpstreamError(503, f"Bộ lập lịch AI không phản hồi kịp ({path})") from exc
     except httpx.RequestError as exc:
-        raise AIUpstreamError(503, "AI Engine is unavailable") from exc
+        raise AIUpstreamError(503, "Bộ lập lịch AI tạm thời không kết nối được") from exc
     if response.status_code >= 500 or response.status_code == 429:
-        raise AIUpstreamError(503, f"AI Engine returned HTTP {response.status_code}")
+        raise AIUpstreamError(503, f"Bộ lập lịch AI đang gặp sự cố (mã {response.status_code})")
     if response.status_code >= 400:
-        raise AIUpstreamError(502, f"AI Engine {path} returned HTTP {response.status_code}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI từ chối yêu cầu {path} (mã {response.status_code})")
     return response.json()
 
 

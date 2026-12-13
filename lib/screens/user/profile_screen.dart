@@ -128,9 +128,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         if (dialogCtx.mounted) {
                           setDialogState(() {
                             saving = false;
-                            errorMessage = err is ApiException
-                                ? err.userMessage
-                                : err.toString();
+                            errorMessage = describeError(err);
                           });
                         }
                       }
@@ -265,9 +263,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         if (dialogCtx.mounted) {
                           setDialogState(() {
                             saving = false;
-                            errorMessage = err is ApiException
-                                ? err.userMessage
-                                : err.toString();
+                            errorMessage = describeError(err);
                           });
                         }
                       }

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
+import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -151,7 +153,7 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
                       MutedText(
                         '${station['address']} · '
                         '${stationStatusLabel('${station['status']}')} · '
-                        'trần ${station['station_power_kw']} kW',
+                        'trần ${vnNum(station['station_power_kw'])} kW',
                       ),
                       if (expectedBackLabel(station['expected_back_at'])
                           case final eta?)
@@ -168,17 +170,6 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
     ],
   );
 }
-
-/// Vietnamese label for a `charging_station.status`.
-String stationStatusLabel(String status) => switch (status) {
-  'PENDING' => 'Chờ duyệt',
-  'ACTIVE' => 'Đang hoạt động',
-  'MAINTENANCE' => 'Bảo trì',
-  'OFFLINE' => 'Ngừng hoạt động',
-  'REJECTED' => 'Bị từ chối',
-  'LOCKED' => 'Bị khóa',
-  final other => other,
-};
 
 /// Station registration form. Fields mirror `POST /host/stations`; the
 /// station starts PENDING until an ADMIN approves it.

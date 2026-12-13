@@ -126,7 +126,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.scrollUntilVisible(find.text('Cam kết điện năng'), 200);
     expect(find.text('Cam kết điện năng'), findsOneWidget);
-    expect(find.textContaining('Đã cam kết 8.50 kWh'), findsOneWidget);
+    expect(find.textContaining('Đã cam kết 8,5 kWh'), findsOneWidget);
     expect(find.textContaining('Làm tròn theo giờ'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Phương án khác'), 200);
     expect(find.text('Kiểm tra khả thi khi đặt'), findsOneWidget);

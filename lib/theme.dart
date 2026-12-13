@@ -137,20 +137,48 @@ ThemeData buildAppTheme() {
   );
 }
 
-/// Định dạng số kiểu Việt Nam: 54.700 · 22,77.
-String vnInt(num value) {
-  final s = value.round().abs().toString();
+String _groupThousands(String digits) {
   final buf = StringBuffer();
-  for (var i = 0; i < s.length; i++) {
-    if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
-    buf.write(s[i]);
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buf.write('.');
+    buf.write(digits[i]);
   }
-  return value < 0 ? '-$buf' : buf.toString();
+  return buf.toString();
 }
 
-String vnDec(num value, [int digits = 1]) =>
-    value.toStringAsFixed(digits).replaceAll('.', ',');
+String vnInt(num value) {
+  final rounded = value.round();
+  final grouped = _groupThousands(rounded.abs().toString());
+  return rounded < 0 ? '-$grouped' : grouped;
+}
+
+String vnDec(num value, [int digits = 1]) {
+  final fixed = value.abs().toStringAsFixed(digits);
+  final dot = fixed.indexOf('.');
+  final whole = _groupThousands(dot < 0 ? fixed : fixed.substring(0, dot));
+  final text = dot < 0 ? whole : '$whole,${fixed.substring(dot + 1)}';
+  final negative = value < 0 && fixed.replaceAll(RegExp('[0.]'), '').isNotEmpty;
+  return negative ? '-$text' : text;
+}
+
+num? asNum(Object? value) => switch (value) {
+  num number => number,
+  String text => num.tryParse(text.trim()),
+  _ => null,
+};
+
+String vnNum(Object? value, {int maxDigits = 2}) {
+  final number = asNum(value);
+  if (number == null || !number.isFinite) return '—';
+  var text = vnDec(number, maxDigits);
+  if (text.contains(',')) {
+    text = text.replaceFirst(RegExp(r',?0+$'), '');
+  }
+  return text == '-0' ? '0' : text;
+}
 
 /// Tiền VND làm tròn tới đồng: 1.234.568 đ; null → '—'.
-String formatVnd(num? value) =>
-    value == null ? '—' : '${vnInt(value.round())} đ';
+String formatVnd(Object? value) {
+  final number = asNum(value);
+  return number == null || !number.isFinite ? '—' : '${vnInt(number)} đ';
+}

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
 import '../../widgets/source_badge.dart';
 import '../../widgets/web_shell.dart';
-import '../host/host_stations_screen.dart' show stationStatusLabel;
 
 /// A2 – Kiểm duyệt trạm: duyệt, gỡ duyệt, từ chối (PENDING), khóa / mở khóa.
 class AdminReviewScreen extends StatefulWidget {
@@ -43,7 +43,7 @@ class _AdminReviewScreenState extends PortalRowsState<AdminReviewScreen> {
 
   Future<String?> _askReason(String title) async {
     final form = await askPortalFields(context, title, const {
-      'reason': PortalField('Lý do'),
+      'reason': PortalField('Lý do', minLength: 3),
     });
     return form?['reason'];
   }

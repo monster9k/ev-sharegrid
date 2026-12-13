@@ -260,9 +260,11 @@ class UserScaffold extends StatelessWidget {
     this.padding = const EdgeInsets.fromLTRB(16, 20, 16, 0),
     this.background = Colors.white,
     this.gap = 16,
+    this.scrollController,
   });
 
   final List<Widget> children;
+  final ScrollController? scrollController;
   final UserTab? tab;
   final Widget? actionBar;
   final bool showNav;
@@ -291,6 +293,7 @@ class UserScaffold extends StatelessWidget {
           children: [
             Expanded(
               child: ListView(
+                controller: scrollController,
                 padding: padding.copyWith(bottom: 24),
                 children: [
                   if (showSimulationTag) ...[

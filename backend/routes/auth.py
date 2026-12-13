@@ -26,7 +26,7 @@ from backend.auth import (
     verify_password,
 )
 from backend.db import connect, dict_cursor
-from backend.errors import api_error
+from backend.errors import api_error, validation_failed
 
 
 PASSWORD_MIN_LENGTH = 8
@@ -72,7 +72,7 @@ class AuthRoute(APIRoute):
                     }
                     for error in errors:
                         error["msg"] = messages.get(error["loc"][-1], "Thông tin cập nhật không hợp lệ.")
-                raise HTTPException(422, detail=errors) from None
+                raise validation_failed(errors) from None
 
         return handle
 
@@ -139,7 +139,7 @@ class LoginRequest(BaseModel):
     def validate_email(cls, value: str) -> str:
         normalized = value.strip().lower()
         if not EMAIL_PATTERN.fullmatch(normalized):
-            raise ValueError("A valid email address is required")
+            raise ValueError("không hợp lệ")
         return normalized
 
 

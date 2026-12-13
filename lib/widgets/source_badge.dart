@@ -77,7 +77,7 @@ class StationSources extends StatelessWidget {
       runSpacing: 4,
       children: [
         SourcedValue(
-          'Trần trạm ${station['station_power_kw']} kW',
+          'Trần trạm ${vnNum(station['station_power_kw'])} kW',
           sources['station_power_kw'],
         ),
         if (open24h != null)

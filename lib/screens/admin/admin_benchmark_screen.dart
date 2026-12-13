@@ -262,19 +262,18 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
     TimeoutException() =>
       'Máy chủ benchmark không phản hồi trong 10 giây. Hãy thử tải lại.',
     ApiException(statusCode: 401) =>
-      'Hãy đăng nhập bằng tài khoản quản trị để xem benchmark (HTTP 401).',
+      'Hãy đăng nhập bằng tài khoản quản trị để xem benchmark.',
     ApiException(statusCode: 403) =>
-      'Tài khoản hiện tại không có quyền xem benchmark (HTTP 403).',
+      'Tài khoản hiện tại không có quyền xem benchmark.',
     ApiException(statusCode: 404) =>
-      'Máy chủ không cung cấp dữ liệu benchmark (HTTP 404).',
-    ApiException(:final statusCode, :final message) =>
-      'Máy chủ không tải được benchmark (HTTP $statusCode). $message',
+      'Máy chủ không cung cấp dữ liệu benchmark.',
+    ApiException() => 'Máy chủ không tải được benchmark. ${error.userMessage}',
     _ =>
       'Không kết nối được máy chủ benchmark. Kiểm tra backend và địa chỉ API, rồi thử tải lại.',
   };
 
-  String _number(double? value) => value?.toString() ?? '—';
-  String _integer(int? value) => value?.toString() ?? '—';
+  String _number(double? value) => vnNum(value);
+  String _integer(int? value) => value == null ? '—' : vnInt(value);
 
   /// Solver wall time: milliseconds below one second, seconds above.
   static String _duration(num? ms) => switch (ms) {
@@ -509,7 +508,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
             title: BoldText('${item['algorithm']} · ${item['status']}'),
             subtitle: MutedText(
               'Thực chạy ${(item['actual_algorithms'] as List?)?.join(', ') ?? '—'} · '
-              'solve_ms TB ${_duration(item['solve_ms_mean'] as num?)}',
+              'thời gian giải TB ${_duration(item['solve_ms_mean'] as num?)}',
             ),
             trailing: MutedText(switch ((item['kpi']
                 as Map?)?['total_cost_vnd']) {
@@ -631,10 +630,14 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
                         cellText(
                           point.metrics.onTimeRate == null
                               ? '—'
-                              : '${(point.metrics.onTimeRate! * 100).toStringAsFixed(2)}%',
+                              : '${vnNum(point.metrics.onTimeRate! * 100, maxDigits: 1)}%',
                         ),
                         cellText(_number(point.metrics.shortfallKwh)),
-                        cellText(_number(point.metrics.costVnd)),
+                        cellText(
+                          point.metrics.costVnd == null
+                              ? '—'
+                              : vnInt(point.metrics.costVnd!),
+                        ),
                         cellText(_number(point.metrics.peakKw)),
                         cellText(_integer(point.metrics.capViolations)),
                         cellText(_duration(point.metrics.solveMs)),

@@ -98,7 +98,7 @@ void main() {
       });
       expect(
         find.textContaining(
-          'Cụm #4 · Ngũ Hành Sơn · 300 kW · chưa có biểu giá',
+          'Đã tạo cụm #4 Ngũ Hành Sơn · trần 300 kW · chưa có biểu giá',
         ),
         findsOneWidget,
       );
@@ -185,7 +185,7 @@ void main() {
       expect(
         find.textContaining(
           'Trạm #12 · Bị khóa · 1 yêu cầu bị hủy · '
-          'Tái tối ưu · đã xếp hàng (job #21)',
+          'Đã gửi tối ưu lại lịch cụm',
         ),
         findsOneWidget,
       );

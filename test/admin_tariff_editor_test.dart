@@ -149,7 +149,7 @@ void main() {
     await _save(tester);
 
     expect(
-      find.textContaining('MON_SAT: biểu giá bị hở tại 05:00'),
+      find.textContaining('Thứ 2 – Thứ 7: biểu giá bị hở tại 05:00'),
       findsOneWidget,
     );
     expect(backend.puts, isEmpty);
@@ -165,7 +165,7 @@ void main() {
     await _save(tester);
 
     expect(
-      find.textContaining('SUNDAY: biểu giá bị chồng tại 07:00'),
+      find.textContaining('Chủ nhật: biểu giá bị chồng tại 07:00'),
       findsOneWidget,
     );
     expect(backend.puts, isEmpty);
@@ -196,7 +196,12 @@ void main() {
         ('SUNDAY', 'NORMAL', '06:00', '24:00', 2700),
       ]),
     });
-    expect(find.textContaining('Tái tối ưu · FEASIBLE'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Đã tối ưu lại lịch cụm (Hợp lệ, chưa chứng minh tối ưu)',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('thêm khung ngày lễ rồi lưu: khung mới có trong payload', (
@@ -245,9 +250,7 @@ void main() {
 
     expect(backend.puts, hasLength(1));
     expect(
-      find.text(
-        'Biểu giá không hợp lệ: Ngày hiệu lực không được ở quá khứ (HTTP 422)',
-      ),
+      find.text('Biểu giá không hợp lệ: Ngày hiệu lực không được ở quá khứ'),
       findsOneWidget,
     );
   });

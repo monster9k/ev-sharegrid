@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -8,16 +9,14 @@ import '../../widgets/web_shell.dart';
 import 'admin_common.dart';
 
 /// Day types the editor saves (`MON_SAT` = Monday–Saturday per EVN).
-const _dayTypes = [
-  ('MON_SAT', 'Thứ 2 – Thứ 7'),
-  ('SUNDAY', 'Chủ nhật'),
-  ('HOLIDAY', 'Ngày lễ'),
+final _dayTypes = [
+  for (final code in const ['MON_SAT', 'SUNDAY', 'HOLIDAY'])
+    (code, dayTypeLabel(code)),
 ];
 
-const _bands = {
-  'OFF_PEAK': 'Thấp điểm',
-  'NORMAL': 'Bình thường',
-  'PEAK': 'Cao điểm',
+final _bands = {
+  for (final code in const ['OFF_PEAK', 'NORMAL', 'PEAK'])
+    code: tariffBandLabel(code),
 };
 
 final _clock = RegExp(r'^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$');
@@ -81,16 +80,24 @@ List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
       final window = windows[i];
       final start = window.start.text.trim();
       final end = window.end.text.trim();
-      final price = double.tryParse(window.price.text.trim());
+      final price = double.tryParse(
+        window.price.text.trim().replaceAll(',', '.'),
+      );
       if (price == null || !price.isFinite || price < 0) {
-        errors.add('$day dòng ${i + 1}: giá điện phải là số không âm');
+        errors.add(
+          '${dayTypeLabel(day)} dòng ${i + 1}: giá điện phải là số không âm',
+        );
       }
       if (!_clock.hasMatch(start) || !_clock.hasMatch(end)) {
-        errors.add('$day dòng ${i + 1}: giờ phải có dạng HH:MM');
+        errors.add(
+          '${dayTypeLabel(day)} dòng ${i + 1}: giờ phải có dạng HH:MM',
+        );
         continue;
       }
       if (_minutes(end) <= _minutes(start)) {
-        errors.add('$day: giờ kết thúc phải sau giờ bắt đầu ($start)');
+        errors.add(
+          '${dayTypeLabel(day)}: giờ kết thúc phải sau giờ bắt đầu ($start)',
+        );
         continue;
       }
       spans.add((_minutes(start), _minutes(end)));
@@ -102,16 +109,18 @@ List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
     for (final (start, end) in spans) {
       if (start != cursor) {
         final issue = start < cursor ? 'chồng' : 'hở';
-        errors.add('$day: biểu giá bị $issue tại ${_formatClock(cursor)}');
+        errors.add(
+          '${dayTypeLabel(day)}: biểu giá bị $issue tại ${_formatClock(cursor)}',
+        );
       }
       if (end > cursor) cursor = end;
     }
     if (cursor != 24 * 60) {
-      errors.add('$day: biểu giá phải phủ tới 24:00');
+      errors.add('${dayTypeLabel(day)}: biểu giá phải phủ tới 24:00');
     }
   }
   if (!covered.containsAll(['MON_SAT', 'SUNDAY'])) {
-    errors.add('Biểu giá phải có đủ MON_SAT và SUNDAY');
+    errors.add('Biểu giá phải có đủ Thứ 2 – Thứ 7 và Chủ nhật');
   }
   final date = _isoDate.hasMatch(validFrom)
       ? DateTime.tryParse(validFrom)
@@ -241,7 +250,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
   }
 
   num _priceValue(String text) {
-    final price = double.parse(text.trim());
+    final price = double.parse(text.trim().replaceAll(',', '.'));
     return price == price.roundToDouble() ? price.round() : price;
   }
 
@@ -303,9 +312,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
                   const BoldText('Soạn biểu giá'),
                   const Gap(12),
                   Segmented(
-                    items: [
-                      for (final (code, label) in _dayTypes) '$label ($code)',
-                    ],
+                    items: [for (final (_, label) in _dayTypes) label],
                     selected: _day,
                     onChanged: (index) => setState(() => _day = index),
                   ),

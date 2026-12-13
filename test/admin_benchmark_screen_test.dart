@@ -268,7 +268,7 @@ void main() {
     await _open(tester, (_) async => _json({'detail': 'not found'}, 404));
     await tester.pumpAndSettle();
     expect(
-      find.text('Máy chủ không cung cấp dữ liệu benchmark (HTTP 404).'),
+      find.text('Máy chủ không cung cấp dữ liệu benchmark.'),
       findsOneWidget,
     );
     expect(find.byType(SimpleTable), findsNothing);
@@ -437,7 +437,7 @@ void main() {
     expect(posts.single['repeats'], 1);
     expect((posts.single['snapshot'] as Map)['input_version'], 'page20-v1');
     expect(
-      find.text('AI Engine không chạy được thuật toán nào đã chọn. (HTTP 409)'),
+      find.text('AI Engine không chạy được thuật toán nào đã chọn.'),
       findsOneWidget,
     );
   });

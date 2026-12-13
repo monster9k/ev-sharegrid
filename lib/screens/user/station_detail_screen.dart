@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
@@ -41,12 +42,6 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
     _tariffs = _loadTariffs();
   });
 
-  static const _bandLabels = {
-    'OFF_PEAK': 'Thấp điểm',
-    'NORMAL': 'Bình thường',
-    'PEAK': 'Cao điểm',
-  };
-
   Widget _tariffCard(int currentHour) =>
       FutureBuilder<List<Map<String, dynamic>>>(
         future: _tariffs,
@@ -77,7 +72,7 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                 const Gap(8),
                 for (final MapEntry(key: tier, value: price) in prices.entries)
                   MutedText(
-                    '${_bandLabels[tier] ?? tier}: ${vnInt(price)} đ/kWh',
+                    '${tariffBandLabel(tier)}: ${vnInt(price)} đ/kWh',
                     size: 12,
                   ),
                 MutedText(
@@ -234,9 +229,9 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                   title: BoldText(
                     '${port['port_code']} · ${port['connector_type']}',
                   ),
-                  subtitle: MutedText('${port['max_power_kw'] ?? '—'} kW'),
+                  subtitle: MutedText('${vnNum(port['max_power_kw'])} kW'),
                   trailing: MutedText(
-                    port['status']?.toString() ?? '—',
+                    portStatusLabel(port['status']),
                     size: 11,
                   ),
                 ),

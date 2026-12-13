@@ -90,7 +90,7 @@ def test_register_and_change_password_share_the_eight_character_policy(db_conn):
         json={"full_name": "Khách", "email": "short@example.test", "password": "1234567"},
     )
     assert short_register.status_code == 422
-    assert short_register.json()["detail"][0]["msg"] == "Mật khẩu cần từ 8 đến 128 ký tự."
+    assert short_register.json()["detail"]["message"] == "Mật khẩu cần từ 8 đến 128 ký tự."
 
     short_change = client.post(
         "/api/v1/auth/change-password",
@@ -98,7 +98,7 @@ def test_register_and_change_password_share_the_eight_character_policy(db_conn):
         json={"current_password": "policy-pass-1", "new_password": "1234567"},
     )
     assert short_change.status_code == 422
-    assert short_change.json()["detail"][0]["msg"] == "Mật khẩu mới cần từ 8 đến 128 ký tự."
+    assert short_change.json()["detail"]["message"] == "Mật khẩu mới cần từ 8 đến 128 ký tự."
     assert "1234567" not in short_change.text
 
     ok_change = client.post(

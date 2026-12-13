@@ -611,23 +611,23 @@ def save_schedule_version(
     algorithm = response.get("algorithm")
     fallback_reason = fallback_reason_of(response)
     if status == "ERROR" or not algorithm:
-        raise AIUpstreamError(502, "AI Engine returned no usable optimization result")
+        raise AIUpstreamError(502, "Bộ lập lịch AI không trả kết quả tối ưu dùng được")
     allowed_statuses = {"OPTIMAL", "FEASIBLE", "FALLBACK", "INFEASIBLE"}
     if status not in allowed_statuses:
-        raise AIUpstreamError(502, f"AI Engine returned unsupported status {status!r}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI trả trạng thái không hỗ trợ {status!r}")
 
     request_results = response.get("request_results", [])
     schedules = response.get("schedules", [])
     result_by_id = {int(item["request_id"]): item for item in request_results}
     if len(result_by_id) != len(request_results):
-        raise AIUpstreamError(502, "AI Engine returned duplicate request_result IDs")
+        raise AIUpstreamError(502, "Bộ lập lịch AI trả trùng kết quả cho một yêu cầu")
     expected_request_ids = {int(item["request_id"]) for item in snapshot["requests"]}
     if not expected_request_ids.issubset(result_by_id):
         missing = sorted(expected_request_ids - result_by_id.keys())
-        raise AIUpstreamError(502, f"AI Engine omitted request results: {missing[:10]}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI thiếu kết quả cho yêu cầu {missing[:10]}")
     extras = sorted(result_by_id.keys() - expected_request_ids)
     if extras:
-        raise AIUpstreamError(502, f"AI Engine returned results outside the snapshot: {extras[:10]}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI trả kết quả cho yêu cầu ngoài dữ liệu cụm {extras[:10]}")
     allowed_ports = {
         int(port["port_id"])
         for station in snapshot["stations"]
@@ -635,10 +635,10 @@ def save_schedule_version(
     }
     for item in schedules:
         if int(item["request_id"]) not in expected_request_ids or int(item["port_id"]) not in allowed_ports:
-            raise AIUpstreamError(502, "AI Engine returned a schedule outside the snapshot")
+            raise AIUpstreamError(502, "Bộ lập lịch AI trả lịch ngoài dữ liệu cụm")
     for item in request_results:
         if item.get("expected_soc") is None:
-            raise AIUpstreamError(502, f"AI Engine returned null expected_soc for request {item['request_id']}")
+            raise AIUpstreamError(502, f"Bộ lập lịch AI thiếu mức pin dự kiến của yêu cầu {item['request_id']}")
 
     old_request_rows = _fetchall(
         cursor,
@@ -883,7 +883,7 @@ def save_schedule_version(
 def _call_ai(snapshot: Mapping[str, Any]) -> OptimizeResponse:
     ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
     if not ai_url:
-        raise AIUpstreamError(503, "AI_URL is not configured")
+        raise AIUpstreamError(503, "Máy chủ chưa cấu hình địa chỉ bộ lập lịch AI")
     try:
         response = httpx.post(
             f"{ai_url}/ai/optimize",
@@ -891,19 +891,19 @@ def _call_ai(snapshot: Mapping[str, Any]) -> OptimizeResponse:
             timeout=AI_TIMEOUT_SECONDS,
         )
     except httpx.TimeoutException as exc:
-        raise AIUpstreamError(503, "AI Engine timed out after 15 seconds") from exc
+        raise AIUpstreamError(503, "Bộ lập lịch AI không phản hồi trong 15 giây") from exc
     except httpx.RequestError as exc:
-        raise AIUpstreamError(503, "AI Engine is unavailable") from exc
+        raise AIUpstreamError(503, "Bộ lập lịch AI tạm thời không kết nối được") from exc
     if response.status_code >= 500 or response.status_code == 429:
-        raise AIUpstreamError(503, f"AI Engine returned HTTP {response.status_code}")
+        raise AIUpstreamError(503, f"Bộ lập lịch AI đang gặp sự cố (mã {response.status_code})")
     if response.status_code >= 400:
-        raise AIUpstreamError(502, f"AI Engine rejected the snapshot (HTTP {response.status_code})")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI từ chối dữ liệu cụm (mã {response.status_code})")
     try:
         result = OptimizeResponse.model_validate(response.json())
     except (ValueError, ValidationError) as exc:
-        raise AIUpstreamError(502, "AI Engine returned an invalid OptimizeResponse") from exc
+        raise AIUpstreamError(502, "Bộ lập lịch AI trả kết quả sai định dạng") from exc
     if result.status.value == "ERROR" or result.algorithm is None:
-        raise AIUpstreamError(502, "AI Engine returned status ERROR without a usable schedule")
+        raise AIUpstreamError(502, "Bộ lập lịch AI báo lỗi và không trả lịch dùng được")
     return result
 
 

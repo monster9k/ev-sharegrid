@@ -57,11 +57,11 @@ class BookingRequestSchema(BaseModel):
     @model_validator(mode="after")
     def validate_booking(self):
         if self.soc_now >= self.soc_target:
-            raise ValueError("soc_now must be less than soc_target")
+            raise ValueError("Mức pin hiện tại phải nhỏ hơn mức pin mục tiêu")
         if self.arrival_time.tzinfo is None or self.departure_time.tzinfo is None:
-            raise ValueError("arrival_time and departure_time must include a timezone")
+            raise ValueError("Giờ đến và giờ rời phải kèm múi giờ")
         if self.departure_time <= self.arrival_time:
-            raise ValueError("departure_time must be after arrival_time")
+            raise ValueError("Giờ rời phải sau giờ đến")
         return self
 
 
@@ -466,9 +466,9 @@ class WalkInSchema(BaseModel):
     @model_validator(mode="after")
     def validate_walk_in(self):
         if self.soc_now >= self.soc_target:
-            raise ValueError("soc_now must be less than soc_target")
+            raise ValueError("Mức pin hiện tại phải nhỏ hơn mức pin mục tiêu")
         if self.departure_time.tzinfo is None:
-            raise ValueError("departure_time must include a timezone")
+            raise ValueError("Giờ rời phải kèm múi giờ")
         return self
 
 
@@ -648,10 +648,12 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
         """,
         (req.vehicle_id, req.departure_time, req.arrival_time),
     )
-    if cursor.fetchone() is not None:
+    overlapping = cursor.fetchone()
+    if overlapping is not None:
         raise api_error(
             409, "VEHICLE_REQUEST_OVERLAP", "Xe này đã có yêu cầu sạc trùng khung giờ. Hãy sửa hoặc hủy yêu cầu cũ.",
             vehicle_id=req.vehicle_id,
+            conflicting_request_id=int(_column(overlapping, "request_id", 0)),
         )
 
     soc_now = Decimal(str(req.soc_now))

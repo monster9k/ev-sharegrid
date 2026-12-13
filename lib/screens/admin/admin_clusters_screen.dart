@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -25,18 +26,22 @@ class _AdminClustersScreenState extends PortalRowsState<AdminClustersScreen> {
 
   Future<void> _edit(PortalRow cluster) async {
     final id = (cluster['cluster_id'] as num).toInt();
-    final form = await askPortalFields(context, 'Công suất lưới cụm #$id', {
+    final form = await askPortalFields(context, 'Trần công suất cụm #$id', {
       'grid_limit_kw': PortalField(
-        'Giới hạn công suất (kW)',
-        initial: cluster['grid_limit_kw'].toString(),
+        'Trần công suất cụm (kW)',
+        initial: vnNum(cluster['grid_limit_kw']),
         isNumber: true,
+        min: 0,
+        minInclusive: false,
+        max: 1000000,
       ),
     });
     if (!mounted || form == null) return;
     await perform(
       () => _api.updateClusterLimit(id, double.parse(form['grid_limit_kw']!)),
       (result) =>
-          'Cụm #$id · ${result['grid_limit_kw']} kW · ${optimizationLabel(result)}',
+          'Đã đặt trần cụm #$id là ${vnNum(result['grid_limit_kw'])} kW · '
+          '${optimizationLabel(result)}',
     );
   }
 
@@ -48,16 +53,26 @@ class _AdminClustersScreenState extends PortalRowsState<AdminClustersScreen> {
     final form = await askPortalFields(context, 'Tạo cụm điều phối', const {
       'name': PortalField('Tên cụm'),
       'province': PortalField('Tỉnh/thành', initial: 'Đà Nẵng'),
-      'grid_limit_kw': PortalField('Trần công suất cụm (kW)', isNumber: true),
+      'grid_limit_kw': PortalField(
+        'Trần công suất cụm (kW)',
+        isNumber: true,
+        min: 0,
+        minInclusive: false,
+        max: 1000000,
+      ),
       'centroid_lat': PortalField(
         'Vĩ độ tâm cụm (tùy chọn)',
         isNumber: true,
         optional: true,
+        min: -90,
+        max: 90,
       ),
       'centroid_lng': PortalField(
         'Kinh độ tâm cụm (tùy chọn)',
         isNumber: true,
         optional: true,
+        min: -180,
+        max: 180,
       ),
     });
     if (!mounted || form == null) return;
@@ -77,8 +92,8 @@ class _AdminClustersScreenState extends PortalRowsState<AdminClustersScreen> {
         return result;
       },
       (result) =>
-          'Cụm #${result['cluster_id']} · ${result['name']} · '
-          '${vnInt(result['grid_limit_kw'] as num)} kW'
+          'Đã tạo cụm #${result['cluster_id']} ${result['name']} · '
+          'trần ${vnNum(result['grid_limit_kw'])} kW'
           '${result['tariff_configured'] == true ? '' : ' · chưa có biểu giá'}',
     );
   }
@@ -125,7 +140,7 @@ class _AdminClustersScreenState extends PortalRowsState<AdminClustersScreen> {
                     contentPadding: EdgeInsets.zero,
                     title: BoldText('#${row['cluster_id']} · ${row['name']}'),
                     subtitle: SourcedValue(
-                      '${row['status']} · Giới hạn lưới ${row['grid_limit_kw']} kW',
+                      '${clusterStatusLabel(row['status'])} · Trần cụm ${vnNum(row['grid_limit_kw'])} kW',
                       // Trần cụm là cấu hình dự án, không phải số đo của EVN.
                       row['grid_limit_source'] ?? 'CONFIG',
                     ),
