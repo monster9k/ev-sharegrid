@@ -172,7 +172,7 @@ void main() {
     expect(backend.stations[31]!['status'], 'ACTIVE');
     expect(
       find.textContaining(
-        'Trạm #31 · Đang hoạt động · Tái tối ưu · đã xếp hàng (job #9)',
+        'Trạm #31 · Đang hoạt động · Đã gửi tối ưu lại lịch cụm',
       ),
       findsOneWidget,
     );

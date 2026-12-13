@@ -206,16 +206,16 @@ void main() {
   });
   for (final (endpoint, status, message) in [
     ('login', 401, 'Email hoặc mật khẩu không đúng.'),
-    ('login', 503, 'Máy chủ trả lỗi HTTP 503.'),
+    ('login', 503, 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau.'),
     (
       'me',
       503,
-      'Đã xác thực nhưng chưa tải được hồ sơ. Máy chủ trả lỗi HTTP 503.',
+      'Đã xác thực nhưng chưa tải được hồ sơ. Máy chủ đang gặp sự cố. Vui lòng thử lại sau.',
     ),
     (
       'me',
       401,
-      'Đã xác thực nhưng chưa tải được hồ sơ. Máy chủ trả lỗi HTTP 401.',
+      'Đã xác thực nhưng chưa tải được hồ sơ. Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
     ),
     (
       'login',

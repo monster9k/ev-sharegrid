@@ -328,10 +328,7 @@ void main() {
       return _fixture(request);
     });
 
-    expect(
-      find.text('Cơ sở dữ liệu tạm thời không khả dụng (HTTP 503)'),
-      findsOneWidget,
-    );
+    expect(find.text('Cơ sở dữ liệu tạm thời không khả dụng'), findsOneWidget);
     expect(find.text('#13'), findsNothing);
 
     failing = false;

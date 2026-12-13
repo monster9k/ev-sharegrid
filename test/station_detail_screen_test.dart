@@ -108,7 +108,8 @@ void main() {
     expect(find.textContaining('Phí dịch vụ 10.000 đ'), findsOneWidget);
     expect(find.textContaining('1/2 cổng trống'), findsOneWidget);
     expect(find.textContaining('P2 · Type2'), findsOneWidget);
-    expect(find.textContaining('MAINTENANCE'), findsOneWidget);
+    expect(find.text('Bảo trì'), findsOneWidget);
+    expect(find.textContaining('MAINTENANCE'), findsNothing);
 
     final label = RegExp(r'^Sạc ngay\nRời (\d{2}:\d{2}) · cần 90%$');
     final quick = find.descendant(
