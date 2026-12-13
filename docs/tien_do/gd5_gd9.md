@@ -20,7 +20,7 @@ Nhánh `fix/gd5-thong-bao-nhan-dinh-dang`.
 | V2-23 | Xong | Bỏ "(arrival)", "(departure)", "trạm thật"; pin "18,64 kWh"; form xe có thanh "Mức pin mục tiêu mặc định" gửi `default_soc_target`; lỗi biển số của máy chủ tự xóa khi sửa | `gd5_messages_test.dart` |
 | V2-28 (ngôn ngữ) | Xong | Lỗi AI Engine bằng câu Việt ("Bộ lập lịch AI tạm thời không kết nối được"…) ở `ai_contract.py`, `forecast_pipeline.py`, `reoptimize.py`; thông báo NO_SHOW sau giờ rời không còn ghi "lịch đã được nhả"; trang 404 tiếng Việt (`lib/screens/not_found_screen.dart`) thay GoException | `test_session_lifecycle.py`, `gd5_messages_test.dart` |
 
-Test: `flutter analyze` sạch; `flutter test` 276/276; backend `scripts/test.sh backend backend/tests` (kết quả ghi ở PR).
+Test: `flutter analyze` sạch; `flutter test` 276/276; backend `scripts/test.sh backend backend/tests` 422/422 (sau khi sửa 2 test cũ của GĐ8 và biểu giá đọc dạng lỗi cũ).
 
 ## Giai đoạn 9 – Giao diện nhẹ và trợ năng
 

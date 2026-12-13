@@ -380,7 +380,7 @@ def test_admin_put_rejects_gaps_with_the_shared_error_contract(db_conn, admin_pu
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail["code"] == "TARIFF_INVALID"
-    assert any("MON_SAT" in error and "05:00" in error for error in detail["details"]["errors"])
+    assert any("Thứ 2 – Thứ 7" in error and "05:00" in error for error in detail["details"]["errors"])
     assert admin_put.calls == []
     assert len(tariff_rows(db_conn, cluster_id)) == len(EVN_WINDOWS)
 
