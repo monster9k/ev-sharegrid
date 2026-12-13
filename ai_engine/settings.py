@@ -8,6 +8,11 @@ ZERO_MINIMUM_ON_KW = 0.001
 # Dung sai khi kiểm số kWh đã cam kết (1 Wh): polish() có thể bớt ~2,5e-4 kWh mỗi slot
 # để sửa dung sai trần của SCIP, không được coi là phá cam kết.
 COMMIT_EPS_KWH = 1e-3
+LEX_TOL_KWH = 1e-4
+LEX_TOL_KW = 1e-4
+LEX_TOL_FAIR = 1e-5
+LEX_TOL_VND = 1e-2
+LEX_TOL_REL = 1e-6
 # "Làm tròn theo giờ": khối dài bội số 4 slot (1 giờ), sạc xong xe giữ cổng tối đa
 # HOURLY_HOLD_SLOTS slot (1 slot = 15 phút, trong giới hạn 15–20 phút người dùng chốt).
 HOURLY_BLOCK_SLOTS = 4

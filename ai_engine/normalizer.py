@@ -17,6 +17,10 @@ VN = timezone(timedelta(hours=7))
 TERMINAL = {RequestStatus.DONE, RequestStatus.CANCELLED, RequestStatus.NO_SHOW, RequestStatus.FAILED}
 
 
+def natural_id(value: str) -> tuple[int, int, str]:
+    return (0, int(value), "") if value.isdigit() else (1, 0, value)
+
+
 def iso_to_slot(value: str | datetime, t0_time: datetime,
                 rounding: Literal["floor", "ceil"] = "floor") -> int:
     """Đổi thời điểm thành chỉ số có dấu so với đầu horizon."""
@@ -253,13 +257,14 @@ def normalize(req: OptimizeRequest) -> NormProblem:
     groups: dict[tuple[str, ConnectorType], list[str]] = {}
     # Trạm + đầu nối có cổng MAINTENANCE/OFFLINE: cam kết của xe ở đó hạ thành phạt rất nặng.
     faulty: set[tuple[str, ConnectorType]] = set()
-    for station in req.stations:
+    for station in sorted(req.stations, key=lambda item: natural_id(item.station_id)):
         sid = station.station_id
+        station_ports = sorted(station.ports, key=lambda item: natural_id(item.port_id))
         opened = (t for start, stop in station.intervals()
                   for t in range(clipped(start, "ceil"), clipped(stop, "floor")))
         stations[sid] = NormStation(sid, station.station_power_kw, make_slots(opened),
-                                    tuple(p.port_id for p in station.ports))
-        for p in station.ports:
+                                    tuple(p.port_id for p in station_ports))
+        for p in station_ports:
             ports[p.port_id] = NormPort(p.port_id, sid, p.connector_type, p.control_type,
                                         p.min_power_kw, p.max_power_kw, p.status)
             if p.status == PortStatus.ACTIVE:
@@ -270,7 +275,7 @@ def normalize(req: OptimizeRequest) -> NormProblem:
     maxima = {key: max(ports[i].max_power_kw for i in ids) for key, ids in candidates.items()}
     requests: dict[str, NormRequest] = {}
     skipped: dict[str, tuple[float, float]] = {}
-    for r in sorted(req.requests,key=lambda item:item.request_id):
+    for r in sorted(req.requests, key=lambda item: natural_id(item.request_id)):
         remaining = snap(max(0.0, r.energy_needed_kwh - r.energy_delivered_kwh))
         if not remaining or r.status in TERMINAL:
             skipped[r.request_id] = (0.0, 0.0)
