@@ -204,6 +204,7 @@ class UserScaffold extends StatelessWidget {
     this.tab,
     this.actionBar,
     this.showNav = true,
+    this.navWithActions = false,
     this.showSimulationTag = true,
     this.padding = const EdgeInsets.fromLTRB(16, 20, 16, 0),
     this.background = Colors.white,
@@ -214,6 +215,7 @@ class UserScaffold extends StatelessWidget {
   final UserTab? tab;
   final Widget? actionBar;
   final bool showNav;
+  final bool navWithActions;
   final bool showSimulationTag;
   final EdgeInsets padding;
   final Color background;
@@ -221,7 +223,15 @@ class UserScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottomBar = actionBar ?? (showNav ? GlassNavBar(current: tab) : null);
+    final nav = showNav ? GlassNavBar(current: tab) : null;
+    final bottomBar = switch ((actionBar, nav)) {
+      (final action?, final nav?) when navWithActions => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [action, const SizedBox(height: 8), nav],
+      ),
+      (final action?, _) => action,
+      (null, final nav) => nav,
+    };
     return Scaffold(
       backgroundColor: background,
       body: SafeArea(
