@@ -6,12 +6,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'charging_time.dart';
 
-/// Web release uses same-origin /api/ via Nginx when the base is empty.
-/// Firebase Hosting needs the absolute HTTPS API origin at build time.
-const apiBase = String.fromEnvironment(
-  'API_BASE_URL',
-  defaultValue: kIsWeb && kReleaseMode ? '' : 'http://localhost:8000',
-);
+final String apiBase = const bool.hasEnvironment('API_BASE_URL')
+    ? const String.fromEnvironment('API_BASE_URL')
+    : kIsWeb
+    ? (kReleaseMode ? '' : 'http://localhost:8000')
+    : defaultTargetPlatform == TargetPlatform.android
+    ? 'http://10.0.2.2:8000'
+    : 'http://localhost:8000';
 
 class ApiException implements Exception {
   const ApiException(
@@ -655,28 +656,32 @@ class ApiClient extends ChangeNotifier {
   ) async* {
     var event = 'message';
     final data = <String>[];
-    await for (final line
-        in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
-      if (line.isEmpty) {
-        if (event == 'notification' && data.isNotEmpty) {
-          final row = jsonDecode(data.join('\n'));
-          if (row is Map) yield Map<String, dynamic>.from(row);
+    try {
+      await for (final line
+          in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.isEmpty) {
+          if (event == 'notification' && data.isNotEmpty) {
+            final row = jsonDecode(data.join('\n'));
+            if (row is Map) yield Map<String, dynamic>.from(row);
+          }
+          event = 'message';
+          data.clear();
+          continue;
         }
-        event = 'message';
-        data.clear();
-        continue;
+        if (line.startsWith(':')) continue;
+        final colon = line.indexOf(':');
+        final field = colon < 0 ? line : line.substring(0, colon);
+        var value = colon < 0 ? '' : line.substring(colon + 1);
+        if (value.startsWith(' ')) value = value.substring(1);
+        switch (field) {
+          case 'event':
+            event = value;
+          case 'data':
+            data.add(value);
+        }
       }
-      if (line.startsWith(':')) continue; // comment, e.g. `: ping`
-      final colon = line.indexOf(':');
-      final field = colon < 0 ? line : line.substring(0, colon);
-      var value = colon < 0 ? '' : line.substring(colon + 1);
-      if (value.startsWith(' ')) value = value.substring(1);
-      switch (field) {
-        case 'event':
-          event = value;
-        case 'data':
-          data.add(value);
-      }
+    } on http.RequestAbortedException {
+      return;
     }
   }
 
