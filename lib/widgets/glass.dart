@@ -107,61 +107,82 @@ class GlassNavBar extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => context.go(route),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      margin: const EdgeInsets.symmetric(horizontal: 2),
-                      decoration: BoxDecoration(
-                        color: tab == current
-                            ? AppColors.sky200
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        alignment: Alignment.center,
-                        children: [
-                          Icon(
-                            tab == current ? iconOn : icon,
-                            size: 26,
-                            color: tab == current
-                                ? AppColors.blue
-                                : AppColors.ink,
-                          ),
-                          if (tab == UserTab.bookings && badge > 0)
-                            Positioned(
-                              top: 1,
-                              left: 0,
-                              right: 0,
-                              child: Transform.translate(
-                                offset: const Offset(13, 0),
-                                child: Center(
-                                  child: Container(
-                                    height: 20,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                    ),
+                    child: Center(
+                      child: AnimatedContainer(
+                        key: ValueKey('nav-bubble-${tab.name}'),
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        width: 56,
+                        height: 50,
+                        decoration: tab == current ? _bubbleOn : _bubbleOff,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            if (tab == current)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
                                     decoration: BoxDecoration(
-                                      color: AppColors.red,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: Colors.white,
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      '$badge',
-                                      style: AppFonts.body(
-                                        size: 10,
-                                        weight: FontWeight.w700,
-                                        color: Colors.white,
-                                        height: 1.4,
+                                      borderRadius: BorderRadius.circular(22),
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        stops: const [0, .45],
+                                        colors: [
+                                          Colors.white.withValues(alpha: .7),
+                                          Colors.white.withValues(alpha: 0),
+                                        ],
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
+                            Icon(
+                              tab == current ? iconOn : icon,
+                              size: 26,
+                              color: tab == current
+                                  ? AppColors.blue
+                                  : AppColors.ink,
                             ),
-                        ],
+                            if (tab == UserTab.bookings && badge > 0)
+                              Positioned(
+                                top: 1,
+                                left: 0,
+                                right: 0,
+                                child: Transform.translate(
+                                  offset: const Offset(13, 0),
+                                  child: Center(
+                                    child: Container(
+                                      height: 20,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.red,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '$badge',
+                                        style: AppFonts.body(
+                                          size: 10,
+                                          weight: FontWeight.w700,
+                                          color: Colors.white,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -172,6 +193,36 @@ class GlassNavBar extends StatelessWidget {
       ),
     );
   }
+
+  static final _bubbleOn = BoxDecoration(
+    borderRadius: BorderRadius.circular(24),
+    gradient: const RadialGradient(
+      center: Alignment(0, -.15),
+      radius: .85,
+      colors: [AppColors.sky100, AppColors.sky200, Color(0xFFA6D6EE)],
+      stops: [0, .6, 1],
+    ),
+    border: Border.all(color: Colors.white.withValues(alpha: .95), width: 1.5),
+    boxShadow: [
+      BoxShadow(
+        color: AppColors.blue.withValues(alpha: .25),
+        blurRadius: 14,
+        offset: const Offset(0, 4),
+      ),
+    ],
+  );
+
+  static final _bubbleOff = BoxDecoration(
+    borderRadius: BorderRadius.circular(24),
+    border: Border.all(color: Colors.white.withValues(alpha: 0), width: 1.5),
+    boxShadow: [
+      BoxShadow(
+        color: AppColors.blue.withValues(alpha: 0),
+        blurRadius: 14,
+        offset: const Offset(0, 4),
+      ),
+    ],
+  );
 }
 
 /// Thanh hành động đáy dạng kính (nút chính nổi).
