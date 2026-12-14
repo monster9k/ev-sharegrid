@@ -716,7 +716,11 @@ def master_budgets(p: NormProblem, seed: Solution, deadline: float) -> tuple[dic
         for (rid, _, t), kw in p.previous_schedule.items():
             if t < first and rid in p.requests:
                 frozen_energy[rid] += kw * dt
+        built = True
         for rid, r in p.requests.items():
+            if perf_counter() >= deadline:
+                built = False
+                break
             if len(r.candidate_ports) != 1 or r.port_lost:
                 continue
             pid = r.candidate_ports[0]
@@ -744,15 +748,17 @@ def master_budgets(p: NormProblem, seed: Solution, deadline: float) -> tuple[dic
                 cg = m.NumVar(0, promise, "")
                 m.Add(cg >= gap - (need - promise))
                 objective.append(cg * heavy)
-        for (pid, t), vs in by_port.items():
-            m.Add(m.Sum(vs) <= p.ports[pid].max_power_kw)
-        for (sid, t), vs in by_station.items():
-            m.Add(m.Sum(vs) <= p.stations[sid].station_power_kw - frozen.get((sid, t), 0.0))
-        for t, vs in by_slot.items():
-            m.Add(m.Sum(vs) <= p.grid_cap(t))
-        m.Minimize(m.Sum(objective))
-        m.SetTimeLimit(ms)
-        if variables and m.Solve() == m.OPTIMAL:
+        if built:
+            for (pid, t), vs in by_port.items():
+                m.Add(m.Sum(vs) <= p.ports[pid].max_power_kw)
+            for (sid, t), vs in by_station.items():
+                m.Add(m.Sum(vs) <= p.stations[sid].station_power_kw - frozen.get((sid, t), 0.0))
+            for t, vs in by_slot.items():
+                m.Add(m.Sum(vs) <= p.grid_cap(t))
+            m.Minimize(m.Sum(objective))
+        left = int((deadline - perf_counter()) * 1000)
+        m.SetTimeLimit(max(1, left))
+        if built and left > 0 and variables and m.Solve() == m.OPTIMAL:
             used_lp = True
             for sid, t, v in variables:
                 load[sid, t] += max(0.0, v.solution_value())
@@ -935,10 +941,11 @@ def keep_previous(p: NormProblem, sol: Solution) -> Solution:
 def solve(problem: NormProblem) -> Solution:
     """Đường mặc định của API: Master LP (gán cổng LLF, chia ngân sách trạm, giải trạm song song).
 
-    Chốt theo benchmark EV-N07 (11/12/2026, 22 kịch bản × TOU/FLAT, ai_engine/benchmark_real.json):
-    trên 60 lượt cụm mà LP_MPC chạy đường riêng (≤ DECOMPOSE_THRESHOLD request), Master LP thiếu
-    ít hơn ở 40 lượt, LP_MPC ở 9, chênh < 1 kWh ở 11; tổng thiếu 48.699 so với 68.622 kWh và tổng
-    solve_ms 371 so với 534 s. LP_MPC và MILP_MPC vẫn chạy được qua /ai/benchmark.
+    Chốt theo Q5 = A với benchmark 14/12/2026 (22 kịch bản × TOU/FLAT, seed 42,
+    docs/benchmark/benchmark_t15.json): trên 58 lượt cụm mà LP_MPC chạy đường riêng (≤ DECOMPOSE_THRESHOLD
+    request), Master LP thiếu ít hơn ở 26 lượt, LP_MPC ở 21, chênh < 1 kWh ở 11; tổng thiếu 27.873 so với
+    30.598 kWh và tổng solve_ms 264 so với 433 s. MILP_MPC chỉ tự xếp được 1/34 cụm (TOU) nên chỉ dùng
+    qua /ai/benchmark và cho bài nhỏ.
     """
     # Có thể đổi cổng dự phòng trước khi xe bắt đầu sạc.
     changed = {}
