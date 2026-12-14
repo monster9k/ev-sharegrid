@@ -20,4 +20,4 @@ ENV CODE_VERSION=${CODE_VERSION}
 USER 10001:10001
 
 EXPOSE 8000
-CMD ["sh", "-c", "exec python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"$FORWARDED_ALLOW_IPS\""]
+CMD ["python", "-m", "backend.serve"]

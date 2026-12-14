@@ -53,7 +53,12 @@ def test_backend_sees_real_client_ip_behind_nginx():
     nginx = (ROOT / "nginx" / "default.conf").read_text(encoding="utf-8")
     backend = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["backend"]
 
-    assert "--proxy-headers" in dockerfile and "--forwarded-allow-ips" in dockerfile
+    from backend import serve
+
+    command = serve.uvicorn_command({"WEB_CONCURRENCY": "2", "FORWARDED_ALLOW_IPS": "10.231.0.10"})
+    assert 'CMD ["python", "-m", "backend.serve"]' in dockerfile
+    assert "--proxy-headers" in command
+    assert command[command.index("--forwarded-allow-ips") + 1] == "10.231.0.10"
     assert "FORWARDED_ALLOW_IPS" in backend["environment"]
     # nginx is the edge: overwrite (not append) so clients cannot spoof the address used for rate limits.
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in nginx

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from collections import OrderedDict
 from threading import Lock
 from time import monotonic, time
@@ -82,11 +83,19 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"], route_class=A
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
-class FixedWindowLimiter:
-    """In-process fixed-window counter per key (per backend process, not shared across replicas)."""
+def backend_processes() -> int:
+    raw = os.getenv("WEB_CONCURRENCY", "").strip()
+    return max(1, int(raw)) if raw.isdigit() else 1
 
-    def __init__(self, limit: int, window: int = 60, max_keys: int = 10_000):
-        self.limit = limit
+
+class FixedWindowLimiter:
+    """Fixed-window counter per key, kept in this process. Each of the WEB_CONCURRENCY processes
+    allows ceil(total / processes), so all processes together never allow more than `total`;
+    replicas behind a load balancer still count separately."""
+
+    def __init__(self, total: int, window: int = 60, max_keys: int = 10_000, processes: int | None = None):
+        self.total = total
+        self.limit = math.ceil(total / (processes or backend_processes()))
         self.window = window
         self.max_keys = max_keys
         self._buckets: OrderedDict[str, tuple[float, int]] = OrderedDict()
