@@ -446,6 +446,8 @@ CREATE INDEX idx_charging_station_cluster_status ON charging_station (cluster_id
 CREATE INDEX idx_charging_request_cluster_status ON charging_request (cluster_id, status);
 CREATE INDEX idx_charging_request_vehicle_arrival ON charging_request (vehicle_id, arrival_time);
 CREATE INDEX idx_charging_request_user ON charging_request (user_id);
+CREATE INDEX idx_vehicle_user_active ON vehicle (user_id) WHERE archived_at IS NULL;
+CREATE INDEX idx_app_user_email_lower ON app_user (lower(email));
 CREATE UNIQUE INDEX uq_charging_request_user_idempotency ON charging_request (user_id, idempotency_key);
 CREATE INDEX idx_run_request_request ON run_request (request_id);
 CREATE INDEX idx_schedule_request_slot ON schedule (request_id, slot_start);
