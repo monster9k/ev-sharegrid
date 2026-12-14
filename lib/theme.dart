@@ -49,6 +49,24 @@ class AppFonts {
 
   static bool enabled = true;
 
+  static Future<void> preload() async {
+    for (final weight in const [
+      FontWeight.w400,
+      FontWeight.w500,
+      FontWeight.w600,
+      FontWeight.w700,
+      FontWeight.w800,
+    ]) {
+      GoogleFonts.plusJakartaSans(fontWeight: weight);
+    }
+    for (final weight in const [FontWeight.w600, FontWeight.w700]) {
+      GoogleFonts.bricolageGrotesque(fontWeight: weight);
+    }
+    try {
+      await GoogleFonts.pendingFonts();
+    } catch (_) {}
+  }
+
   static TextStyle display({
     double size = 22,
     FontWeight weight = FontWeight.w700,

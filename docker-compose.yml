@@ -7,6 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-ev_sharegrid}
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -74,6 +75,8 @@ services:
       # production refuses DEV_AUTH_BYPASS=1 at startup; only ENV=development allows it.
       ENV: ${ENV:-production}
       FORWARDED_ALLOW_IPS: ${WEB_PROXY_IP:-10.231.0.10}
+      WEB_CONCURRENCY: ${BACKEND_PROCESSES:-}
+      DB_POOL_TOTAL: ${BACKEND_DB_POOL_TOTAL:-64}
       CORS_ORIGINS:
       CORS_ORIGIN_REGEX:
       BENCHMARK_REPORT_PATH: ${BENCHMARK_REPORT_PATH:-/app/ai_engine/benchmark_real.json}

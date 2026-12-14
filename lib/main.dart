@@ -12,7 +12,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   usePathUrlStrategy();
   GoogleFonts.config.allowRuntimeFetching = false;
-  await apiClient.restoreSession();
+  await Future.wait([apiClient.restoreSession(), AppFonts.preload()]);
   runApp(EvShareGridApp());
 }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,7 +11,9 @@ from backend import commitment, walkin
 from backend.errors import api_error
 from backend.jobs import enqueue_optimization, queued_fields
 from backend.auth import AuthUser, require_roles
-from backend.db import connect, dict_cursor
+from backend.db import CONFLICT_ATTEMPTS, connect, dict_cursor, lock_conflict, retry_lock_conflicts
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/api/v1/requests", tags=["Request Lifecycle"])
@@ -59,6 +62,51 @@ def confirm_request(
     return {"request_id": request_id, "status": "CONFIRMED", **promised}
 
 
+def _cancel_once(connection, request_id: int, user: AuthUser) -> int:
+    with connection:
+        with dict_cursor(connection) as cursor:
+            cursor.execute(
+                "SELECT cluster_id, status, station_id, CURRENT_TIMESTAMP AS now FROM charging_request "
+                "WHERE request_id = %s AND user_id = %s FOR UPDATE",
+                (request_id, user.user_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                _not_found()
+            cluster_id = int(_row_value(row, "cluster_id", 0))
+            status = _row_value(row, "status", 1)
+            if status not in {"PENDING", "SCHEDULED", "CONFIRMED"}:
+                raise api_error(409, "INVALID_REQUEST_STATUS", f"Không thể hủy yêu cầu ở trạng thái {status}.",
+                                {"status": status})
+            cursor.execute(
+                "UPDATE charging_request SET status = 'CANCELLED' WHERE request_id = %s AND user_id = %s",
+                (request_id, user.user_id),
+            )
+            cursor.execute(
+                "UPDATE schedule SET is_active = FALSE WHERE request_id = %s AND is_active = TRUE "
+                "AND slot_start + INTERVAL '15 minutes' > CURRENT_TIMESTAMP",
+                (request_id,),
+            )
+            # Cùng transaction với việc hủy: cụm vào hàng đợi, worker xếp lại phần còn lại.
+            job_id = enqueue_optimization(cursor, cluster_id, "USER_CANCEL", request_ids=[request_id])
+            # Cổng có thể vừa rảnh (kể cả cổng walk-in này đang giữ): người chờ kế tiếp được giữ cổng.
+            walkin.promote(cursor, int(_row_value(row, "station_id", 2)), at=_row_value(row, "now", 3))
+            return job_id
+
+
+def _write_failed(exc: Exception, message: str) -> HTTPException:
+    conflict = lock_conflict(exc)
+    if conflict is not None:
+        logger.error("%s Vẫn gặp %s sau %d lần thử.", message, conflict, CONFLICT_ATTEMPTS)
+        return api_error(
+            503, "DATABASE_BUSY",
+            "Hệ thống đang bận cập nhật lịch của cụm này. Vui lòng thử lại sau giây lát.",
+            headers={"Retry-After": "1"},
+        )
+    logger.exception(message)
+    return api_error(503, "DATABASE_UNAVAILABLE", message)
+
+
 @router.post("/{request_id}/cancel")
 def cancel_request(
     request_id: int,
@@ -68,40 +116,14 @@ def cancel_request(
         connection = connect()
     except Exception as exc:
         raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu yêu cầu sạc. Vui lòng thử lại sau.") from exc
-    cluster_id = None
     try:
-        with connection:
-            with dict_cursor(connection) as cursor:
-                cursor.execute(
-                    "SELECT cluster_id, status, station_id, CURRENT_TIMESTAMP AS now FROM charging_request "
-                    "WHERE request_id = %s AND user_id = %s FOR UPDATE",
-                    (request_id, user.user_id),
-                )
-                row = cursor.fetchone()
-                if row is None:
-                    _not_found()
-                cluster_id = int(_row_value(row, "cluster_id", 0))
-                status = _row_value(row, "status", 1)
-                if status not in {"PENDING", "SCHEDULED", "CONFIRMED"}:
-                    raise api_error(409, "INVALID_REQUEST_STATUS", f"Không thể hủy yêu cầu ở trạng thái {status}.",
-                                    {"status": status})
-                cursor.execute(
-                    "UPDATE charging_request SET status = 'CANCELLED' WHERE request_id = %s AND user_id = %s",
-                    (request_id, user.user_id),
-                )
-                cursor.execute(
-                    "UPDATE schedule SET is_active = FALSE WHERE request_id = %s AND is_active = TRUE "
-                    "AND slot_start + INTERVAL '15 minutes' > CURRENT_TIMESTAMP",
-                    (request_id,),
-                )
-                # Cùng transaction với việc hủy: cụm vào hàng đợi, worker xếp lại phần còn lại.
-                job_id = enqueue_optimization(cursor, cluster_id, "USER_CANCEL", request_ids=[request_id])
-                # Cổng có thể vừa rảnh (kể cả cổng walk-in này đang giữ): người chờ kế tiếp được giữ cổng.
-                walkin.promote(cursor, int(_row_value(row, "station_id", 2)), at=_row_value(row, "now", 3))
+        job_id = retry_lock_conflicts(
+            lambda: _cancel_once(connection, request_id, user), label=f"Hủy request {request_id}",
+        )
     except HTTPException:
         raise
     except Exception as exc:
-        raise api_error(503, "DATABASE_UNAVAILABLE", "Không hủy được yêu cầu sạc.") from exc
+        raise _write_failed(exc, "Không hủy được yêu cầu sạc.") from exc
     finally:
         connection.close()
 

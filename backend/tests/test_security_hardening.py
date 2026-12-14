@@ -111,7 +111,7 @@ def test_register_and_change_password_share_the_eight_character_policy(db_conn):
 
 def test_login_limits_fit_a_campus_nat_but_keep_one_account_tight():
     assert auth_route.LOGIN_PER_IP.limit >= 1000
-    assert auth_route.LOGIN_PER_ACCOUNT.limit == 20
+    assert auth_route.LOGIN_PER_ACCOUNT.total == 20
     assert auth_route.REGISTER_PER_IP.limit >= 200
 
 
