@@ -716,7 +716,11 @@ def master_budgets(p: NormProblem, seed: Solution, deadline: float) -> tuple[dic
         for (rid, _, t), kw in p.previous_schedule.items():
             if t < first and rid in p.requests:
                 frozen_energy[rid] += kw * dt
+        built = True
         for rid, r in p.requests.items():
+            if perf_counter() >= deadline:
+                built = False
+                break
             if len(r.candidate_ports) != 1 or r.port_lost:
                 continue
             pid = r.candidate_ports[0]
@@ -744,15 +748,17 @@ def master_budgets(p: NormProblem, seed: Solution, deadline: float) -> tuple[dic
                 cg = m.NumVar(0, promise, "")
                 m.Add(cg >= gap - (need - promise))
                 objective.append(cg * heavy)
-        for (pid, t), vs in by_port.items():
-            m.Add(m.Sum(vs) <= p.ports[pid].max_power_kw)
-        for (sid, t), vs in by_station.items():
-            m.Add(m.Sum(vs) <= p.stations[sid].station_power_kw - frozen.get((sid, t), 0.0))
-        for t, vs in by_slot.items():
-            m.Add(m.Sum(vs) <= p.grid_cap(t))
-        m.Minimize(m.Sum(objective))
-        m.SetTimeLimit(ms)
-        if variables and m.Solve() == m.OPTIMAL:
+        if built:
+            for (pid, t), vs in by_port.items():
+                m.Add(m.Sum(vs) <= p.ports[pid].max_power_kw)
+            for (sid, t), vs in by_station.items():
+                m.Add(m.Sum(vs) <= p.stations[sid].station_power_kw - frozen.get((sid, t), 0.0))
+            for t, vs in by_slot.items():
+                m.Add(m.Sum(vs) <= p.grid_cap(t))
+            m.Minimize(m.Sum(objective))
+        left = int((deadline - perf_counter()) * 1000)
+        m.SetTimeLimit(max(1, left))
+        if built and left > 0 and variables and m.Solve() == m.OPTIMAL:
             used_lp = True
             for sid, t, v in variables:
                 load[sid, t] += max(0.0, v.solution_value())

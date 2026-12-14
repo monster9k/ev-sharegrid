@@ -75,6 +75,27 @@ def test_master_budgets_cover_llf_and_respect_caps() -> None:
             assert load.get((sid, t), 0.0) - 1e-9 <= b[t] <= p.stations[sid].station_power_kw + 1e-9
 
 
+def test_master_budgets_stop_building_the_lp_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine import optimizer_milp
+
+    p = cluster(24, seed=2)
+    seed = solve_llf(p)
+    q = fix_ports(p, seed)
+    start = perf_counter()
+    calls = []
+
+    def clock() -> float:
+        calls.append(1)
+        return start if len(calls) == 1 else start + 100
+
+    monkeypatch.setattr(optimizer_milp, "perf_counter", clock)
+    budgets, used_lp = master_budgets(q, seed, start + 5)
+    assert not used_lp
+    assert len(calls) <= 3
+    for t in range(p.first_mutable_slot, p.T):
+        assert sum(b[t] for b in budgets.values()) <= p.grid_limit_kw + 1e-9
+
+
 @pytest.mark.parametrize("seed", range(3))
 def test_master_lp_never_worse_than_llf(seed: int) -> None:
     p = cluster(30, seed=seed)
