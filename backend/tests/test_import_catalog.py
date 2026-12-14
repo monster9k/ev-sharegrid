@@ -1,7 +1,11 @@
 import json
+from pathlib import Path
 
 import pandas as pd
+import psycopg2
 import pytest
+from psycopg2.extensions import parse_dsn
+from psycopg2.extras import execute_values
 
 from scripts import import_catalog
 
@@ -340,3 +344,67 @@ def test_seed_writes_field_sources_and_labels_db_only_demo_stations(monkeypatch,
     demo_updates = [sql for sql, _ in cursor.statements if "WHERE source_type = 'SIMULATED'" in sql
                     or "s.source_type = 'SIMULATED'" in sql]
     assert len(demo_updates) == 2
+
+
+VEHICLE_MODEL_UPDATE_COLUMNS = (
+    "brand", "model_name", "vehicle_type", "connector_type", "source_type", "source_ref",
+    "battery_kwh", "max_kw", "max_ac_kw", "max_dc_kw", "standard_charger_kw", "data_note",
+)
+
+
+def test_vehicle_model_upsert_overwrites_every_non_key_column(monkeypatch):
+    cursor = FakeCursor()
+    monkeypatch.setattr(import_catalog.psycopg2, "connect", lambda **_kwargs: FakeConnection(cursor))
+    import_catalog.seed_postgres_database(*_empty_catalog_frames())
+
+    sql = next(sql for sql, _ in cursor.statements if sql.startswith("INSERT INTO vehicle_model"))
+    _, conflict = sql.split("ON CONFLICT (model_id) DO UPDATE SET", 1)
+    assigned = [part.split("=")[0].strip() for part in conflict.rstrip(" ;").split(",")]
+    assert assigned == list(VEHICLE_MODEL_UPDATE_COLUMNS)
+    for column in VEHICLE_MODEL_UPDATE_COLUMNS:
+        assert f"{column} = EXCLUDED.{column}" in conflict
+
+
+def test_vehicle_model_upsert_replaces_stale_row_on_existing_database(pg_database_url, monkeypatch):
+    csv_path = Path(__file__).resolve().parents[2] / "data" / "vehicle_model_cleaned.csv"
+    models = pd.read_csv(csv_path, dtype={"source_ref": str, "data_note": str}).fillna(
+        {"source_ref": "", "data_note": ""}
+    )
+    expected = models.loc[models["model_name"] == "Feliz S (LFP)"].iloc[0]
+    model_id = int(expected["model_id"])
+
+    with psycopg2.connect(pg_database_url) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO vehicle_model (
+                model_id, brand, model_name, vehicle_type, connector_type, source_type,
+                source_ref, battery_kwh, max_kw, max_ac_kw, max_dc_kw, standard_charger_kw, data_note
+            ) VALUES (%s, 'Hãng cũ', 'Xe cũ', 'CAR', 'CCS2', 'SIMULATED', 'nguồn cũ', 99, 99, 99, 99, 99, 'ghi chú cũ')
+            ON CONFLICT (model_id) DO UPDATE SET
+                brand = 'Hãng cũ', model_name = 'Xe cũ', vehicle_type = 'CAR', connector_type = 'CCS2',
+                source_type = 'SIMULATED', source_ref = 'nguồn cũ', battery_kwh = 99, max_kw = 99,
+                max_ac_kw = 99, max_dc_kw = 99, standard_charger_kw = 99, data_note = 'ghi chú cũ'
+            """,
+            (model_id,),
+        )
+    connection.close()
+
+    monkeypatch.setattr(import_catalog, "DB_CONFIG", parse_dsn(pg_database_url))
+    monkeypatch.setattr(import_catalog, "execute_values", execute_values)
+    import_catalog.seed_postgres_database(models, pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
+
+    with psycopg2.connect(pg_database_url) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT {', '.join(VEHICLE_MODEL_UPDATE_COLUMNS)} FROM vehicle_model WHERE model_id = %s",
+            (model_id,),
+        )
+        row = dict(zip(VEHICLE_MODEL_UPDATE_COLUMNS, cursor.fetchone()))
+    connection.close()
+
+    for column in ("brand", "model_name", "vehicle_type", "connector_type", "source_type", "source_ref", "data_note"):
+        assert row[column] == expected[column]
+    for column in ("battery_kwh", "max_kw", "max_ac_kw", "max_dc_kw", "standard_charger_kw"):
+        if pd.isna(expected[column]):
+            assert row[column] is None
+        else:
+            assert float(row[column]) == pytest.approx(float(expected[column]))
