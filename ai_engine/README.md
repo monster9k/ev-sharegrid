@@ -127,105 +127,104 @@ Benchmark nhận một trong hai nguồn dữ liệu: snapshot inline hoặc sce
 
 ### Benchmark EV-N07 trên kịch bản tỷ lệ cầu/cung R (số đo thật, dữ liệu MÔ PHỎNG)
 
-Đo ngày 11/12/2026 bằng `ai_engine/scripts/benchmark_real.py` tại `code_version` `d3c3806` (commit trên nhánh PR `feature/ai-real-benchmark`), kết quả đầy đủ trong [benchmark_real.json](benchmark_real.json) và [benchmark_mpc_sweep.json](benchmark_mpc_sweep.json).
+Đo ngày 14/12/2026 bằng `ai_engine/scripts/benchmark_real.py` tại `code_version` `68503e4`, tức `develop` sau đợt hoàn thiện. Kết quả đầy đủ trong [benchmark_real.json](benchmark_real.json), quét tham số MPC trong [benchmark_mpc_sweep.json](benchmark_mpc_sweep.json).
 
-- **Dữ liệu**: 22 kịch bản trong `data/benchmark/manifest.json` (SHA-256 `a7cd08e4410b…`, sinh bởi generator `33c21cd`): R ∈ {0,5; 0,8; 1,0; 1,2} × Overnight/Workplace/Hot-spot seed 42, seed 43–44 ở R = 1,0, bãi Hướng B 901 (Workplace) và 904 (Overnight) ở R 0,8/1,0. Mọi request là **mô phỏng**; catalog EV-A02 (cụm 1: 289 cổng, cụm 2: 189 cổng; trạm 901–903 mở 06:00–22:00 gửi `open_intervals`).
-- **Dữ liệu đã đổi sau lần đo**: ngày 12/12/2026 catalog kích hoạt thêm 10 trạm Đợt 2–3 (cụm 1: 442 cổng, cụm 2: 200 cổng) và `manifest.json` được sinh lại (cùng 22 tên kịch bản, số request mới; 4 kịch bản bãi giữ nguyên). Số đo trong mục này thuộc manifest `a7cd08e4410b…` (xem lịch sử git), **chưa đo lại** trên manifest mới.
-- **Biểu giá**: TOU (`data/tariff_window_cleaned.csv`, 1.620/2.700/4.212 đ/kWh) là **kịch bản chính** (người dùng xác nhận ngày 11/12/2026 bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN); FLAT 2.700 đ/kWh chỉ chạy để so độ nhạy.
-- **Giả định cổng**: mỗi cổng được tính đủ công suất niêm yết; trụ 2 cổng ngoài thực tế có thể chia công suất giữa 2 xe. Trụ VinFast thường sạc được 2 xe cùng lúc, nhưng nguồn đếm theo cổng (đầu sạc) nên vẫn là 1 cổng = 1 xe.
-- **Cách chạy**: mỗi cụm một lượt `POST /ai/benchmark` qua FastAPI TestClient, không gửi `time_budget_ms` (mặc định 10 s; mọi cụm < 300 request). LLF cũ = mã ở `0a8d419` (trước EV-N04) chạy trong tiến trình riêng trên cùng snapshot. Cộng thiếu hụt/chi phí/vượt trần/`solve_ms` theo cụm; `solve_ms` là tổng các cụm chạy tuần tự.
-- **Máy đo**: Intel Core i5-13420H, RAM 15,7 GB, Windows 11; Docker Desktop 29.9.3 (12 CPU, 7,6 GiB), image `python:3.13-slim` + OR-Tools 9.15.6755. Trong lúc đo có stack Docker của phiên khác chạy song song, nên `solve_ms` có thể thấp hơn khi máy rảnh.
-- Lần đo đầu cùng ngày (kết quả bị mất, không công bố) cho cùng kết luận; số MILP/LP thay đổi giữa các lần vì phụ thuộc thời gian giải.
+- **Dữ liệu**: 22 kịch bản trong `data/benchmark/manifest.json` (SHA-256 `2a8da60704f8…`, sinh bởi generator `921ae3e`). Gồm R ∈ {0,5; 0,8; 1,0; 1,2} × Overnight/Workplace/Hot-spot với seed 42; seed 43–44 ở R = 1,0; bãi Hướng B 901 (Workplace) và 904 (Overnight) ở R 0,8/1,0. Mỗi kịch bản có 47–583 request, tất cả là **mô phỏng**. SHA-256 của từng file catalog ghi trong `source.catalog_sha256`. Trạm không mở 24h gửi `open_intervals`.
+- **Biểu giá**: TOU (`data/tariff_window_cleaned.csv`, 1.620/2.700/4.212 đ/kWh) là **kịch bản chính**. Ngày 11/12/2026 người dùng xác nhận bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN. FLAT 2.700 đ/kWh chỉ chạy để so độ nhạy.
+- **Giả định cổng**: mỗi cổng được tính đủ công suất niêm yết. Ngoài thực tế, trụ 2 cổng có thể chia công suất giữa 2 xe. Trụ VinFast thường sạc được 2 xe cùng lúc, nhưng nguồn dữ liệu đếm theo cổng (đầu sạc) nên vẫn tính 1 cổng = 1 xe.
+- **Cách chạy**: mỗi cụm một lượt `POST /ai/benchmark` qua FastAPI TestClient, không gửi `time_budget_ms` (mặc định 10 s). LLF cũ là mã ở `0a8d419` (trước EV-N04), chạy trong tiến trình riêng trên cùng snapshot. Thiếu hụt, chi phí, vượt trần và `solve_ms` được cộng theo cụm; `solve_ms` là tổng các cụm chạy tuần tự.
+- **Máy đo**: Intel Core i5-13420H, RAM 15,7 GB, Windows 11; Docker Desktop (8 CPU, 7,5 GiB), container `python:3.13-slim` + OR-Tools. Stack demo được dừng trong lúc đo, máy ảo Android chạy nền.
+- Số MILP/LP thay đổi giữa các lần đo vì phụ thuộc thời gian giải. Lượt đo trên `0ffd392` cùng ngày nằm trong `docs/benchmark/benchmark_final.json`. Đo lặp 5 lần MASTER_LP/LP_MPC nằm trong `docs/benchmark/lap_44886ed/`.
 
 #### Thiếu hụt theo kịch bản (kWh, TOU, seed 42)
 
 | Kịch bản | Request | Cần (kWh) | MASTER_LP | LP_MPC | MILP_MPC | LLF | LLF cũ | ASAP (vượt trần) | EQUAL_SHARE | EDF | FCFS |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| overnight_r050_s42 | 249 | 5.950 | **729** | 1.350 | 1.350 | 1.350 | 1.350 | 1.705 (14) | 1.706 | 1.492 | 1.668 |
-| overnight_r080_s42 | 396 | 9.520 | **2.220** | 3.518 | 3.520 | 3.520 | 3.521 | 3.449 (24) | 3.636 | 3.836 | 3.747 |
-| overnight_r100_s42 | 480 | 11.900 | **3.906** | 5.065 | 5.065 | 5.463 | 5.464 | 5.117 (24) | 5.629 | 5.850 | 5.545 |
-| overnight_r120_s42 | 586 | 14.280 | **6.638** | 7.644 | 7.644 | 7.644 | 7.645 | 6.509 (28) | 7.669 | 8.345 | 7.693 |
-| workplace_r050_s42 | 182 | 4.675 | **46** | 533 | 748 | 748 | 748 | 1.137 (14) | 1.140 | 1.060 | 1.119 |
-| workplace_r080_s42 | 310 | 7.480 | 1.087 | **990** | 1.773 | 1.773 | 1.773 | 2.288 (18) | 2.294 | 2.275 | 2.343 |
-| workplace_r100_s42 | 389 | 9.350 | **1.661** | 2.788 | 2.792 | 2.792 | 2.792 | 3.390 (23) | 3.438 | 3.314 | 3.457 |
-| workplace_r120_s42 | 454 | 11.220 | **3.187** | 4.137 | 4.137 | 4.519 | 4.519 | 4.430 (23) | 4.900 | 5.023 | 4.894 |
-| hotspot_r050_s42 | 60 | 1.500 | 96 | **83** | 241 | 241 | 241 | 325 (3) | 326 | 254 | 318 |
-| hotspot_r080_s42 | 94 | 2.400 | 314 | **248** | 324 | 324 | 324 | 436 (8) | 547 | 379 | 480 |
-| hotspot_r100_s42 | 119 | 3.000 | **597** | 600 | 600 | 600 | 601 | 494 (10) | 925 | 599 | 810 |
-| hotspot_r120_s42 | 141 | 3.600 | 1.083 | **1.080** | **1.080** | 1.084 | 1.084 | 524 (11) | 1.448 | 1.093 | 1.283 |
-| lot901_workplace_r080_s42 | 62 | 704 | **9** | **9** | **9** | **9** | 10 | 11 (15) | 44 | 234 | 64 |
-| lot901_workplace_r100_s42 | 79 | 880 | **75** | **75** | 77 | 77 | 77 | 208 (15) | 216 | 315 | 217 |
-| lot904_overnight_r080_s42 | 47 | 560 | **13** | **13** | 14 | 14 | 14 | 11 (23) | 34 | 225 | 51 |
-| lot904_overnight_r100_s42 | 58 | 700 | **101** | **101** | **101** | **101** | 102 | 119 (21) | 144 | 299 | 163 |
+| overnight_r050_s42 | 246 | 5.950 | **74** | 170 | 1.570 | 1.570 | 1.570 | 1.757 (10) | 1.758 | 1.803 | 1.851 |
+| overnight_r080_s42 | 399 | 9.520 | 1.196 | **1.088** | 2.260 | 2.260 | 2.261 | 2.821 (31) | 2.866 | 2.767 | 2.970 |
+| overnight_r100_s42 | 492 | 11.900 | **2.522** | 3.361 | 3.205 | 3.838 | 3.838 | 4.162 (31) | 4.302 | 4.218 | 4.314 |
+| overnight_r120_s42 | 583 | 14.280 | 4.515 | **3.813** | 5.571 | 5.571 | 5.573 | 5.225 (36) | 5.825 | 6.111 | 5.849 |
+| workplace_r050_s42 | 180 | 4.675 | **24** | 328 | 915 | 915 | 916 | 1.066 (16) | 1.072 | 1.153 | 1.046 |
+| workplace_r080_s42 | 303 | 7.480 | **282** | 655 | 1.424 | 1.424 | 1.424 | 1.939 (18) | 1.947 | 1.779 | 1.953 |
+| workplace_r100_s42 | 389 | 9.350 | **894** | 1.306 | 1.978 | 1.978 | 1.978 | 2.613 (21) | 2.656 | 2.285 | 2.663 |
+| workplace_r120_s42 | 459 | 11.220 | 2.533 | **2.189** | 3.262 | 3.326 | 3.326 | 3.451 (24) | 3.760 | 3.646 | 3.790 |
+| hotspot_r050_s42 | 59 | 1.500 | 47 | **28** | 162 | 211 | 211 | 220 (3) | 220 | 227 | 216 |
+| hotspot_r080_s42 | 93 | 2.400 | 282 | **31** | 282 | 282 | 282 | 437 (9) | 495 | 399 | 427 |
+| hotspot_r100_s42 | 119 | 3.000 | **561** | **561** | **561** | **561** | **561** | 539 (10) | 875 | 563 | 726 |
+| hotspot_r120_s42 | 142 | 3.600 | **1.048** | **1.048** | **1.048** | **1.048** | **1.048** | 681 (12) | 1.458 | 1.062 | 1.236 |
+| lot901_workplace_r080_s42 | 62 | 704 | **8** | **8** | 9 | 9 | 10 | 11 (15) | 44 | 234 | 64 |
+| lot901_workplace_r100_s42 | 79 | 880 | 61 | **57** | 77 | 77 | 77 | 208 (15) | 216 | 315 | 217 |
+| lot904_overnight_r080_s42 | 47 | 560 | **6** | 7 | 14 | 14 | 14 | 11 (23) | 34 | 225 | 51 |
+| lot904_overnight_r100_s42 | 58 | 700 | 98 | **70** | 101 | 101 | 102 | 119 (21) | 144 | 299 | 163 |
 
-ASAP được phép vượt trần (số trong ngoặc là số slot vượt trần trạm/cụm) nên chỉ dùng làm mốc. Ở cụm 1–2, số xe CCS2 đỗ cùng lúc vượt số cổng CCS2 (117/57) ngay từ Overnight R = 0,5 và xe giữ cổng tới giờ rời, nên một phần thiếu hụt do thiếu cổng chứ không chỉ do trần cụm. Bảng FLAT có cùng xu hướng (xem JSON).
+ASAP được phép vượt trần (số trong ngoặc là số slot vượt trần trạm/cụm) nên chỉ dùng làm mốc. Số in đậm là mức thiếu thấp nhất trong các thuật toán tuân thủ trần. Bảng FLAT có cùng xu hướng (xem JSON).
 
 #### Tổng 16 kịch bản seed 42
 
 | Thuật toán | Thiếu TOU (kWh) | Cấp TOU (kWh) | Chi phí TOU (triệu đ) | Giá BQ TOU (đ/kWh) | Thiếu FLAT (kWh) | Chi phí FLAT (triệu đ) | Vượt trần |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| MASTER_LP | 21.762 | 65.957 | 182,15 | 2.762 | 21.645 | 178,40 | 0 |
-| LP_MPC | 28.232 | 59.487 | 160,90 | 2.705 | 27.360 | 162,97 | 0 |
-| MILP_MPC | 29.475 | 58.244 | 157,72 | 2.708 | 29.229 | 157,92 | 0 |
-| LLF | 30.260 | 57.459 | 154,52 | 2.689 | 30.264 | 155,13 | 0 |
-| LLF cũ (0a8d419) | 30.265 | 57.454 | 188,60 | 3.283 | 30.265 | 155,13 | 0 |
-| ASAP | 30.153 | 57.566 | 193,03 | 3.353 | 30.153 | 155,43 | 274 |
-| EQUAL_SHARE | 34.094 | 53.625 | 175,10 | 3.265 | 34.094 | 144,79 | 0 |
-| EDF | 34.592 | 53.127 | 176,83 | 3.329 | 34.592 | 143,44 | 0 |
-| FCFS | 33.851 | 53.868 | 176,35 | 3.274 | 33.851 | 145,44 | 0 |
+| MASTER_LP | 14.149 | 73.570 | 204,22 | 2.776 | 13.036 | 201,64 | 0 |
+| LP_MPC | 14.719 | 72.999 | 208,05 | 2.850 | 13.111 | 201,44 | 0 |
+| MILP_MPC | 22.437 | 65.282 | 179,18 | 2.745 | 22.583 | 175,87 | 0 |
+| LLF | 23.183 | 64.536 | 177,04 | 2.743 | 23.188 | 174,23 | 0 |
+| LLF cũ (0a8d419) | 23.189 | 64.530 | 203,77 | 3.158 | 23.189 | 174,23 | 0 |
+| ASAP | 25.260 | 62.459 | 211,73 | 3.390 | 25.260 | 168,64 | 295 |
+| EQUAL_SHARE | 27.673 | 60.046 | 189,25 | 3.152 | 27.673 | 162,12 | 0 |
+| EDF | 27.085 | 60.633 | 193,59 | 3.193 | 27.085 | 163,71 | 0 |
+| FCFS | 27.535 | 60.184 | 190,27 | 3.161 | 27.535 | 162,50 | 0 |
 
-- **Phần do chia trần**: MASTER_LP cấp 65.957 kWh, nhiều hơn EQUAL_SHARE 23,0 % và LLF 14,8 %, không vượt trần; ASAP cấp 57.566 kWh nhưng vượt trần ở 274 slot.
-- **Phần do TOU**: LLF xét giá (EV-N04) trả bình quân 2.689 đ/kWh so với 3.283 đ/kWh của LLF cũ (−18,1 %) với thiếu hụt gần như bằng nhau (30.260 so với 30.265 kWh); ASAP trả 3.353 đ/kWh. Bãi tính tiền theo TOU (kịch bản chính); với giá FLAT (chỉ so độ nhạy) mọi thuật toán trả 2.700 đ/kWh.
-- MASTER_LP trả 2.762 đ/kWh bình quân vì cấp thêm điện cả ở giờ đắt: mục tiêu thiếu hụt đứng trước chi phí.
+- **Phần do chia trần**: MASTER_LP cấp 73.570 kWh, nhiều hơn EQUAL_SHARE 22,5 % và LLF 14,0 %, mà không vượt trần. ASAP cấp 62.459 kWh nhưng vượt trần ở 295 slot.
+- **Phần do TOU**: LLF xét giá (EV-N04) trả bình quân 2.743 đ/kWh, LLF cũ trả 3.158 đ/kWh (−13,1 %). Thiếu hụt của hai bản gần như bằng nhau (23.183 so với 23.189 kWh). ASAP trả 3.390 đ/kWh. Với giá FLAT (chỉ so độ nhạy), mọi thuật toán trả 2.700 đ/kWh.
+- MASTER_LP trả bình quân 2.776 đ/kWh vì cấp thêm điện cả ở giờ đắt: mục tiêu thiếu hụt đứng trước chi phí.
 
-#### LP_MPC so với MASTER_LP trên cụm ≤ 250 request (LP_MPC chạy đường riêng)
+#### LP_MPC so với MASTER_LP
 
-60 lượt cụm (22 kịch bản × TOU/FLAT): MASTER_LP thiếu ít hơn 40, LP_MPC ít hơn 9, chênh < 1 kWh 11; tổng thiếu 48.699 so với 68.622 kWh (-29,0 %); tổng solve_ms 371 so với 534 s. Vì vậy từ EV-N07 **đường mặc định của `/ai/optimize` là `MASTER_LP`** cho mọi cỡ cụm (`optimizer_milp.solve`); `LP_MPC` và `MILP_MPC` vẫn chạy được qua `/ai/benchmark`. LP_MPC chỉ tốt hơn ở Hot-spot R thấp (60–94 request, ở 1–3 giờ). Sau lần đo, `MASTER_LP` chỉ giữ LLF (`FALLBACK`/`SEED_NOT_IMPROVED`) khi LLF tốt hơn hẳn; nghiệm chỉ bằng LLF (ví dụ cụm tải nhẹ) nay trả `MASTER_LP`/`FEASIBLE`. KPI không đổi, chỉ đổi nhãn; trạng thái trong JSON là của mã `d3c3806`.
+Có 68 lượt cụm (22 kịch bản × TOU/FLAT). MASTER_LP thiếu ít hơn ở 26 lượt, LP_MPC ít hơn ở 23 lượt, còn 19 lượt chênh dưới 1 kWh. Tổng thiếu là 42.968 kWh với MASTER_LP và 42.197 kWh với LP_MPC (+1,8 %). Tổng `solve_ms` là 309 s với MASTER_LP và 488 s với LP_MPC. LP_MPC trả `FALLBACK` ở 9/34 lượt cụm TOU (8 vì `SEED_NOT_IMPROVED`, 1 vì hết thời gian), MASTER_LP ở 4/34 lượt (`SEED_NOT_IMPROVED`). Đo lặp 5 lần cho thiếu 19.835 ± 92 kWh với MASTER_LP và 19.880 ± 26 kWh với LP_MPC, tức ngang nhau. Vì MASTER_LP nhanh hơn và ít FALLBACK hơn, **đường mặc định của `/ai/optimize` vẫn là `MASTER_LP`** cho mọi cỡ cụm (`optimizer_milp.solve`). `LP_MPC` và `MILP_MPC` vẫn chạy được qua `/ai/benchmark`.
 
 #### Dao động theo seed (R = 1,0, TOU): solve_ms tổng các cụm (s) / thiếu (kWh)
 
 | Hồ sơ | Thuật toán | seed 42 | seed 43 | seed 44 | TB ± độ lệch (s) |
 |---|---|---:|---:|---:|---:|
-| overnight | MASTER_LP | 16,3 / 3.906 | 9,8 / 4.204 | 16,1 / 3.987 | 14,1 ± 3,0 |
-| overnight | LP_MPC | 17,3 / 5.065 | 11,1 / 5.275 | 17,2 / 5.151 | 15,2 ± 2,9 |
-| overnight | MILP_MPC | 19,0 / 5.065 | 13,2 / 5.275 | 19,0 / 5.211 | 17,1 ± 2,7 |
-| overnight | LLF | 0,1 / 5.463 | 0,2 / 5.275 | 0,2 / 5.504 | 0,2 ± 0,0 |
-| workplace | MASTER_LP | 15,7 / 1.661 | 16,1 / 2.196 | 15,1 / 1.846 | 15,7 ± 0,4 |
-| workplace | LP_MPC | 18,5 / 2.788 | 18,5 / 3.298 | 18,5 / 2.586 | 18,5 ± 0,0 |
-| workplace | MILP_MPC | 19,7 / 2.792 | 21,6 / 3.298 | 22,4 / 3.170 | 21,2 ± 1,1 |
-| workplace | LLF | 0,1 / 2.792 | 0,1 / 3.298 | 0,1 / 3.170 | 0,1 ± 0,0 |
-| hotspot | MASTER_LP | 1,2 / 597 | 0,9 / 395 | 3,8 / 389 | 2,0 ± 1,3 |
-| hotspot | LP_MPC | 9,1 / 600 | 9,1 / 400 | 9,1 / 390 | 9,1 ± 0,0 |
-| hotspot | MILP_MPC | 9,3 / 600 | 9,6 / 400 | 9,7 / 390 | 9,5 ± 0,2 |
-| hotspot | LLF | 0,0 / 600 | 0,0 / 400 | 0,0 / 390 | 0,0 ± 0,0 |
+| overnight | MASTER_LP | 14,5 / 2.522 | 9,8 / 2.606 | 14,4 / 1.938 | 12,9 ± 2,2 |
+| overnight | LP_MPC | 13,7 / 3.361 | 11,0 / 2.217 | 16,1 / 1.657 | 13,6 ± 2,1 |
+| overnight | MILP_MPC | 16,8 / 3.205 | 10,5 / 3.679 | 15,8 / 3.260 | 14,4 ± 2,8 |
+| overnight | LLF | 0,2 / 3.838 | 0,2 / 3.679 | 0,2 / 3.833 | 0,2 ± 0,0 |
+| workplace | MASTER_LP | 8,9 / 894 | 10,6 / 1.298 | 9,1 / 1.093 | 9,5 ± 0,8 |
+| workplace | LP_MPC | 18,8 / 1.306 | 15,2 / 1.577 | 18,2 / 1.052 | 17,4 ± 1,6 |
+| workplace | MILP_MPC | 16,2 / 1.978 | 21,7 / 2.390 | 15,3 / 2.182 | 17,7 ± 2,9 |
+| workplace | LLF | 0,1 / 1.978 | 0,1 / 2.390 | 0,1 / 2.182 | 0,1 ± 0,0 |
+| hotspot | MASTER_LP | 0,4 / 561 | 0,4 / 400 | 0,5 / 402 | 0,5 ± 0,0 |
+| hotspot | LP_MPC | 2,5 / 561 | 1,2 / 400 | 1,0 / 402 | 1,5 ± 0,7 |
+| hotspot | MILP_MPC | 5,8 / 561 | 5,9 / 400 | 5,8 / 402 | 5,8 ± 0,0 |
+| hotspot | LLF | 0,0 / 561 | 0,0 / 400 | 0,0 / 402 | 0,0 ± 0,0 |
 
-Vượt ngân sách theo cụm: MILP_MPC 33/68 (tối đa +3.367 ms); MASTER_LP 0/68 (tối đa +0 ms); LP_MPC 0/68 (tối đa +0 ms)
-
-`MILP_MPC` vượt ngân sách 10 s ở 33/68 lượt cụm (tối đa +3.367 ms) và phần lớn trả `FALLBACK` (LLF); `MASTER_LP` và `LP_MPC` luôn trong ngân sách (cụm chậm nhất 8,1 s và 9,4 s).
+`MILP_MPC` vượt ngân sách 10 s ở 8/68 lượt cụm (tối đa +2.189 ms) và rơi về LLF ở 30/34 lượt cụm TOU, 26 lượt trong số đó vì `TIME_BUDGET_EXHAUSTED`. `MASTER_LP` và `LP_MPC` luôn nằm trong ngân sách; cụm chậm nhất mất 8,3 s và 9,7 s.
 
 #### Quét gộp thời gian MPC (TOU, R = 1,0 seed 42: 3 hồ sơ + 2 bãi)
 
+Đo lại ngày 14/12/2026 tại `68503e4`, mỗi cấu hình chạy một lượt `benchmark_real.py --scenarios … --algorithms MILP_MPC,LP_MPC,MASTER_LP --tariffs TOU` với biến môi trường `MPC_BLOCK_MINUTES`/`MPC_FINE_HOURS` tương ứng. Thứ tự kịch bản trong cột trạng thái: overnight, workplace, hotspot, bãi 901, bãi 904.
+
 | MPC_BLOCK_MINUTES / MPC_FINE_HOURS | Thuật toán | Thiếu (kWh) | Chi phí (triệu đ) | solve_ms tổng (s) | Trạng thái theo kịch bản |
 |---|---|---:|---:|---:|---|
-| 15 / 2 | MILP_MPC | 8.634 | 46,59 | 70,6 | MIXE FALL FEAS FALL FALL |
-| 15 / 2 | LP_MPC | 8.173 | 47,61 | 63,0 | FEAS FEAS FEAS FEAS FEAS |
-| 15 / 2 | MASTER_LP | 6.568 | 53,51 | 48,9 | FEAS FEAS FEAS FEAS FEAS |
-| 30 / 1 | MILP_MPC | 7.765 | 50,75 | 67,1 | MIXE FALL FALL FALL FALL |
-| 30 / 1 | LP_MPC | 7.058 | 54,39 | 53,5 | FEAS FALL FALL FEAS FEAS |
-| 30 / 1 | MASTER_LP | 4.857 | 59,90 | 38,0 | FEAS FEAS FALL FALL FEAS |
-| 30 / 2 | MILP_MPC | 7.642 | 51,43 | 66,9 | MIXE FALL FALL FALL FALL |
-| 30 / 2 | LP_MPC | 6.239 | 56,64 | 53,1 | FEAS FALL FALL FEAS FEAS |
-| 30 / 2 | MASTER_LP | 4.748 | 60,31 | 38,7 | FEAS FEAS FALL FALL FEAS |
-| 30 / 4 | MILP_MPC | 7.698 | 51,32 | 69,3 | MIXE FALL FALL FALL FALL |
-| 30 / 4 | LP_MPC | 8.038 | 49,54 | 53,6 | MIXE FALL FALL FEAS FEAS |
-| 30 / 4 | MASTER_LP | 5.261 | 58,56 | 42,3 | FEAS FEAS FEAS FALL FEAS |
-| 60 / 2 | MILP_MPC | 8.452 | 48,47 | 62,8 | MIXE FALL FALL FALL FALL |
-| 60 / 2 | LP_MPC | 6.692 | 54,46 | 48,6 | FEAS FEAS FALL FALL FEAS |
-| 60 / 2 | MASTER_LP | 6.573 | 55,02 | 19,9 | FEAS FEAS FALL FEAS FEAS |
+| 15 / 2 | MILP_MPC | 6.023 | 55,59 | 69,9 | MIXE MIXE FEAS FALL FEAS |
+| 15 / 2 | LP_MPC | 4.527 | 61,15 | 62,2 | FEAS FEAS FEAS FALL FEAS |
+| 15 / 2 | MASTER_LP | 3.895 | 61,77 | 43,7 | FEAS FEAS FEAS FALL FEAS |
+| 30 / 1 | MILP_MPC | 5.926 | 55,82 | 48,3 | MIXE FALL FALL FALL FALL |
+| 30 / 1 | LP_MPC | 3.460 | 63,91 | 50,8 | FEAS FEAS FALL FEAS FEAS |
+| 30 / 1 | MASTER_LP | 3.308 | 64,41 | 35,9 | FEAS FEAS FEAS FEAS FEAS |
+| 30 / 2 | MILP_MPC | 5.921 | 55,88 | 47,6 | MIXE FALL FALL FALL FALL |
+| 30 / 2 | LP_MPC | 3.712 | 63,43 | 52,1 | FEAS FEAS FALL FEAS FEAS |
+| 30 / 2 | MASTER_LP | 3.363 | 64,45 | 36,3 | FEAS FEAS FEAS FEAS FEAS |
+| 30 / 4 | MILP_MPC | 5.914 | 55,96 | 50,6 | MIXE FALL FALL FALL FALL |
+| 30 / 4 | LP_MPC | 4.148 | 62,20 | 43,6 | FEAS MIXE FALL FALL FALL |
+| 30 / 4 | MASTER_LP | 3.371 | 64,05 | 35,7 | FEAS FEAS FEAS FALL FEAS |
+| 60 / 2 | MILP_MPC | 6.330 | 54,89 | 42,2 | MIXE FALL FALL FALL FALL |
+| 60 / 2 | LP_MPC | 4.362 | 62,05 | 48,0 | FEAS FEAS FALL FEAS FEAS |
+| 60 / 2 | MASTER_LP | 5.040 | 59,12 | 24,8 | FEAS FEAS FEAS FEAS FEAS |
 
-Với `MASTER_LP`, gộp 30 phút sau 2 giờ đầu giảm tổng thiếu từ 6.568 xuống 4.748 kWh (−28 %; Overnight −34 %, Workplace −25 %, bãi 904 −30 %) và nhanh hơn (38,7 so với 48,9 s); đổi lại Hot-spot và bãi 901 rơi về LLF (`SEED_NOT_IMPROVED`, thiếu thêm 2–3 kWh). Mặc định mới: **`MPC_BLOCK_MINUTES=30`, `MPC_FINE_HOURS=2`** (đặt biến môi trường `MPC_BLOCK_MINUTES=15` để tắt gộp). Quét chỉ một lượt trên 5 kịch bản, cần đo lại khi có dữ liệu thật.
+Với `MASTER_LP`, gộp khối 30 phút sau 2 giờ đầu giảm tổng thiếu từ 3.895 xuống 3.363 kWh (−13,7 %; Overnight −20 %, Workplace −8 %, bãi 901 −26 %; Hot-spot giữ 560 kWh). Cấu hình này cũng nhanh hơn: 36,3 so với 43,7 s. Cấu hình 30/1 và 30/4 cho mức thiếu gần bằng 30/2 (3.308 và 3.371 kWh). Cấu hình 60/2 nhanh nhất (24,8 s) nhưng thiếu nhiều hơn (5.040 kWh). Vì vậy mặc định vẫn giữ **`MPC_BLOCK_MINUTES=30`, `MPC_FINE_HOURS=2`**; đặt biến môi trường `MPC_BLOCK_MINUTES=15` để tắt gộp. Mỗi cấu hình mới quét một lượt trên 5 kịch bản, và số thay đổi giữa các lượt đo. Ví dụ, với MASTER_LP, `overnight_r100_s42` thiếu 1.751 kWh ở lượt quét 30/2 nhưng 2.522 kWh ở lượt đo chính. Vì vậy cần đo lặp trước khi đổi mặc định.
 
-Thông lượng (`LLF_THROUGHPUT_ONLY`, `data/scenario_10000_llf_measurement.json`, đo lại 11/12/2026 bằng `scripts/measure_llf_throughput.py`, giá cố định 2.000 đ/kWh của script cũ): 10.000 request trên hai cụm, LLF `solve_ms` 1.418 ms tổng (cụm chậm nhất 838 ms), 0 vượt trần; nhu cầu 245.364 kWh so với 20.400 kWh cấp được trong 24 giờ nên đúng hạn 2,11 %. Đây không phải số đo cho 10.000 người dùng đồng thời.
+Thông lượng (`LLF_THROUGHPUT_ONLY`, `data/scenario_10000_llf_measurement.json`, đo lại 14/12/2026 bằng `scripts/measure_llf_throughput.py`, giá cố định 2.000 đ/kWh của script cũ): 10.000 request trên hai cụm, LLF giải trong `solve_ms` 1.279 ms tổng, cụm chậm nhất 804 ms, 0 vượt trần. Nhu cầu là 245.364 kWh, trong khi 24 giờ chỉ cấp được 20.400 kWh, nên tỷ lệ đúng hạn là 2,11 %. Đây không phải số đo cho 10.000 người dùng đồng thời.
 
 Chạy lại từ thư mục gốc (cần OR-Tools, ví dụ trong image ai-engine):
 
@@ -290,7 +289,7 @@ python -m ai_engine.schemas
 | scripts/benchmark_real.py | Gọi `/ai/benchmark` trên CSV theo Git ref và xuất kết quả đo |
 | data/scenarios/demo.json | Snapshot ví dụ cho benchmark theo ID |
 | benchmark_real.json | KPI đo thật trên 22 kịch bản tỷ lệ cầu/cung R (MÔ PHỎNG), TOU/FLAT, 8 thuật toán + LLF cũ (EV-N07) |
-| benchmark_mpc_sweep.json | Quét `MPC_BLOCK_MINUTES`/`MPC_FINE_HOURS` cho MILP_MPC, LP_MPC, MASTER_LP (EV-N07) |
+| benchmark_mpc_sweep.json | Quét `MPC_BLOCK_MINUTES`/`MPC_FINE_HOURS` cho MILP_MPC, LP_MPC, MASTER_LP (EV-N07, đo lại 14/12/2026) |
 | samples/ | Snapshot, lịch và bộ JSON Schema mẫu |
 | tests/ | Test solver, dữ liệu, forecast và HTTP |
 | requirements.txt | Các phụ thuộc chạy service |

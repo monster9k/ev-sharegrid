@@ -140,27 +140,31 @@ docker compose run --rm --no-deps catalog-seed python scripts/import_catalog.py 
 
 ## Benchmark thực đo
 
-Benchmark EV-N07 (11/12/2026, `code_version` `d3c3806`) chạy 22 kịch bản **mô phỏng** theo tỷ lệ cầu/cung R trong `data/benchmark/manifest.json` (R 0,5–1,2 × Overnight/Workplace/Hot-spot, seed 42–44, bãi Hướng B 901/904) trên catalog EV-A02, với biểu giá TOU EVN (1.620/2.700/4.212 đ/kWh) là kịch bản chính, FLAT 2.700 đ/kWh chỉ để so độ nhạy. Kết quả đầy đủ: [benchmark_real.json](ai_engine/benchmark_real.json), bảng chi tiết và cách chạy lại: [README AI Engine](ai_engine/README.md#benchmark-ev-n07-trên-kịch-bản-tỷ-lệ-cầucung-r-số-đo-thật-dữ-liệu-mô-phỏng). Máy đo: Intel Core i5-13420H, Docker Desktop 12 CPU/7,6 GiB (có stack Docker khác chạy song song).
+Benchmark EV-N07 đo lại ngày 14/12/2026 tại `code_version` `68503e4`, tức `develop` sau đợt hoàn thiện, cùng cây mã đang chạy. Lượt đo gồm 22 kịch bản **mô phỏng** theo tỷ lệ cầu/cung R trong `data/benchmark/manifest.json`: R 0,5–1,2 × Overnight/Workplace/Hot-spot, seed 42–44, bãi Hướng B 901/904, mỗi kịch bản 47–583 request. Biểu giá TOU EVN (1.620/2.700/4.212 đ/kWh) là kịch bản chính, FLAT 2.700 đ/kWh chỉ để so độ nhạy. Kết quả đầy đủ nằm trong [benchmark_real.json](ai_engine/benchmark_real.json), cũng là file màn Benchmark Lab hiển thị khi bảng `benchmark_result` còn trống. Bảng chi tiết và cách chạy lại: [README AI Engine](ai_engine/README.md#benchmark-ev-n07-trên-kịch-bản-tỷ-lệ-cầucung-r-số-đo-thật-dữ-liệu-mô-phỏng). Máy đo: Intel Core i5-13420H, Docker Desktop 8 CPU/7,5 GiB, có máy ảo Android chạy nền.
 
-Tổng 16 kịch bản seed 42, TOU:
+Tổng 22 kịch bản, TOU:
 
-| Thuật toán | Thiếu (kWh) | Cấp (kWh) | Giá bình quân (đ/kWh) | Vượt trần |
-|---|---:|---:|---:|---:|
-| MASTER_LP (mặc định) | 21.762 | 65.957 | 2.762 | 0 |
-| LP_MPC | 28.232 | 59.487 | 2.705 | 0 |
-| MILP_MPC | 29.475 | 58.244 | 2.708 | 0 |
-| LLF (xét giá, EV-N04) | 30.260 | 57.459 | 2.689 | 0 |
-| LLF cũ (trước EV-N04) | 30.265 | 57.454 | 3.283 | 0 |
-| FCFS | 33.851 | 53.868 | 3.274 | 0 |
-| ASAP (mốc, không điều phối) | 30.153 | 57.566 | 3.353 | 274 |
+| Thuật toán | Thiếu (kWh) | Cấp (kWh) | Giá bình quân (đ/kWh) | Vượt trần | FALLBACK (lượt cụm) |
+|---|---:|---:|---:|---:|---:|
+| MASTER_LP (mặc định) | 21.884,7 | 114.334,2 | 2.813 | 0 | 4/34 |
+| LP_MPC | 22.023,6 | 114.195,2 | 2.863 | 0 | 9/34 |
+| MILP_MPC | 34.750,1 | 101.468,8 | 2.770 | 0 | 30/34 |
+| LLF (xét giá, EV-N04) | 36.069,2 | 100.149,7 | 2.750 | 0 | 0/34 |
+| LLF cũ (trước EV-N04) | 36.077,6 | 100.141,3 | 3.159 | 0 | 0/34 |
+| EDF | 41.905,0 | 94.313,9 | 3.199 | 0 | 0/34 |
+| FCFS | 43.031,4 | 93.187,5 | 3.157 | 0 | 0/34 |
+| EQUAL_SHARE | 43.176,6 | 93.042,2 | 3.148 | 0 | 0/34 |
+| ASAP (mốc, không điều phối) | 39.110,8 | 97.108,1 | 3.411 | 419 | 0/34 |
 
-- Ở cụm 1–2, số xe CCS2 đỗ cùng lúc vượt số cổng CCS2 ngay từ Overnight R = 0,5, nên một phần thiếu hụt do thiếu cổng.
-- `MILP_MPC` vượt ngân sách 10 s ở 33/68 lượt cụm và phần lớn trả `FALLBACK`; `MASTER_LP` luôn trong ngân sách (cụm chậm nhất 8,1 s).
-- Thông lượng: 10.000 request (`LLF_THROUGHPUT_ONLY`) LLF giải trong 1.418 ms tổng hai cụm, 0 vượt trần. **Chưa có số đo nào chứng minh đạt 10.000 người dùng đồng thời.**
+- So với ASAP (Sạc ngay), MASTER_LP thiếu ít hơn 44,0 % (21.885 so với 39.111 kWh) và trả giá bình quân thấp hơn 17,5 %. MASTER_LP không vượt trần, còn ASAP vượt ở 419 slot. MASTER_LP cũng cấp nhiều hơn FCFS 22,7 %.
+- MASTER_LP và LP_MPC ngang nhau về thiếu hụt. Trên 68 lượt cụm (TOU và FLAT), MASTER_LP thiếu ít hơn ở 26 lượt, LP_MPC ít hơn ở 23 lượt, còn 19 lượt chênh dưới 1 kWh. MASTER_LP giải nhanh hơn (309 so với 488 s tổng) và ít FALLBACK hơn, nên vẫn là đường mặc định. Đo lặp 5 lần cho cùng kết luận: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md#đo-lặp-master_lp-và-lp_mpc--chốt-đường-mặc-định).
+- MILP_MPC rơi về LLF ở 30/34 lượt cụm TOU, trong đó 26 lượt vì hết thời gian giải (`TIME_BUDGET_EXHAUSTED`). MASTER_LP chỉ trả `FALLBACK` (`SEED_NOT_IMPROVED`) ở 4/34 lượt; cụm chậm nhất của nó mất 8,3 s.
+- Số của MILP/LP thay đổi giữa các lần đo vì phụ thuộc thời gian giải. Ví dụ, lượt đo trên `0ffd392` cùng ngày (mục dưới) cho thiếu 20.809 kWh với MASTER_LP và 20.108 kWh với LP_MPC.
+- Thông lượng: với 10.000 request (`LLF_THROUGHPUT_ONLY`, đo lại 14/12), LLF giải trong 1.279 ms tổng hai cụm, 0 vượt trần. **Chưa có số đo nào chứng minh đạt 10.000 người dùng đồng thời.**
 
 ### Benchmark sau đợt hoàn thiện (14/12/2026)
 
-Đo lại 22 kịch bản `data/benchmark/manifest.json` × TOU/FLAT, `code_version` 0ffd392 (cùng cây mã `develop` 58c4db8), seed 42, cùng máy i5-13420H. So với lượt đo trước đợt sửa (`docs/benchmark/benchmark_before.json`, 98b307d). Kết quả đầy đủ: [benchmark_final.json](docs/benchmark/benchmark_final.json), phân tích: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md). Dữ liệu **mô phỏng**.
+Mục này so lượt đo trên `0ffd392` với lượt đo trước đợt sửa, hai lượt chạy cùng điều kiện. Cây mã `0ffd392` giống `develop` 58c4db8. Lượt đo trước đợt sửa nằm trong `docs/benchmark/benchmark_before.json` (98b307d). Cả hai lượt dùng 22 kịch bản `data/benchmark/manifest.json` × TOU/FLAT, seed 42, cùng máy i5-13420H. Kết quả đầy đủ: [benchmark_final.json](docs/benchmark/benchmark_final.json). Phân tích: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md). Dữ liệu **mô phỏng**.
 
 Tổng 22 kịch bản, TOU:
 
@@ -178,10 +182,10 @@ Tổng 22 kịch bản, TOU:
 
 ## Liên hệ chủ đề WEFE (Smart Campus 2026)
 
-Trong trụ cột **Năng lượng xanh và Giao thông thông minh**, lịch sạc là một phụ tải có thể điều phối dưới trần công suất cố định. Trên cùng 16 kịch bản mô phỏng (TOU):
+Trong trụ cột **Năng lượng xanh và Giao thông thông minh**, lịch sạc là một phụ tải có thể điều phối dưới trần công suất cố định. Trên cùng 22 kịch bản mô phỏng (TOU, lượt đo `68503e4`):
 
-- **Dời giờ sạc theo giá**: LLF xét giá trả bình quân 2.689 đ/kWh so với 3.283 đ/kWh của LLF cũ (−18,1 %) với cùng lượng điện thiếu; người dùng xác nhận ngày 11/12/2026 bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN, nên đây là khoản tiết kiệm của kịch bản chính (với giá phẳng chỉ để so độ nhạy, mọi thuật toán trả như nhau).
-- **Chia trần cụm/trạm**: MASTER_LP cấp nhiều hơn FCFS 22,4 % (65.957 so với 53.868 kWh) mà không vượt trần; ASAP vượt trần ở 274 slot.
+- **Dời giờ sạc theo giá**: LLF xét giá trả bình quân 2.750 đ/kWh, còn LLF cũ trả 3.159 đ/kWh (−12,9 %), với cùng lượng điện thiếu (36.069 so với 36.078 kWh). Ngày 11/12/2026 người dùng xác nhận bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN, nên đây là khoản tiết kiệm của kịch bản chính. Với giá phẳng, chỉ dùng để so độ nhạy, mọi thuật toán trả như nhau.
+- **Chia trần cụm/trạm**: MASTER_LP cấp nhiều hơn FCFS 22,7 % (114.334 so với 93.188 kWh) mà không vượt trần, còn ASAP vượt trần ở 419 slot.
 
 Đây là kết quả **mô phỏng** trên catalog trạm khảo sát + bãi mẫu SIMULATED ở Đà Nẵng. Chưa có dữ liệu phát điện theo giờ hoặc hệ số phát thải xác minh, nên không quy đổi sang lượng phát thải.
 
