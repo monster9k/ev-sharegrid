@@ -210,9 +210,9 @@ void main() {
       );
       await tester.tap(find.text('+ Thêm xe').first);
       await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('Đăng ký xe mới'), findsWidgets);
+      expect(find.semantics.byLabel('Đăng ký xe mới'), findsAny);
       for (final label in ['Biển số xe', 'Tên gợi nhớ (tùy chọn)']) {
-        expect(find.bySemanticsLabel(RegExp(label)), findsWidgets);
+        expect(find.semantics.byLabel(label), findsAny);
       }
       semantics.dispose();
     });
@@ -223,10 +223,7 @@ void main() {
   ) async {
     final semantics = tester.ensureSemantics();
     await _open(tester, _client('USER'), '/walk-in?stationId=10');
-    debugPrint(
-      'T5 ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).take(12).toList()}',
-    );
-    await tester.tap(find.bySemanticsLabel('Quay lại').first);
+    tester.semantics.tap(find.semantics.byLabel('Quay lại').first);
     await tester.pumpAndSettle();
     semantics.dispose();
     expect(_path(tester), '/station/10');
@@ -307,11 +304,13 @@ void main() {
                 'station_id': 10,
                 'cluster_id': 1,
                 'name': 'ShareGrid Bạch Đằng',
+                'status': 'ACTIVE',
               },
               {
                 'station_id': 11,
                 'cluster_id': 1,
                 'name': 'ShareGrid Nguyễn Văn Linh',
+                'status': 'ACTIVE',
               },
             ],
           }),
@@ -446,7 +445,7 @@ void main() {
           matching: find.byType(Scrollable),
         ),
       );
-      debugPrint('G8 ${tester.getRect(find.text('Audit log'))}');
+      await tester.pumpAndSettle();
       expect(find.text('Audit log').hitTestable(), findsOne);
       final label = tester.renderObject<RenderParagraph>(
         find.text('Mô phỏng & Benchmark'),
