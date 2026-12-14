@@ -597,7 +597,7 @@ def _notify_schedule_changes(
         )
 
 
-# Câu giải thích thêm vào explanation khi lịch là FALLBACK (CLAUDE.md §6.7: nêu lý do thực tế).
+# Câu giải thích thêm vào explanation khi lịch là FALLBACK (Dac_ta_he_thong.md §6.7: nêu lý do thực tế).
 FALLBACK_REASON_TEXT = {
     "THRESHOLD_EXCEEDED": "số request vượt ngưỡng của bộ giải chính",
     "TIME_BUDGET_EXHAUSTED": "bộ giải chính hết thời gian cho phép",

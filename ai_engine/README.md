@@ -130,11 +130,11 @@ Benchmark nhận một trong hai nguồn dữ liệu: snapshot inline hoặc sce
 Đo ngày 14/12/2026 bằng `ai_engine/scripts/benchmark_real.py` tại `code_version` `68503e4`, tức `develop` sau đợt hoàn thiện. Kết quả đầy đủ trong [benchmark_real.json](benchmark_real.json), quét tham số MPC trong [benchmark_mpc_sweep.json](benchmark_mpc_sweep.json).
 
 - **Dữ liệu**: 22 kịch bản trong `data/benchmark/manifest.json` (SHA-256 `2a8da60704f8…`, sinh bởi generator `921ae3e`). Gồm R ∈ {0,5; 0,8; 1,0; 1,2} × Overnight/Workplace/Hot-spot với seed 42; seed 43–44 ở R = 1,0; bãi Hướng B 901 (Workplace) và 904 (Overnight) ở R 0,8/1,0. Mỗi kịch bản có 47–583 request, tất cả là **mô phỏng**. SHA-256 của từng file catalog ghi trong `source.catalog_sha256`. Trạm không mở 24h gửi `open_intervals`.
-- **Biểu giá**: TOU (`data/tariff_window_cleaned.csv`, 1.620/2.700/4.212 đ/kWh) là **kịch bản chính**. Ngày 11/12/2026 người dùng xác nhận bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN. FLAT 2.700 đ/kWh chỉ chạy để so độ nhạy.
+- **Biểu giá**: TOU (`data/tariff_window_cleaned.csv`, 1.620/2.700/4.212 đ/kWh) là **kịch bản chính**. Kịch bản giả định bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN (chưa có hóa đơn đối chiếu). FLAT 2.700 đ/kWh chỉ chạy để so độ nhạy.
 - **Giả định cổng**: mỗi cổng được tính đủ công suất niêm yết. Ngoài thực tế, trụ 2 cổng có thể chia công suất giữa 2 xe. Trụ VinFast thường sạc được 2 xe cùng lúc, nhưng nguồn dữ liệu đếm theo cổng (đầu sạc) nên vẫn tính 1 cổng = 1 xe.
 - **Cách chạy**: mỗi cụm một lượt `POST /ai/benchmark` qua FastAPI TestClient, không gửi `time_budget_ms` (mặc định 10 s). LLF cũ là mã ở `0a8d419` (trước EV-N04), chạy trong tiến trình riêng trên cùng snapshot. Thiếu hụt, chi phí, vượt trần và `solve_ms` được cộng theo cụm; `solve_ms` là tổng các cụm chạy tuần tự.
 - **Máy đo**: Intel Core i5-13420H, RAM 15,7 GB, Windows 11; Docker Desktop (8 CPU, 7,5 GiB), container `python:3.13-slim` + OR-Tools. Stack demo được dừng trong lúc đo, máy ảo Android chạy nền.
-- Số MILP/LP thay đổi giữa các lần đo vì phụ thuộc thời gian giải. Lượt đo trên `0ffd392` cùng ngày nằm trong `docs/benchmark/benchmark_final.json`. Đo lặp 5 lần MASTER_LP/LP_MPC nằm trong `docs/benchmark/lap_44886ed/`.
+- Các bảng dưới đây là **một lượt đo** (`68503e4`). Số của MILP/LP thay đổi giữa các lần đo vì phụ thuộc thời gian giải, nên bộ số chính thức của MASTER_LP/LP_MPC là trung bình 5 lần đo (`docs/benchmark/lap_44886ed/`), ghi ở [README gốc](../README.md#benchmark-thực-đo).
 
 #### Thiếu hụt theo kịch bản (kWh, TOU, seed 42)
 
@@ -179,7 +179,7 @@ ASAP được phép vượt trần (số trong ngoặc là số slot vượt tr�
 
 #### LP_MPC so với MASTER_LP
 
-Có 68 lượt cụm (22 kịch bản × TOU/FLAT). MASTER_LP thiếu ít hơn ở 26 lượt, LP_MPC ít hơn ở 23 lượt, còn 19 lượt chênh dưới 1 kWh. Tổng thiếu là 42.968 kWh với MASTER_LP và 42.197 kWh với LP_MPC (+1,8 %). Tổng `solve_ms` là 309 s với MASTER_LP và 488 s với LP_MPC. LP_MPC trả `FALLBACK` ở 9/34 lượt cụm TOU (8 vì `SEED_NOT_IMPROVED`, 1 vì hết thời gian), MASTER_LP ở 4/34 lượt (`SEED_NOT_IMPROVED`). Đo lặp 5 lần cho thiếu 19.835 ± 92 kWh với MASTER_LP và 19.880 ± 26 kWh với LP_MPC, tức ngang nhau. Vì MASTER_LP nhanh hơn và ít FALLBACK hơn, **đường mặc định của `/ai/optimize` vẫn là `MASTER_LP`** cho mọi cỡ cụm (`optimizer_milp.solve`). `LP_MPC` và `MILP_MPC` vẫn chạy được qua `/ai/benchmark`.
+Có 68 lượt cụm (22 kịch bản × TOU/FLAT). MASTER_LP thiếu ít hơn ở 26 lượt, LP_MPC ít hơn ở 23 lượt, còn 19 lượt chênh dưới 1 kWh. Trong lượt đo này, tổng thiếu (TOU + FLAT) là 42.968 kWh với MASTER_LP và 42.197 kWh với LP_MPC (+1,8 %). Tổng `solve_ms` là 309 s với MASTER_LP và 488 s với LP_MPC. LP_MPC trả `FALLBACK` ở 9/34 lượt cụm TOU (8 vì `SEED_NOT_IMPROVED`, 1 vì hết thời gian), MASTER_LP ở 4/34 lượt (`SEED_NOT_IMPROVED`). Đo lặp 5 lần cho thiếu 19.835 ± 92 kWh với MASTER_LP và 19.880 ± 26 kWh với LP_MPC, tức ngang nhau. Vì MASTER_LP nhanh hơn và ít FALLBACK hơn, **đường mặc định của `/ai/optimize` vẫn là `MASTER_LP`** cho mọi cỡ cụm (`optimizer_milp.solve`). `LP_MPC` và `MILP_MPC` vẫn chạy được qua `/ai/benchmark`.
 
 #### Dao động theo seed (R = 1,0, TOU): solve_ms tổng các cụm (s) / thiếu (kWh)
 

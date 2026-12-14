@@ -1,4 +1,4 @@
-"""Tiền VND: tính bằng ``Decimal`` (CLAUDE.md §7, cột NUMERIC), làm tròn 0,01 đồng khi chốt.
+"""Tiền VND: tính bằng ``Decimal`` (Dac_ta_he_thong.md §7, cột NUMERIC), làm tròn 0,01 đồng khi chốt.
 
 JSON trả ra vẫn là số thực (``to_json``) như trước để FE không đổi.
 """

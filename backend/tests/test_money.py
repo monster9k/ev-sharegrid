@@ -1,4 +1,4 @@
-"""Tiền VND tính bằng Decimal (CLAUDE.md §7: tiền NUMERIC, không float)."""
+"""Tiền VND tính bằng Decimal (Dac_ta_he_thong.md §7: tiền NUMERIC, không float)."""
 
 from __future__ import annotations
 

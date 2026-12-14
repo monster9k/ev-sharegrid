@@ -1,4 +1,4 @@
-"""CLAUDE.md §8 "0 kết quả stale được commit" (review-spec §(c)1).
+"""Dac_ta_he_thong.md §8 "0 kết quả stale được commit" (review-spec §(c)1).
 
 Worker đã chụp snapshot cụm, trong lúc AI giải thì input đổi qua route thật (USER hủy request,
 HOST đưa cổng vào bảo trì, HOST hạ ``station_power_kw``). Kết quả cũ phải bị loại khi commit

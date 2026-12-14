@@ -227,7 +227,7 @@ Mỗi mục kiểm trên 3 khổ: điện thoại 360 dp, cổng quản lý hẹ
 
 - **Không thêm comment vào code** (Dart, Python, SQL migration, test). Comment đã có giữ nguyên. Lý do ghi trong commit message và mô tả PR.
 - Nhánh theo Q11, commit nhỏ theo mã lỗi.
-- Không commit `pubspec.lock` (gói bị hạ), `.env*`, `.env.demo-passwords`. Commit message không có dòng ghi công AI (hook của repo chặn).
+- Không commit `pubspec.lock` (gói bị hạ), `.env*`, `.env.demo-passwords`.
 - Mỗi lỗi: test tái hiện → sửa → test xanh → thử trên máy ảo (và web từ Giai đoạn 10).
 - Hỏi bạn trước khi push / mở PR; bạn tự merge.
 - Sau mỗi giai đoạn cập nhật cột "Trạng thái" ở Phụ lục A.

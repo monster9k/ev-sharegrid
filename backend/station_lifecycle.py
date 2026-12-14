@@ -115,7 +115,7 @@ def edit_station(
 
     ``owner_id`` (HOST) giới hạn trạm của chủ đó. HOST sửa trạm REJECTED → PENDING (gửi duyệt
     lại); HOST không sửa được trạm LOCKED, và chỉ được hạ (không tăng) ``station_power_kw`` của
-    trạm đã duyệt — tăng trần cần ADMIN duyệt lại (CLAUDE.md §4.3.2). Trạm ACTIVE đổi cột lập
+    trạm đã duyệt — tăng trần cần ADMIN duyệt lại (Dac_ta_he_thong.md §4.3.2). Trạm ACTIVE đổi cột lập
     lịch → dựng thử snapshot (409 nếu hỏng) và xếp job ``STATION_UPDATED``.
     Trả (trạm sau khi sửa, job_id | None).
     """

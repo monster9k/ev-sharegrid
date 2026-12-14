@@ -4,7 +4,7 @@
 - **Nhánh làm việc:** Giai đoạn 0–1 phần 1 ở `feature/hoan-thien-san-pham` (đã merge: monster9k #87; develop → main: monster9k #88). Từ 13/12 tối mỗi phần việc một nhánh tách từ `monster9k/develop`, PR vào `develop` rồi squash-merge khi CI xanh.
 - **Repo:** từ 14/12/2026 **chỉ làm trên `monster9k/ev-sharegrid`**. Repo NNA (`NNA11111111/EV-ShareGrid`) tạm để yên: lần đồng bộ cuối là Giai đoạn 1 (NNA #24); các PR NNA còn mở (#25, #26, #27) để nguyên, không merge, không đóng.
 - **Hook push:** tên nhánh phải là `feature/`, `fix/`, `hotfix/`, `chore/`, `docs/`, `refactor/`, `release/x.y.z` (không nhận `feat/`); pre-push chạy `flutter test`.
-- **Quy tắc:** không thêm comment vào code; không commit `pubspec.lock` (4 gói bị hạ), `.env*`; commit message không có dòng ghi công AI; hook commit đòi `dart format` sạch; không đánh dấu xong nếu chưa có kết quả kiểm chứng.
+- **Quy tắc:** không thêm comment vào code; không commit `pubspec.lock` (4 gói bị hạ), `.env*`; hook commit đòi `dart format` sạch; không đánh dấu xong nếu chưa có kết quả kiểm chứng.
 
 ## Cách khôi phục khi bị gián đoạn
 
@@ -55,7 +55,6 @@ Test 13/12 (nhánh `fix/gd1-web-build-sac-ngay`): `flutter test` 264 đạt, `fl
 
 ## Người làm tiếp
 
-Prompt mẫu để giao cho Claude Code: `docs/tien_do/prompt_lam_tiep.md`.
 
 ## Quyết định thêm
 

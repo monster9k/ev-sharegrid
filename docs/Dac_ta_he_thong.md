@@ -1,10 +1,10 @@
-# CLAUDE.md – EV ShareGrid
+# Đặc tả hệ thống – EV ShareGrid
 
 > Nguồn sự thật (ưu tiên cao nhất, cập nhật 18/11/2026):
-> 1. `EV_ShareGrid_Bao_cao_tong_the_10k.pdf` – Báo cáo phân tích & thiết kế "Điều phối sạc và tối ưu lịch – mở rộng 10.000 người dùng đồng thời" (v1.0, 17/11/2026, 30 trang).
-> 2. `huong_dan.md` – Hướng dẫn triển khai toàn diện (Data, Web/App, Backend, AI Engine).
+> 1. `docs/luu_tru/EV_ShareGrid_Bao_cao_tong_the_10k.pdf` (tài liệu thiết kế ban đầu; con số 10.000 là mục tiêu, chưa đo) – Báo cáo phân tích & thiết kế "Điều phối sạc và tối ưu lịch – mở rộng 10.000 người dùng đồng thời" (v1.0, 17/11/2026, 30 trang).
+> 2. `docs/source/huong_dan.md` – Hướng dẫn triển khai toàn diện (Data, Web/App, Backend, AI Engine).
 >
-> Mọi tài liệu cũ hơn (kế hoạch ban đầu `.docx`, `EV_ShareGrid_Mo_ta_du_an.pdf`, `EV_ShareGrid_Dac_ta_AI.pdf`) **bị thay thế** ở những điểm mâu thuẫn. Đặc biệt các nội dung cũ về **điện mặt trời, tải thiết yếu (bơm nước), chế độ thời tiết, WEFE-solar** KHÔNG còn thuộc phạm vi.
+> Mọi tài liệu cũ hơn (kế hoạch ban đầu `.docx`, `docs/luu_tru/EV_ShareGrid_Mo_ta_du_an.pdf`, `docs/luu_tru/EV_ShareGrid_Dac_ta_AI.pdf`) **bị thay thế** ở những điểm mâu thuẫn. Đặc biệt các nội dung cũ về **điện mặt trời, tải thiết yếu (bơm nước), chế độ thời tiết, WEFE-solar** KHÔNG còn thuộc phạm vi.
 
 ---
 
@@ -241,7 +241,7 @@ New joins old · Old charging · Terminal excluded · Cross-cluster · Tie-break
 ## 11. Quyết định cần chốt trước khi code
 Horizon & timeout · commit policy (khi nào không được đổi) · priority & tie-breaker · nguồn SOC/kWh (telemetry hay ước lượng + nhãn giả lập) · điều kiện chuyển cổng (khuyến nghị giữ 1 cổng) · bộ scenario benchmark bất biến.
 
-## 12. Quy tắc khi làm việc với dự án này
+## 12. Quy ước chung
 - Ưu tiên báo cáo 10k + huong_dan.md; không tái đưa solar/tải thiết yếu/thời tiết vào thiết kế.
 - Không bịa số hiệu năng hay cải thiện; số liệu demo phải gắn nhãn **Mô phỏng/Minh họa**, benchmark chỉ công bố khi đo thật (scenario + code_version).
 - Mọi UI hiển thị lịch phải có: status solver, cổng, slot 15 phút, shortfall, chi phí, explanation, version.

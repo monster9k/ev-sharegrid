@@ -1,6 +1,6 @@
 """Giờ Việt Nam và slot 15 phút: một chỗ cho mọi module backend.
 
-- ``VN_TZ``: Asia/Ho_Chi_Minh (CLAUDE.md §7).
+- ``VN_TZ``: Asia/Ho_Chi_Minh (Dac_ta_he_thong.md §7).
 - ``SLOT_MINUTES`` / ``SLOT`` / ``SLOT_HOURS``: slot lập lịch 15 phút (Δt = 0,25 h).
 - ``vn_iso(instant)``: ISO 8601 có ``+07:00`` (None giữ None) cho JSON trả ra.
 """

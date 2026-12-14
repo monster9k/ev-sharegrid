@@ -17,7 +17,7 @@ from ai_engine.schemas import Algorithm, OptimizeRequest
 from ai_engine.validator import validate_solution
 
 T0 = datetime.fromisoformat("2026-11-18T17:00:00+07:00")
-# Biểu giá mẫu EVN trong CLAUDE.md (đ/kWh, ngày thường).
+# Biểu giá mẫu EVN trong Dac_ta_he_thong.md (đ/kWh, ngày thường).
 TOU = [("00:00", "04:00", 1600), ("04:00", "09:30", 2400), ("09:30", "11:30", 4000),
        ("11:30", "17:00", 2400), ("17:00", "20:00", 4000), ("20:00", "22:00", 2400),
        ("22:00", "24:00", 1600)]
