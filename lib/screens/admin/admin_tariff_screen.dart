@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -8,16 +9,14 @@ import '../../widgets/web_shell.dart';
 import 'admin_common.dart';
 
 /// Day types the editor saves (`MON_SAT` = Monday–Saturday per EVN).
-const _dayTypes = [
-  ('MON_SAT', 'Thứ 2 – Thứ 7'),
-  ('SUNDAY', 'Chủ nhật'),
-  ('HOLIDAY', 'Ngày lễ'),
+final _dayTypes = [
+  for (final code in const ['MON_SAT', 'SUNDAY', 'HOLIDAY'])
+    (code, dayTypeLabel(code)),
 ];
 
-const _bands = {
-  'OFF_PEAK': 'Thấp điểm',
-  'NORMAL': 'Bình thường',
-  'PEAK': 'Cao điểm',
+final _bands = {
+  for (final code in const ['OFF_PEAK', 'NORMAL', 'PEAK'])
+    code: tariffBandLabel(code),
 };
 
 final _clock = RegExp(r'^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$');
@@ -81,16 +80,24 @@ List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
       final window = windows[i];
       final start = window.start.text.trim();
       final end = window.end.text.trim();
-      final price = double.tryParse(window.price.text.trim());
+      final price = double.tryParse(
+        window.price.text.trim().replaceAll(',', '.'),
+      );
       if (price == null || !price.isFinite || price < 0) {
-        errors.add('$day dòng ${i + 1}: giá điện phải là số không âm');
+        errors.add(
+          '${dayTypeLabel(day)} dòng ${i + 1}: giá điện phải là số không âm',
+        );
       }
       if (!_clock.hasMatch(start) || !_clock.hasMatch(end)) {
-        errors.add('$day dòng ${i + 1}: giờ phải có dạng HH:MM');
+        errors.add(
+          '${dayTypeLabel(day)} dòng ${i + 1}: giờ phải có dạng HH:MM',
+        );
         continue;
       }
       if (_minutes(end) <= _minutes(start)) {
-        errors.add('$day: giờ kết thúc phải sau giờ bắt đầu ($start)');
+        errors.add(
+          '${dayTypeLabel(day)}: giờ kết thúc phải sau giờ bắt đầu ($start)',
+        );
         continue;
       }
       spans.add((_minutes(start), _minutes(end)));
@@ -102,16 +109,18 @@ List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
     for (final (start, end) in spans) {
       if (start != cursor) {
         final issue = start < cursor ? 'chồng' : 'hở';
-        errors.add('$day: biểu giá bị $issue tại ${_formatClock(cursor)}');
+        errors.add(
+          '${dayTypeLabel(day)}: biểu giá bị $issue tại ${_formatClock(cursor)}',
+        );
       }
       if (end > cursor) cursor = end;
     }
     if (cursor != 24 * 60) {
-      errors.add('$day: biểu giá phải phủ tới 24:00');
+      errors.add('${dayTypeLabel(day)}: biểu giá phải phủ tới 24:00');
     }
   }
   if (!covered.containsAll(['MON_SAT', 'SUNDAY'])) {
-    errors.add('Biểu giá phải có đủ MON_SAT và SUNDAY');
+    errors.add('Biểu giá phải có đủ Thứ 2 – Thứ 7 và Chủ nhật');
   }
   final date = _isoDate.hasMatch(validFrom)
       ? DateTime.tryParse(validFrom)
@@ -130,6 +139,14 @@ class AdminTariffScreen extends StatefulWidget {
 
   @override
   State<AdminTariffScreen> createState() => _AdminTariffScreenState();
+
+  static _AdminTariffScreenState? _active;
+
+  static Future<bool> confirmLeave(BuildContext context) async {
+    final state = _active;
+    if (state == null || !state._dirty) return true;
+    return _askDiscard(context);
+  }
 }
 
 class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
@@ -141,12 +158,36 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
   var _drafts = <String, List<_Window>>{};
   var _errors = <String>[];
   final _validFrom = TextEditingController(text: _vnToday());
+  String? _baseline;
 
   @override
   Future<List<PortalRow>> loadRows() => _api.getAdminClusters();
 
   @override
+  void initState() {
+    super.initState();
+    AdminTariffScreen._active = this;
+  }
+
+  String _signature() => [
+    _validFrom.text.trim(),
+    for (final (day, _) in _dayTypes)
+      for (final window in _drafts[day] ?? const <_Window>[])
+        '$day|${window.band}|${window.start.text.trim()}|'
+            '${window.end.text.trim()}|${window.price.text.trim()}',
+  ].join(';');
+
+  bool get _dirty => _baseline != null && _signature() != _baseline;
+
+  Future<void> _selectCluster(int? id) async {
+    if (id == null || id == _draftCluster) return;
+    if (_dirty && !await _askDiscard(context)) return;
+    if (mounted) setState(() => _selected = id);
+  }
+
+  @override
   void dispose() {
+    if (AdminTariffScreen._active == this) AdminTariffScreen._active = null;
     _disposeDrafts(_drafts);
     _validFrom.dispose();
     super.dispose();
@@ -189,6 +230,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
     _drafts = drafts;
     _draftCluster = (cluster['cluster_id'] as num).toInt();
     _errors = [];
+    _baseline = _signature();
   }
 
   void _addWindow(String day) {
@@ -231,9 +273,17 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
             'price_vnd_kwh': _priceValue(window.price.text),
           },
     ];
+    final saved = _signature();
     await perform(
-      () =>
-          _api.replaceClusterTariffs(clusterId, tariffs, validFrom: validFrom),
+      () async {
+        final result = await _api.replaceClusterTariffs(
+          clusterId,
+          tariffs,
+          validFrom: validFrom,
+        );
+        _baseline = saved;
+        return result;
+      },
       (result) =>
           'Đã lưu ${result['count'] ?? tariffs.length} khung giá, hiệu lực từ '
           '${result['valid_from'] ?? validFrom} · ${optimizationLabel(result)}',
@@ -241,7 +291,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
   }
 
   num _priceValue(String text) {
-    final price = double.parse(text.trim());
+    final price = double.parse(text.trim().replaceAll(',', '.'));
     return price == price.roundToDouble() ? price.round() : price;
   }
 
@@ -283,9 +333,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
                     child: Text('${row['name']}'),
                   ),
               ],
-              onChanged: working
-                  ? null
-                  : (id) => setState(() => _selected = id),
+              onChanged: working ? null : _selectCluster,
             ),
             const Gap(12),
             if (_converted) ...[
@@ -303,9 +351,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
                   const BoldText('Soạn biểu giá'),
                   const Gap(12),
                   Segmented(
-                    items: [
-                      for (final (code, label) in _dayTypes) '$label ($code)',
-                    ],
+                    items: [for (final (_, label) in _dayTypes) label],
                     selected: _day,
                     onChanged: (index) => setState(() => _day = index),
                   ),
@@ -377,6 +423,30 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
       }),
     ],
   );
+}
+
+Future<bool> _askDiscard(BuildContext context) async {
+  final leave = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      key: const ValueKey('tariff-unsaved-dialog'),
+      title: const Text('Bỏ biểu giá đang soạn?'),
+      content: const Text(
+        'Biểu giá đang soạn chưa được lưu. Rời đi sẽ mất các thay đổi này.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Ở lại'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Bỏ thay đổi'),
+        ),
+      ],
+    ),
+  );
+  return leave == true;
 }
 
 class _WindowRow extends StatelessWidget {

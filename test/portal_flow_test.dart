@@ -72,7 +72,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Tái tối ưu · OPTIMAL'), findsOneWidget);
+    expect(
+      find.textContaining('Đã tối ưu lại lịch cụm (Tối ưu trong mô hình)'),
+      findsOneWidget,
+    );
     expect(find.text('P44 · CCS2 · Ngừng hoạt động'), findsOneWidget);
     expect(find.text('Ngừng cổng'), findsNothing);
   });
@@ -128,7 +131,12 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Tái tối ưu · FEASIBLE'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Đã tối ưu lại lịch cụm (Hợp lệ, chưa chứng minh tối ưu)',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('P44 · CCS2 · Hoạt động'), findsOneWidget);
     expect(find.text('Bật lại cổng'), findsNothing);
     expect(find.textContaining('Dự kiến hoạt động lại'), findsNothing);
@@ -257,7 +265,9 @@ void main() {
     expect(backAt, endsWith('+07:00'));
     final delta = DateTime.parse(backAt).difference(DateTime.now());
     expect(delta.inMinutes, inInclusiveRange(118, 121));
-    expect(find.textContaining('Tái tối ưu · đã xếp hàng (job #13)'), findsOne);
+    expect(find.textContaining('Đã gửi tối ưu lại lịch cụm'), findsOne);
+    expect(find.textContaining('job #'), findsNothing);
+    expect(find.textContaining(' ms'), findsNothing);
   });
 
   testWidgets('Admin gửi công suất mới và hiển thị trạng thái tái tối ưu', (
@@ -297,7 +307,12 @@ void main() {
     await tester.tap(find.text('Gửi'));
     await tester.pumpAndSettle();
     expect(limit, 230);
-    expect(find.textContaining('Tái tối ưu · FEASIBLE'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Đã tối ưu lại lịch cụm (Hợp lệ, chưa chứng minh tối ưu)',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Admin thấy mô hình thực tế và cảnh báo fallback', (
@@ -332,7 +347,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chạy dự báo AI'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Mô hình thực tế HOURLY_MEAN'), findsOneWidget);
+    expect(
+      find.textContaining('Mô hình đã dùng: Trung bình theo giờ'),
+      findsOneWidget,
+    );
     expect(find.text('Dưới 14 ngày quan sát.'), findsOneWidget);
     expect(find.text('2 lượt'), findsOneWidget);
     expect(
@@ -383,7 +401,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.textContaining(
-        'Đã huấn luyện 360 giờ lịch sử · Tốt nhất RANDOM_FOREST',
+        'Đã huấn luyện 360 giờ lịch sử · Tốt nhất: Random Forest',
       ),
       findsOneWidget,
     );

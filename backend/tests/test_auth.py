@@ -243,7 +243,10 @@ def test_invalid_registration_never_echoes_credentials(field, value):
     response = client.post("/api/v1/auth/register", json=payload)
     assert response.status_code == 422
     assert payload["password"] not in response.text
-    assert all("input" not in error for error in response.json()["detail"])
+    detail = response.json()["detail"]
+    assert detail["code"] == "VALIDATION_ERROR"
+    assert all("input" not in error for error in detail["details"]["errors"])
+    assert not value.strip() or value not in response.text
 
 
 def test_null_db_hash_without_seed_denied_and_db_hash_has_priority(monkeypatch):

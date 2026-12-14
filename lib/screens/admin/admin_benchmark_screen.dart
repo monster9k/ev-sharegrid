@@ -28,6 +28,13 @@ const benchmarkAlgorithms = [
 /// The hand-checked example (report §16.5), sent as a snapshot labelled
 /// `page20` until the backend has registered it as a scenario.
 const _page20Key = 'page20';
+
+const milpMpcLimitNote =
+    'MILP_MPC giải cả cụm bằng SCIP (chọn cả cổng), chỉ dùng để đối chiếu và kiểm chứng bài nhỏ; '
+    'hệ thống xếp lịch bằng MASTER_LP. Số đo 14/12/2026 (seed 42, giá TOU, 10 s mỗi cụm, '
+    'Intel i5-13420H): bài 8 request giải tối ưu; trên 22 kịch bản benchmark (47–344 request mỗi cụm) '
+    'MILP_MPC tự xếp được 1/34 cụm (59 request), 30 cụm trả lịch LLF (FALLBACK), '
+    '3 cụm trên 250 request chuyển sang MASTER_LP.';
 const _page20Asset = 'ai_engine/samples/page20_input.json';
 
 /// A5 – Benchmark Lab: chọn kịch bản + thuật toán, chạy, xem lịch sử đo.
@@ -57,7 +64,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
   bool _algorithmsFromAi = false;
   String? _scenarioError;
   String? _selectedKey;
-  final Set<String> _algorithms = {'MILP_MPC', 'LLF'};
+  final Set<String> _algorithms = {'MASTER_LP', 'LLF'};
   int _repeats = 1;
 
   // Latest run.
@@ -262,19 +269,18 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
     TimeoutException() =>
       'Máy chủ benchmark không phản hồi trong 10 giây. Hãy thử tải lại.',
     ApiException(statusCode: 401) =>
-      'Hãy đăng nhập bằng tài khoản quản trị để xem benchmark (HTTP 401).',
+      'Hãy đăng nhập bằng tài khoản quản trị để xem benchmark.',
     ApiException(statusCode: 403) =>
-      'Tài khoản hiện tại không có quyền xem benchmark (HTTP 403).',
+      'Tài khoản hiện tại không có quyền xem benchmark.',
     ApiException(statusCode: 404) =>
-      'Máy chủ không cung cấp dữ liệu benchmark (HTTP 404).',
-    ApiException(:final statusCode, :final message) =>
-      'Máy chủ không tải được benchmark (HTTP $statusCode). $message',
+      'Máy chủ không cung cấp dữ liệu benchmark.',
+    ApiException() => 'Máy chủ không tải được benchmark. ${error.userMessage}',
     _ =>
       'Không kết nối được máy chủ benchmark. Kiểm tra backend và địa chỉ API, rồi thử tải lại.',
   };
 
-  String _number(double? value) => value?.toString() ?? '—';
-  String _integer(int? value) => value?.toString() ?? '—';
+  String _number(double? value) => vnNum(value);
+  String _integer(int? value) => value == null ? '—' : vnInt(value);
 
   /// Solver wall time: milliseconds below one second, seconds above.
   static String _duration(num? ms) => switch (ms) {
@@ -461,6 +467,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
           ),
         ],
       ),
+      if (_algorithms.contains('MILP_MPC')) const InfoNote(milpMpcLimitNote),
       if (!_algorithmsFromAi && _scenarios.isNotEmpty)
         const InfoNote(
           'Chưa đọc được danh sách thuật toán từ AI Engine; đang hiện các thuật toán theo hợp đồng API.',
@@ -509,7 +516,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
             title: BoldText('${item['algorithm']} · ${item['status']}'),
             subtitle: MutedText(
               'Thực chạy ${(item['actual_algorithms'] as List?)?.join(', ') ?? '—'} · '
-              'solve_ms TB ${_duration(item['solve_ms_mean'] as num?)}',
+              'thời gian giải TB ${_duration(item['solve_ms_mean'] as num?)}',
             ),
             trailing: MutedText(switch ((item['kpi']
                 as Map?)?['total_cost_vnd']) {
@@ -589,8 +596,8 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
                   child: const Text('Xem mọi kịch bản'),
                 ),
           children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            WideTable(
+              width: 1710,
               child: SizedBox(
                 width: 1710,
                 child: SimpleTable(
@@ -631,10 +638,14 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
                         cellText(
                           point.metrics.onTimeRate == null
                               ? '—'
-                              : '${(point.metrics.onTimeRate! * 100).toStringAsFixed(2)}%',
+                              : '${vnNum(point.metrics.onTimeRate! * 100, maxDigits: 1)}%',
                         ),
                         cellText(_number(point.metrics.shortfallKwh)),
-                        cellText(_number(point.metrics.costVnd)),
+                        cellText(
+                          point.metrics.costVnd == null
+                              ? '—'
+                              : vnInt(point.metrics.costVnd!),
+                        ),
                         cellText(_number(point.metrics.peakKw)),
                         cellText(_integer(point.metrics.capViolations)),
                         cellText(_duration(point.metrics.solveMs)),

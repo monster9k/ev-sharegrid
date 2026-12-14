@@ -10,6 +10,7 @@ CREATE TABLE app_user (
     phone VARCHAR(20),
     google_id VARCHAR(100),
     password_hash TEXT,
+    password_changed_at TIMESTAMPTZ,
     reliability_score NUMERIC(5,2) DEFAULT 95.00,
     status VARCHAR(20) DEFAULT 'ACTIVE',
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -60,7 +61,8 @@ CREATE TABLE grid_cluster (
     centroid_lat NUMERIC(9,6),
     centroid_lng NUMERIC(9,6),
     boundary GEOMETRY(MultiPolygon, 4326),
-    grid_limit_kw NUMERIC(12,3) NOT NULL,
+    grid_limit_kw NUMERIC(12,3) NOT NULL
+        CONSTRAINT chk_cluster_grid_limit_positive CHECK (grid_limit_kw > 0),
     -- Trần cụm là cấu hình dự án (migration 340), không phải tải lưới đo được.
     grid_limit_source VARCHAR(20) NOT NULL DEFAULT 'CONFIG'
         CONSTRAINT grid_cluster_grid_limit_source_check CHECK (grid_limit_source IN ('CONFIG', 'REAL')),
@@ -95,7 +97,8 @@ CREATE TABLE charging_station (
     close_time TIME DEFAULT '23:59',
     is_24h BOOLEAN DEFAULT TRUE,
     verified BOOLEAN DEFAULT FALSE,
-    station_power_kw NUMERIC(12,3) NOT NULL,
+    station_power_kw NUMERIC(12,3) NOT NULL
+        CONSTRAINT chk_station_power_non_negative CHECK (station_power_kw >= 0),
     service_fee_vnd NUMERIC(14,2) DEFAULT 0.00,
     price_override_vnd_kwh NUMERIC(14,2),
     max_session_minutes INTEGER DEFAULT 360,
@@ -286,7 +289,8 @@ CREATE TABLE optimization_run (
     input_json JSONB,
     kpi_json JSONB,
     -- FallbackReason AI trả (NULL khi NONE); xem migration 330.
-    fallback_reason VARCHAR(30)
+    fallback_reason VARCHAR(30),
+    time_budget_ms INT CHECK (time_budget_ms IS NULL OR time_budget_ms > 0)
 );
 
 -- 12. run_request
@@ -307,7 +311,8 @@ CREATE TABLE schedule (
     run_id BIGINT REFERENCES optimization_run(run_id),
     request_id BIGINT REFERENCES charging_request(request_id),
     port_id BIGINT REFERENCES port(port_id),
-    slot_start TIMESTAMPTZ NOT NULL,
+    slot_start TIMESTAMPTZ NOT NULL
+        CONSTRAINT chk_schedule_slot_aligned CHECK (mod(extract(epoch FROM slot_start), 900) = 0),
     power_kw NUMERIC(10,6) NOT NULL CONSTRAINT chk_schedule_power_positive CHECK (power_kw > 0),
     version INT DEFAULT 1,
     is_active BOOLEAN DEFAULT TRUE,
@@ -416,7 +421,9 @@ CREATE TABLE outbox_event (
     -- PENDING / PUBLISHED / FAILED (thử lại lúc next_attempt_at) / DEAD (migration 100).
     status VARCHAR(20) DEFAULT 'PENDING',
     next_attempt_at TIMESTAMPTZ,
-    last_error TEXT
+    last_error TEXT,
+    acknowledged_at TIMESTAMPTZ,
+    acknowledged_by BIGINT
 );
 
 -- 20. audit_log (ticket 17, D-09): thao tác ADMIN/HOST làm đổi dữ liệu, cũ -> mới.
@@ -439,6 +446,8 @@ CREATE INDEX idx_charging_station_cluster_status ON charging_station (cluster_id
 CREATE INDEX idx_charging_request_cluster_status ON charging_request (cluster_id, status);
 CREATE INDEX idx_charging_request_vehicle_arrival ON charging_request (vehicle_id, arrival_time);
 CREATE INDEX idx_charging_request_user ON charging_request (user_id);
+CREATE INDEX idx_vehicle_user_active ON vehicle (user_id) WHERE archived_at IS NULL;
+CREATE INDEX idx_app_user_email_lower ON app_user (lower(email));
 CREATE UNIQUE INDEX uq_charging_request_user_idempotency ON charging_request (user_id, idempotency_key);
 CREATE INDEX idx_run_request_request ON run_request (request_id);
 CREATE INDEX idx_schedule_request_slot ON schedule (request_id, slot_start);

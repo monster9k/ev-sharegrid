@@ -31,7 +31,7 @@ void main() {
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(430, 2400);
+    tester.view.physicalSize = const Size(360, 2400);
     addTearDown(tester.view.reset);
     final urls = <Uri>[];
     final api = ApiClient(
@@ -54,6 +54,7 @@ void main() {
                 'connector_type': 'CCS2',
                 'battery_kwh': 37.23,
                 'max_kw': 50,
+                'default_soc_target': 90,
               },
             ],
           },
@@ -107,10 +108,29 @@ void main() {
     expect(find.textContaining('Phí dịch vụ 10.000 đ'), findsOneWidget);
     expect(find.textContaining('1/2 cổng trống'), findsOneWidget);
     expect(find.textContaining('P2 · Type2'), findsOneWidget);
-    expect(find.textContaining('MAINTENANCE'), findsOneWidget);
+    expect(find.text('Bảo trì'), findsOneWidget);
+    expect(find.textContaining('MAINTENANCE'), findsNothing);
 
-    await tester.tap(find.text('Sạc ngay: rời lúc, cần %'));
+    final label = RegExp(r'^Sạc ngay\nRời (\d{2}:\d{2}) · cần 90%$');
+    final quick = find.descendant(
+      of: find.byKey(const ValueKey('quick-charge')),
+      matching: find.textContaining(label),
+    );
+    expect(quick, findsOneWidget);
+    final text = tester.widget<Text>(quick);
+    expect(text.maxLines, 2);
+    final leave = label.firstMatch(text.data!)!.group(1);
+
+    await tester.tap(find.byKey(const ValueKey('quick-charge')));
     await tester.pumpAndSettle();
     expect(find.text('Rời lúc'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('^Giờ rời: .* · $leave\$')),
+      findsOneWidget,
+    );
+    final target = tester.widget<ChoiceChip>(
+      find.byKey(const ValueKey('quick-target-90')),
+    );
+    expect(target.selected, isTrue);
   });
 }

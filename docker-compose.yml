@@ -7,6 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-ev_sharegrid}
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -41,7 +42,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     # Áp database/migrations chưa chạy (volume cũ) rồi mới nạp catalog.
-    command: ["sh", "-c", "python -m backend.migrations && python scripts/import_catalog.py && python scripts/generate_checkin_history.py --days 90 --if-missing"]
+    command: ["sh", "-c", "python -m backend.migrations && python scripts/import_catalog.py && python scripts/generate_checkin_history.py --days 90 --if-missing && python scripts/register_benchmark_scenarios.py"]
     restart: "no"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ev_sharegrid}
@@ -57,6 +58,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        CODE_VERSION: ${CODE_VERSION:-}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
@@ -71,8 +74,9 @@ services:
       AUTH_PASSWORD_HASHES_JSON: ${AUTH_PASSWORD_HASHES_JSON:?Set AUTH_PASSWORD_HASHES_JSON in .env}
       # production refuses DEV_AUTH_BYPASS=1 at startup; only ENV=development allows it.
       ENV: ${ENV:-production}
-      # Private Docker ranges: the web (nginx) container reaches backend from the compose network.
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
+      FORWARDED_ALLOW_IPS: ${WEB_PROXY_IP:-10.231.0.10}
+      WEB_CONCURRENCY: ${BACKEND_PROCESSES:-}
+      DB_POOL_TOTAL: ${BACKEND_DB_POOL_TOTAL:-64}
       CORS_ORIGINS:
       CORS_ORIGIN_REGEX:
       BENCHMARK_REPORT_PATH: ${BENCHMARK_REPORT_PATH:-/app/ai_engine/benchmark_real.json}
@@ -83,6 +87,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    networks:
+      - default
+      - edge
     depends_on:
       catalog-seed:
         condition: service_completed_successfully
@@ -100,6 +107,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        CODE_VERSION: ${CODE_VERSION:-}
     command: ["python", "-m", "backend.worker"]
     restart: unless-stopped
     environment:
@@ -126,9 +135,18 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+    networks:
+      edge:
+        ipv4_address: ${WEB_PROXY_IP:-10.231.0.10}
     depends_on:
       backend:
         condition: service_healthy
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-10.231.0.0/28}
 
 volumes:
   pgdata:

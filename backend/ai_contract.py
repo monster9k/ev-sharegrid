@@ -251,7 +251,7 @@ def build_cluster_snapshot(
     port_rows = _fetchall(
         cursor,
         """
-        SELECT p.port_id, p.station_id, p.connector_type, p.control_type,
+        SELECT p.port_id, p.port_code, p.station_id, p.connector_type, p.control_type,
                p.status, p.min_power_kw, p.max_power_kw
         FROM port p
         JOIN charging_station s ON s.station_id = p.station_id
@@ -368,6 +368,7 @@ def build_cluster_snapshot(
                 minimum = maximum
             station_ports.append({
                 "port_id": int(port["port_id"]),
+                **({"port_code": str(port["port_code"])} if port.get("port_code") else {}),
                 "connector_type": to_ai_connector(str(port["connector_type"])),
                 "control_type": control,
                 "min_power_kw": minimum,
@@ -413,10 +414,10 @@ def build_cluster_snapshot(
         JOIN charging_request cr ON cr.request_id = sc.request_id
         WHERE cr.cluster_id = %s
           AND sc.is_active = TRUE
-          AND sc.slot_start <= %s
+          AND sc.slot_start < %s
         ORDER BY sc.slot_start, sc.request_id, sc.port_id
         """,
-        (cluster_id, now),
+        (cluster_id, horizon_end),
     )
     previous_schedule = [
         {
@@ -427,7 +428,6 @@ def build_cluster_snapshot(
         }
         for row in previous_rows
         if int(row["request_id"]) in request_ids
-        and row["slot_start"] <= now
         and (
             row["slot_start"] < now
             or (int(row["port_id"]) in active_ports and int(row["request_id"]) in needs_energy)
@@ -477,6 +477,9 @@ def pick_request_result(ai_response: Mapping[str, Any] | OptimizeResponse, reque
     raise LookupError(f"AI response has no request_result for request_id={requested_id}")
 
 
+NOTIFY_SHORTFALL_KWH = Decimal("0.01")
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -491,6 +494,34 @@ def _schedule_signature(items: Iterable[Mapping[str, Any]]) -> tuple[tuple[int, 
         (int(item["port_id"]), datetime.fromisoformat(str(item["slot_start"])))
         for item in items
     ))
+
+
+def _power_signature(items: Iterable[Mapping[str, Any]]) -> tuple[tuple[int, datetime, Decimal], ...]:
+    return tuple(sorted(
+        (int(item["port_id"]), datetime.fromisoformat(str(item["slot_start"])),
+         _decimal(item["power_kw"]).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
+        for item in items
+    ))
+
+
+def _same_result(old: Mapping[str, Any] | None, new: Mapping[str, Any], status: str, algorithm: str,
+                 reason: str | None) -> bool:
+    if old is None:
+        return False
+    explanation = _with_fallback_note(new["explanation"], status, algorithm, reason)
+    return all(
+        _decimal(old[key]).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        == _decimal(new[key]).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        for key in ("allocated_kwh", "shortfall_kwh", "expected_soc", "estimated_cost_vnd")
+    ) and old["explanation"] == explanation
+
+
+def _visible_signature(items: Iterable[Mapping[str, Any]]) -> tuple[Any, ...]:
+    pairs = _schedule_signature(items)
+    if not pairs:
+        return ()
+    return (tuple(sorted({port for port, _ in pairs})), min(start for _, start in pairs),
+            max(start for _, start in pairs))
 
 
 def _slot_pairs(items: Iterable[Mapping[str, Any]]) -> list[tuple[int, datetime]]:
@@ -611,23 +642,23 @@ def save_schedule_version(
     algorithm = response.get("algorithm")
     fallback_reason = fallback_reason_of(response)
     if status == "ERROR" or not algorithm:
-        raise AIUpstreamError(502, "AI Engine returned no usable optimization result")
+        raise AIUpstreamError(502, "Bộ lập lịch AI không trả kết quả tối ưu dùng được")
     allowed_statuses = {"OPTIMAL", "FEASIBLE", "FALLBACK", "INFEASIBLE"}
     if status not in allowed_statuses:
-        raise AIUpstreamError(502, f"AI Engine returned unsupported status {status!r}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI trả trạng thái không hỗ trợ {status!r}")
 
     request_results = response.get("request_results", [])
     schedules = response.get("schedules", [])
     result_by_id = {int(item["request_id"]): item for item in request_results}
     if len(result_by_id) != len(request_results):
-        raise AIUpstreamError(502, "AI Engine returned duplicate request_result IDs")
+        raise AIUpstreamError(502, "Bộ lập lịch AI trả trùng kết quả cho một yêu cầu")
     expected_request_ids = {int(item["request_id"]) for item in snapshot["requests"]}
     if not expected_request_ids.issubset(result_by_id):
         missing = sorted(expected_request_ids - result_by_id.keys())
-        raise AIUpstreamError(502, f"AI Engine omitted request results: {missing[:10]}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI thiếu kết quả cho yêu cầu {missing[:10]}")
     extras = sorted(result_by_id.keys() - expected_request_ids)
     if extras:
-        raise AIUpstreamError(502, f"AI Engine returned results outside the snapshot: {extras[:10]}")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI trả kết quả cho yêu cầu ngoài dữ liệu cụm {extras[:10]}")
     allowed_ports = {
         int(port["port_id"])
         for station in snapshot["stations"]
@@ -635,11 +666,25 @@ def save_schedule_version(
     }
     for item in schedules:
         if int(item["request_id"]) not in expected_request_ids or int(item["port_id"]) not in allowed_ports:
-            raise AIUpstreamError(502, "AI Engine returned a schedule outside the snapshot")
+            raise AIUpstreamError(502, "Bộ lập lịch AI trả lịch ngoài dữ liệu cụm")
     for item in request_results:
         if item.get("expected_soc") is None:
-            raise AIUpstreamError(502, f"AI Engine returned null expected_soc for request {item['request_id']}")
+            raise AIUpstreamError(502, f"Bộ lập lịch AI thiếu mức pin dự kiến của yêu cầu {item['request_id']}")
 
+    cursor.execute(
+        """
+        SELECT cr.request_id
+        FROM charging_request cr
+        WHERE cr.cluster_id = %s
+          AND (cr.request_id = ANY(%s) OR EXISTS (
+              SELECT 1 FROM schedule sc
+              WHERE sc.request_id = cr.request_id AND sc.is_active = TRUE AND sc.slot_start >= %s
+          ))
+        ORDER BY cr.request_id
+        FOR NO KEY UPDATE OF cr
+        """,
+        (cluster_id, sorted(result_by_id), snapshot_time),
+    )
     old_request_rows = _fetchall(
         cursor,
         "SELECT request_id, user_id, shortfall_kwh FROM charging_request WHERE cluster_id = %s",
@@ -649,7 +694,7 @@ def save_schedule_version(
     prior_schedules = _fetchall(
         cursor,
         """
-        SELECT sc.request_id, sc.port_id, sc.slot_start, sc.version
+        SELECT sc.request_id, sc.port_id, sc.slot_start, sc.version, sc.power_kw
         FROM schedule sc
         JOIN charging_request cr ON cr.request_id = sc.request_id
         WHERE cr.cluster_id = %s AND sc.is_active = TRUE AND sc.slot_start >= %s
@@ -664,6 +709,7 @@ def save_schedule_version(
         old_schedule_by_request.setdefault(request_id, []).append({
             "port_id": int(row["port_id"]),
             "slot_start": row["slot_start"].isoformat(),
+            "power_kw": row["power_kw"],
         })
         if row["version"] is not None:
             old_version_by_request[request_id] = max(
@@ -672,7 +718,8 @@ def save_schedule_version(
     prior_results = _fetchall(
         cursor,
         """
-        SELECT DISTINCT ON (rr.request_id) rr.request_id, rr.shortfall_kwh
+        SELECT DISTINCT ON (rr.request_id) rr.request_id, rr.shortfall_kwh, rr.allocated_kwh,
+               rr.expected_soc, rr.estimated_cost_vnd, rr.explanation
         FROM run_request rr
         JOIN optimization_run run ON run.run_id = rr.run_id
         JOIN charging_request cr ON cr.request_id = rr.request_id
@@ -684,6 +731,24 @@ def save_schedule_version(
     old_shortfall = {
         int(row["request_id"]): _decimal(row["shortfall_kwh"])
         for row in prior_results
+    }
+    old_result = {int(row["request_id"]): row for row in prior_results}
+    future_schedules = [
+        item for item in schedules
+        if datetime.fromisoformat(str(item["slot_start"])) >= snapshot_time and float(item["power_kw"]) > 0
+    ]
+    new_schedule_by_request: dict[int, list[dict[str, Any]]] = {}
+    for item in future_schedules:
+        new_schedule_by_request.setdefault(int(item["request_id"]), []).append({
+            "port_id": int(item["port_id"]),
+            "slot_start": item["slot_start"],
+            "power_kw": item["power_kw"],
+        })
+    unchanged = {
+        request_id for request_id in result_by_id
+        if request_id in old_requests
+        and _power_signature(old_schedule_by_request.get(request_id, []))
+        == _power_signature(new_schedule_by_request.get(request_id, []))
     }
     for request_id, row in old_requests.items():
         old_shortfall.setdefault(request_id, _decimal(row["shortfall_kwh"] or 0))
@@ -719,8 +784,6 @@ def save_schedule_version(
             return kept
         return next((price for start, end, price in tariffs if start <= slot_start < end), None)
 
-    # Retire rows from the snapshot's slot 0 on; elapsed slots remain active. The AI keeps
-    # the running slot 0 (sent in previous_schedule) and it is written again below.
     cursor.execute(
         """
         UPDATE schedule sc
@@ -730,8 +793,9 @@ def save_schedule_version(
           AND cr.cluster_id = %s
           AND sc.is_active = TRUE
           AND sc.slot_start >= %s
+          AND NOT (sc.request_id = ANY(%s))
         """,
-        (cluster_id, snapshot_time),
+        (cluster_id, snapshot_time, sorted(unchanged)),
     )
 
     kpi = response["kpi"]
@@ -739,8 +803,8 @@ def save_schedule_version(
         """
         INSERT INTO optimization_run (
             cluster_id, job_id, algorithm, trigger_type, status, fallback_reason, solve_ms,
-            seed, slot_minutes, n_requests, input_json, kpi_json
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 42, 15, %s, %s::jsonb, %s::jsonb)
+            time_budget_ms, seed, slot_minutes, n_requests, input_json, kpi_json
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 42, 15, %s, %s::jsonb, %s::jsonb)
         RETURNING run_id
         """,
         (
@@ -751,6 +815,7 @@ def save_schedule_version(
             status,
             fallback_reason,
             int(_decimal(response["solve_ms"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+            response.get("time_budget_ms"),
             len(snapshot["requests"]),
             _json({**dict(snapshot), "input_version": input_version}),
             _json(kpi),
@@ -760,6 +825,9 @@ def save_schedule_version(
     run_id = int(run_id_row[0] if not isinstance(run_id_row, Mapping) else run_id_row["run_id"])
 
     for request_id, result in result_by_id.items():
+        if request_id in unchanged and _same_result(old_result.get(request_id), result, status,
+                                                    str(algorithm), fallback_reason):
+            continue
         cursor.execute(
             """
             INSERT INTO run_request (
@@ -778,12 +846,10 @@ def save_schedule_version(
             ),
         )
 
-    future_schedules = []
-    for item in schedules:
-        slot_start = datetime.fromisoformat(str(item["slot_start"]))
-        if slot_start < snapshot_time or float(item["power_kw"]) <= 0:
+    for item in future_schedules:
+        if int(item["request_id"]) in unchanged:
             continue
-        future_schedules.append(item)
+        slot_start = datetime.fromisoformat(str(item["slot_start"]))
         cursor.execute(
             """
             INSERT INTO schedule (
@@ -801,12 +867,6 @@ def save_schedule_version(
             ),
         )
 
-    new_schedule_by_request: dict[int, list[dict[str, Any]]] = {}
-    for item in future_schedules:
-        new_schedule_by_request.setdefault(int(item["request_id"]), []).append({
-            "port_id": int(item["port_id"]),
-            "slot_start": item["slot_start"],
-        })
     new_ids = {int(request_id) for request_id in new_request_ids}
     changed: list[tuple[int, Decimal, Decimal]] = []
     # Cam kết vừa bị phá (lần trước còn giữ đủ): thông báo khẩn thay cho thông báo đổi lịch thường.
@@ -837,14 +897,15 @@ def save_schedule_version(
             ),
         )
     for request_id, old in old_requests.items():
-        if request_id in new_ids or request_id not in result_by_id or request_id in urgent:
+        if (request_id in new_ids or request_id not in result_by_id or request_id in urgent
+                or (request_id not in old_result and request_id not in old_schedule_by_request)):
             continue
         new_result = result_by_id[request_id]
-        old_signature = _schedule_signature(old_schedule_by_request.get(request_id, []))
-        new_signature = _schedule_signature(new_schedule_by_request.get(request_id, []))
+        old_signature = _visible_signature(old_schedule_by_request.get(request_id, []))
+        new_signature = _visible_signature(new_schedule_by_request.get(request_id, []))
         new_missing = _decimal(new_result["shortfall_kwh"]).quantize(Decimal("0.000001"))
         old_missing = old_shortfall.get(request_id, Decimal(0)).quantize(Decimal("0.000001"))
-        if old_signature != new_signature or old_missing != new_missing:
+        if old_signature != new_signature or abs(old_missing - new_missing) >= NOTIFY_SHORTFALL_KWH:
             changed.append((request_id, old_missing, new_missing))
     if changed:
         _notify_schedule_changes(
@@ -883,7 +944,7 @@ def save_schedule_version(
 def _call_ai(snapshot: Mapping[str, Any]) -> OptimizeResponse:
     ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
     if not ai_url:
-        raise AIUpstreamError(503, "AI_URL is not configured")
+        raise AIUpstreamError(503, "Máy chủ chưa cấu hình địa chỉ bộ lập lịch AI")
     try:
         response = httpx.post(
             f"{ai_url}/ai/optimize",
@@ -891,19 +952,19 @@ def _call_ai(snapshot: Mapping[str, Any]) -> OptimizeResponse:
             timeout=AI_TIMEOUT_SECONDS,
         )
     except httpx.TimeoutException as exc:
-        raise AIUpstreamError(503, "AI Engine timed out after 15 seconds") from exc
+        raise AIUpstreamError(503, "Bộ lập lịch AI không phản hồi trong 15 giây") from exc
     except httpx.RequestError as exc:
-        raise AIUpstreamError(503, "AI Engine is unavailable") from exc
+        raise AIUpstreamError(503, "Bộ lập lịch AI tạm thời không kết nối được") from exc
     if response.status_code >= 500 or response.status_code == 429:
-        raise AIUpstreamError(503, f"AI Engine returned HTTP {response.status_code}")
+        raise AIUpstreamError(503, f"Bộ lập lịch AI đang gặp sự cố (mã {response.status_code})")
     if response.status_code >= 400:
-        raise AIUpstreamError(502, f"AI Engine rejected the snapshot (HTTP {response.status_code})")
+        raise AIUpstreamError(502, f"Bộ lập lịch AI từ chối dữ liệu cụm (mã {response.status_code})")
     try:
         result = OptimizeResponse.model_validate(response.json())
     except (ValueError, ValidationError) as exc:
-        raise AIUpstreamError(502, "AI Engine returned an invalid OptimizeResponse") from exc
+        raise AIUpstreamError(502, "Bộ lập lịch AI trả kết quả sai định dạng") from exc
     if result.status.value == "ERROR" or result.algorithm is None:
-        raise AIUpstreamError(502, "AI Engine returned status ERROR without a usable schedule")
+        raise AIUpstreamError(502, "Bộ lập lịch AI báo lỗi và không trả lịch dùng được")
     return result
 
 

@@ -321,7 +321,7 @@ def test_committed_catalog_keeps_bookable_car_and_motorbike_stations_in_clusters
     survey_active = stations[(stations["data_layer"] == "SURVEY_RAW") & (stations["status"] == "ACTIVE")]
     for _, station in survey_active.iterrows():
         port_kw = ports.loc[ports["station_id"] == station["station_id"], "max_power_kw"].sum()
-        assert station["station_power_kw"] == pytest.approx(port_kw)
+        assert station["station_power_kw"] == pytest.approx(min(port_kw, import_catalog.MAX_STATION_POWER_KW))
     assert (tariffs["source_ref"].str.len() <= 100).all()
 
 

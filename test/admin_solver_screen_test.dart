@@ -27,6 +27,7 @@ const _jobs = {
       'pending_events': 5,
       'retrying_events': 2,
       'dead_events': 3,
+      'dead_unscheduled': 2,
       'oldest_pending_at': '2026-12-10T18:01:00+07:00',
       'queue_depth': 7,
     },
@@ -40,6 +41,7 @@ const _jobs = {
       'pending_events': 0,
       'retrying_events': 0,
       'dead_events': 0,
+      'dead_unscheduled': 0,
       'oldest_pending_at': null,
       'queue_depth': 0,
     },
@@ -51,6 +53,7 @@ const _jobs = {
     'pending_events': 5,
     'retrying_events': 2,
     'dead_events': 3,
+    'dead_unscheduled': 2,
     'queue_depth': 7,
   },
   'count': 2,
@@ -209,7 +212,7 @@ void main() {
     // Hàng đợi theo cụm.
     expect(find.text('Hải Châu – Trung tâm'), findsWidgets);
     expect(find.text('Sơn Trà – Ven biển'), findsWidgets);
-    expect(find.text('18:01'), findsOneWidget);
+    expect(find.textContaining('10/12 18:01'), findsNWidgets(2));
 
     // Job: trạng thái, worker, lỗi, lease hết hạn.
     expect(find.text('#13'), findsOneWidget);
@@ -227,7 +230,7 @@ void main() {
     expect(find.text('412'), findsOneWidget);
     expect(find.text('3,4'), findsOneWidget);
     expect(find.text('v7'), findsWidgets);
-    expect(find.text('17:45'), findsOneWidget);
+    expect(find.text('10/12 17:45'), findsOneWidget);
     expect(find.text('OPTIMAL'), findsOneWidget);
     expect(find.text('120 ms'), findsOneWidget);
   });
@@ -238,12 +241,81 @@ void main() {
       await _open(tester, _fixture);
 
       expect(
-        find.textContaining('3 event hết lượt thử (DEAD) chưa được xếp lịch'),
+        find.textContaining(
+          '2 event hết lượt thử (DEAD) chưa có lượt tối ưu nào chạy sau đó',
+        ),
         findsOneWidget,
       );
-      expect(find.textContaining('Hải Châu – Trung tâm: 3'), findsOneWidget);
+      expect(find.textContaining('Hải Châu – Trung tâm: 2'), findsOneWidget);
+      expect(find.textContaining('1 event DEAD khác'), findsOneWidget);
+      expect(find.text('Đã xử lý'), findsOneWidget);
     },
   );
+
+  testWidgets('event DEAD đã có lịch từ lượt sau không báo chưa xếp lịch', (
+    tester,
+  ) async {
+    await _open(tester, (request) async {
+      if (request.url.path == '/api/v1/admin/jobs') {
+        final jobs = jsonDecode(jsonEncode(_jobs)) as Map<String, dynamic>;
+        (jobs['totals'] as Map)['dead_unscheduled'] = 0;
+        for (final row in jobs['queue'] as List) {
+          (row as Map)['dead_unscheduled'] = 0;
+        }
+        return _json(jobs);
+      }
+      return _fixture(request);
+    });
+
+    expect(find.textContaining('chưa có lượt tối ưu'), findsNothing);
+    expect(
+      find.textContaining('đã được lượt tối ưu chạy sau đó phản ánh'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('bấm Đã xử lý gửi POST ack rồi tải lại', (tester) async {
+    tester.view.physicalSize = const Size(1440, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final calls = <String>[];
+    var acknowledged = false;
+    final httpClient = MockClient((request) async {
+      calls.add('${request.method} ${request.url.path}');
+      if (request.method == 'POST') {
+        acknowledged = true;
+        return _json({
+          'acknowledged': 3,
+          'event_ids': [1, 2, 3],
+        });
+      }
+      if (request.url.path == '/api/v1/admin/jobs' && acknowledged) {
+        final jobs = jsonDecode(jsonEncode(_jobs)) as Map<String, dynamic>;
+        (jobs['totals'] as Map)
+          ..['dead_events'] = 0
+          ..['dead_unscheduled'] = 0;
+        return _json(jobs);
+      }
+      return _fixture(request);
+    });
+    addTearDown(httpClient.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AdminSolverScreen(
+          client: ApiClient(
+            client: httpClient,
+            baseUrl: 'http://localhost:8000',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Đã xử lý'));
+    await tester.pumpAndSettle();
+
+    expect(calls, contains('POST /api/v1/admin/events/dead/ack'));
+    expect(find.textContaining('(DEAD)'), findsNothing);
+  });
 
   testWidgets('run FALLBACK hiện lý do AI trả', (tester) async {
     await _open(tester, _fixture);
@@ -252,6 +324,41 @@ void main() {
       find.textContaining('bộ giải chính hết thời gian cho phép'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('event chờ hơn 1 giờ: cảnh báo kèm ngày giờ của event cũ nhất', (
+    tester,
+  ) async {
+    await _open(tester, _fixture);
+
+    final warning = find.byKey(const ValueKey('stale-events-warning'));
+    expect(warning, findsOneWidget);
+    expect(
+      find.descendant(
+        of: warning,
+        matching: find.textContaining('Hải Châu – Trung tâm (từ 10/12 18:01)'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('event vừa vào hàng đợi: chỉ hiện giờ, không cảnh báo', (
+    tester,
+  ) async {
+    final recent = DateTime.now().subtract(const Duration(minutes: 5));
+    await _open(tester, (request) async {
+      if (request.url.path == '/api/v1/admin/jobs') {
+        final jobs = jsonDecode(jsonEncode(_jobs)) as Map<String, dynamic>;
+        ((jobs['queue'] as List).first as Map)['oldest_pending_at'] = recent
+            .toUtc()
+            .toIso8601String();
+        return _json(jobs);
+      }
+      return _fixture(request);
+    });
+
+    expect(find.byKey(const ValueKey('stale-events-warning')), findsNothing);
+    expect(find.textContaining('10/12 18:01'), findsNothing);
   });
 
   testWidgets('không có event DEAD thì không có cảnh báo', (tester) async {
@@ -328,10 +435,7 @@ void main() {
       return _fixture(request);
     });
 
-    expect(
-      find.text('Cơ sở dữ liệu tạm thời không khả dụng (HTTP 503)'),
-      findsOneWidget,
-    );
+    expect(find.text('Cơ sở dữ liệu tạm thời không khả dụng'), findsOneWidget);
     expect(find.text('#13'), findsNothing);
 
     failing = false;

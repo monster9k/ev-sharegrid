@@ -7,9 +7,10 @@ dùng, nội dung luôn đọc lại từ bảng ``notification`` (``notif_id > 
 
 - nhiều worker uvicorn / nhiều máy: mỗi tiến trình nhận NOTIFY từ PostgreSQL, không fan-out
   trong bộ nhớ;
-- mất tín hiệu (listener đang kết nối lại) không mất thông báo: nhịp ``: ping`` mỗi
-  ``NOTIFICATION_STREAM_HEARTBEAT_SECONDS`` (15) cũng đọc lại bảng; client kết nối lại gửi
-  ``Last-Event-ID`` để nhận phần bị lỡ.
+- mất tín hiệu (listener đang kết nối lại) không mất thông báo: LISTEN lại xong thì đánh thức
+  mọi luồng để đọc lại bảng; client kết nối lại gửi ``Last-Event-ID`` để nhận phần bị lỡ;
+- nhịp ``: ping`` mỗi ``NOTIFICATION_STREAM_HEARTBEAT_SECONDS`` (15) không truy vấn DB; các luồng
+  được đánh thức cùng lúc trong một tiến trình đọc chung một truy vấn (V2-52).
 """
 
 from __future__ import annotations
@@ -20,8 +21,9 @@ import logging
 import os
 import select
 import threading
+import weakref
+from collections import defaultdict
 from collections.abc import AsyncIterator
-from datetime import datetime
 from typing import Any
 
 import psycopg2
@@ -38,6 +40,7 @@ CHANNEL = "evsg_notification"
 DEFAULT_HEARTBEAT_SECONDS = 15
 RETRY_MILLISECONDS = 3000
 BATCH_LIMIT = 100
+FETCH_WINDOW_SECONDS = 0.05
 
 
 class NotificationHub:
@@ -159,24 +162,75 @@ def _latest_id(user_id: int) -> int:
         connection.close()
 
 
-def _fetch_after(user_id: int, last_id: int) -> list[dict[str, Any]]:
+def _fetch_many(pairs: list[tuple[int, int]]) -> list[dict[str, Any]]:
     connection = db.connect()
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
                 """
-                SELECT notif_id, request_id, type, title, body, channel, created_at, read_at,
-                       payload_json AS payload
-                FROM notification
-                WHERE user_id = %s AND notif_id > %s
-                ORDER BY notif_id
-                LIMIT %s
+                SELECT w.user_id AS wake_user_id, w.last_id AS wake_last_id,
+                       n.notif_id, n.request_id, n.type, n.title, n.body, n.channel, n.created_at,
+                       n.read_at, n.payload_json AS payload
+                FROM unnest(%s::bigint[], %s::bigint[]) AS w(user_id, last_id)
+                CROSS JOIN LATERAL (
+                    SELECT * FROM notification
+                    WHERE user_id = w.user_id AND notif_id > w.last_id
+                    ORDER BY notif_id
+                    LIMIT %s
+                ) n
+                ORDER BY w.user_id, w.last_id, n.notif_id
                 """,
-                (user_id, last_id, BATCH_LIMIT),
+                ([user_id for user_id, _ in pairs], [last_id for _, last_id in pairs], BATCH_LIMIT),
             )
             return [dict(row) for row in cursor.fetchall()]
     finally:
         connection.close()
+
+
+class _BatchFetcher:
+    def __init__(self) -> None:
+        self._pending: dict[tuple[int, int], list[asyncio.Future]] = {}
+        self._task: asyncio.Task | None = None
+
+    async def fetch(self, user_id: int, last_id: int) -> list[dict[str, Any]]:
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        self._pending.setdefault((int(user_id), int(last_id)), []).append(future)
+        if self._task is None or self._task.done():
+            self._task = loop.create_task(self._drain())
+        return await future
+
+    async def _drain(self) -> None:
+        while self._pending:
+            await asyncio.sleep(FETCH_WINDOW_SECONDS)
+            batch, self._pending = self._pending, {}
+            try:
+                rows = await run_in_threadpool(_fetch_many, list(batch))
+            except Exception as exc:
+                for futures in batch.values():
+                    for future in futures:
+                        if not future.done():
+                            future.set_exception(exc)
+                continue
+            grouped: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+            for row in rows:
+                key = (int(row.pop("wake_user_id")), int(row.pop("wake_last_id")))
+                grouped[key].append(row)
+            for key, futures in batch.items():
+                for future in futures:
+                    if not future.done():
+                        future.set_result(list(grouped.get(key, ())))
+
+
+_FETCHERS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _BatchFetcher] = weakref.WeakKeyDictionary()
+
+
+def _fetcher() -> _BatchFetcher:
+    loop = asyncio.get_running_loop()
+    fetcher = _FETCHERS.get(loop)
+    if fetcher is None:
+        fetcher = _FETCHERS[loop] = _BatchFetcher()
+    return fetcher
 
 
 def format_event(row: dict[str, Any]) -> str:
@@ -203,17 +257,21 @@ async def event_stream(user_id: int, last_event_id: int | None, is_disconnected)
         await run_in_threadpool(HUB.wait_listening, 2.0)
         last_id = last_event_id if last_event_id is not None else await run_in_threadpool(_latest_id, user_id)
         interval = heartbeat_seconds()
+        fetch = True
         while not await is_disconnected():
-            wake.clear()
-            rows = await run_in_threadpool(_fetch_after, user_id, last_id)
-            for row in rows:
-                last_id = int(row["notif_id"])
-                yield format_event(row)
-            if len(rows) >= BATCH_LIMIT:
-                continue
+            if fetch:
+                wake.clear()
+                rows = await _fetcher().fetch(user_id, last_id)
+                for row in rows:
+                    last_id = int(row["notif_id"])
+                    yield format_event(row)
+                if len(rows) >= BATCH_LIMIT:
+                    continue
             try:
                 await asyncio.wait_for(wake.wait(), timeout=interval)
+                fetch = True
             except asyncio.TimeoutError:
+                fetch = False
                 yield ": ping\n\n"
     except Exception:  # noqa: BLE001 - DB lỗi: đóng luồng, client tự kết nối lại với Last-Event-ID
         logger.warning("Luồng SSE của user %s dừng vì lỗi", user_id, exc_info=True)

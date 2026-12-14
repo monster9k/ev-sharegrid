@@ -212,6 +212,15 @@ def fail_requests_at_station(cursor: Any, station_id: int, station_name: str | N
     "bị quản trị viên hủy duyệt"). Request CHARGING không đổi ở đây (ticket 11)."""
     cursor.execute(
         """
+        SELECT request_id FROM charging_request
+        WHERE station_id = %s AND status = ANY(%s)
+        ORDER BY request_id
+        FOR UPDATE
+        """,
+        (station_id, list(WITHDRAWN_REQUEST_STATUSES)),
+    )
+    cursor.execute(
+        """
         UPDATE charging_request SET status = 'FAILED'
         WHERE station_id = %s AND status = ANY(%s)
         RETURNING request_id, user_id

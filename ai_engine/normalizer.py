@@ -17,6 +17,10 @@ VN = timezone(timedelta(hours=7))
 TERMINAL = {RequestStatus.DONE, RequestStatus.CANCELLED, RequestStatus.NO_SHOW, RequestStatus.FAILED}
 
 
+def natural_id(value: str) -> tuple[int, int, str]:
+    return (0, int(value), "") if value.isdigit() else (1, 0, value)
+
+
 def iso_to_slot(value: str | datetime, t0_time: datetime,
                 rounding: Literal["floor", "ceil"] = "floor") -> int:
     """Đổi thời điểm thành chỉ số có dấu so với đầu horizon."""
@@ -116,6 +120,11 @@ class NormPort:
     min_power_kw: float
     max_power_kw: float
     status: PortStatus
+    port_code: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.port_code or self.port_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,15 +262,16 @@ def normalize(req: OptimizeRequest) -> NormProblem:
     groups: dict[tuple[str, ConnectorType], list[str]] = {}
     # Trạm + đầu nối có cổng MAINTENANCE/OFFLINE: cam kết của xe ở đó hạ thành phạt rất nặng.
     faulty: set[tuple[str, ConnectorType]] = set()
-    for station in req.stations:
+    for station in sorted(req.stations, key=lambda item: natural_id(item.station_id)):
         sid = station.station_id
+        station_ports = sorted(station.ports, key=lambda item: natural_id(item.port_id))
         opened = (t for start, stop in station.intervals()
                   for t in range(clipped(start, "ceil"), clipped(stop, "floor")))
         stations[sid] = NormStation(sid, station.station_power_kw, make_slots(opened),
-                                    tuple(p.port_id for p in station.ports))
-        for p in station.ports:
+                                    tuple(p.port_id for p in station_ports))
+        for p in station_ports:
             ports[p.port_id] = NormPort(p.port_id, sid, p.connector_type, p.control_type,
-                                        p.min_power_kw, p.max_power_kw, p.status)
+                                        p.min_power_kw, p.max_power_kw, p.status, p.port_code or "")
             if p.status == PortStatus.ACTIVE:
                 groups.setdefault((sid, p.connector_type), []).append(p.port_id)
             else:
@@ -270,7 +280,7 @@ def normalize(req: OptimizeRequest) -> NormProblem:
     maxima = {key: max(ports[i].max_power_kw for i in ids) for key, ids in candidates.items()}
     requests: dict[str, NormRequest] = {}
     skipped: dict[str, tuple[float, float]] = {}
-    for r in sorted(req.requests,key=lambda item:item.request_id):
+    for r in sorted(req.requests, key=lambda item: natural_id(item.request_id)):
         remaining = snap(max(0.0, r.energy_needed_kwh - r.energy_delivered_kwh))
         if not remaining or r.status in TERMINAL:
             skipped[r.request_id] = (0.0, 0.0)
@@ -321,8 +331,8 @@ def normalize(req: OptimizeRequest) -> NormProblem:
     if continuing:
         first_mutable = int(now != t0 or any(t == 0 for _, _, t in previous))
     else:
-        first_mutable = int(now != t0 or bool(previous) or any(r.status == RequestStatus.CHARGING
-                                                             for r in requests.values()))
+        first_mutable = int(now != t0 or any(t == 0 for _, _, t in previous)
+                            or any(r.status == RequestStatus.CHARGING for r in requests.values()))
     # Slot đang dở mà Backend không gửi dòng khóa nằm ngoài phần lịch được lập lại.
     # Nối lượt đang sạc vào slot có thể lập lịch đầu tiên, không tạo dòng cấp điện giả.
     prior_on_slot = {rid: (0 if first_mutable and (rid, pid, 0) not in previous else -1)

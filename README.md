@@ -11,7 +11,7 @@ Lĩnh vực dự thi là **b) Năng lượng xanh & Giao thông thông minh**. V
 | Flutter | Mọi màn USER, HOST, ADMIN đều gọi API; không còn file dữ liệu mẫu trong `lib/`. Màn dự báo của ADMIN đọc dự báo đã lưu, có nút huấn luyện lại, hiện MAE/RMSE và nhãn REAL/SIMULATED. Phần mô phỏng, ước tính và chưa làm được liệt kê ở mục [Tính năng thật và mô phỏng](#tính-năng-thật-và-mô-phỏng). |
 | Backend FastAPI | JWT và phân quyền USER/HOST/ADMIN. `POST /api/v1/requests` ghi request, `outbox_event` và job tối ưu của cụm trong cùng một transaction, rồi trả **202** `{request_id, job_id, status: "QUEUED", feasibility}`. App poll `GET /api/v1/jobs/{job_id}` tới khi job `COMPLETED`, sau đó đọc lịch ở `GET /api/v1/requests/{id}/schedule`. Gửi lại cùng `idempotency_key` và cùng nội dung trả lại đúng phản hồi đầu. Cùng khóa nhưng nội dung khác trả 422 `IDEMPOTENCY_KEY_REUSED`. Khung sạc vượt cửa sổ tối ưu 24 giờ trả 422. Lỗi nghiệp vụ mới có dạng `{"detail": {"code", "message", "details", "suggestions"}}`. CORS mặc định cho hai domain Firebase của dự án, localhost và 127.0.0.1. Dùng `CORS_ORIGINS` cho domain riêng và `CORS_ORIGIN_REGEX` cho mẫu origin bổ sung. |
 | Worker | Service `worker` (`python -m backend.worker`) dùng bảng `optimization_job` làm hàng đợi, không dùng Kafka. Worker nhận job bằng `FOR UPDATE SKIP LOCKED` với lease và fencing token, gọi AI Engine rồi commit lịch version mới. Event lỗi được thử lại theo backoff. Mỗi phút worker chạy bảo trì: simulator ghi kWh ước tính của phiên đang mở (`is_simulated`), rồi đóng request DONE, NO_SHOW hoặc hết hạn. Mỗi slot 15 phút worker xếp một job `PERIODIC` cho cụm còn request hoạt động. |
-| AI Engine FastAPI | Worker gửi snapshot cụm qua `/ai/optimize`, chạy trong pool tiến trình nạp sẵn OR-Tools. Đường mặc định (từ EV-N07, theo số đo): `MASTER_LP` cố định cổng theo LLF, chia trần cụm thành ngân sách từng trạm, giải các trạm song song (gộp thời gian 30 phút sau 2 giờ đầu). `LP_MPC` (cố định cổng rồi giải công suất bằng GLOP/SCIP) và `MILP_MPC` vẫn chạy được qua `/ai/benchmark`. LLF xét giá điện là nghiệm khởi đầu và đường dự phòng. Danh mục thuật toán: `MILP_MPC`, `LP_MPC`, `MASTER_LP`, `LLF`, `FCFS`, `EDF`, `EQUAL_SHARE`, `ASAP`. `solve_ms` là thời gian thực, `stage_ms` tách từng giai đoạn. Khi đặt lịch, backend gọi `/ai/feasibility` (chờ tối đa 3 giây, lỗi thì bỏ qua) để ước lượng phần xe mới nhận được từ công suất dư và 2–3 phương án khác; request CONFIRMED mang `committed_kwh` để solver ưu tiên giữ cam kết. Dự báo lượt check-in qua `/ai/forecast` và `/ai/forecast/train` (Hourly Mean, Random Forest, XGBoost; MAE/RMSE). [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) trả `MILP_MPC / OPTIMAL`, chi phí 5.500 đ, thiếu điện 0 kWh. |
+| AI Engine FastAPI | Worker gửi snapshot cụm qua `/ai/optimize`, chạy trong pool tiến trình nạp sẵn OR-Tools. Đường mặc định (từ EV-N07, theo số đo): `MASTER_LP` cố định cổng theo LLF, chia trần cụm thành ngân sách từng trạm, giải các trạm song song (gộp thời gian 30 phút sau 2 giờ đầu). `LP_MPC` (cố định cổng rồi giải công suất bằng GLOP/SCIP) và `MILP_MPC` vẫn chạy được qua `/ai/benchmark`. LLF xét giá điện là nghiệm khởi đầu và đường dự phòng. Danh mục thuật toán: `MILP_MPC`, `LP_MPC`, `MASTER_LP`, `LLF`, `FCFS`, `EDF`, `EQUAL_SHARE`, `ASAP`. `solve_ms` là thời gian thực, `stage_ms` tách từng giai đoạn. Khi đặt lịch, backend gọi `/ai/feasibility` (chờ tối đa 3 giây, lỗi thì bỏ qua) để ước lượng phần xe mới nhận được từ công suất dư và 2–3 phương án khác; request CONFIRMED mang `committed_kwh` để solver ưu tiên giữ cam kết. Dự báo lượt check-in qua `/ai/forecast` và `/ai/forecast/train` (Hourly Mean, Random Forest, XGBoost; MAE/RMSE). [Ca kiểm chuẩn Trang 20](ai_engine/samples/page20_input.json) qua `/ai/optimize` trả `MASTER_LP / FEASIBLE`, chi phí 5.500 đ, thiếu điện 0 kWh, đỉnh 3 kW, ba lần gọi cùng một lịch. `MILP_MPC` chỉ dùng trong Benchmark Lab và bài nhỏ: trên cụm thật 47–142 request nó không giải xong trong 10 s và rơi về LLF (số đo ở [tiến độ GĐ3/GĐ4](docs/tien_do/gd3_gd4.md)). |
 | PostgreSQL/PostGIS | [Schema](database/schema_19_tables.sql) gồm 20 bảng: 19 bảng gốc và `audit_log`. Runner migration tạo thêm bảng hạ tầng `schema_migrations`. Thông báo mới phát `pg_notify` để đẩy qua SSE `GET /api/v1/notifications/stream`. |
 | Admin Benchmark | `GET /api/v1/admin/benchmark` đọc bảng `benchmark_result`. `POST /api/v1/admin/benchmark/run` chạy kịch bản có `runnable = true` rồi lưu kết quả thật của AI kèm `code_version` và nhãn mô phỏng. Khi bảng còn rỗng, backend trả [báo cáo benchmark](ai_engine/benchmark_real.json) (mount chỉ đọc) với `source = benchmark_real.json`. |
 
@@ -38,7 +38,7 @@ Cột "Thật" nghĩa là màn hình đọc và ghi dữ liệu qua API vào Pos
 | HOST | Đăng ký và sửa trạm (chờ ADMIN duyệt), quản lý cổng, bảo trì cổng hoặc cả trạm kèm giờ dự kiến (tái tối ưu cụm), lịch tại trạm, báo cáo tháng và tải CSV | Đỉnh kW trong báo cáo lấy từ lịch, không phải số đo | Phí dịch vụ trong báo cáo (`null` cho tới khi chốt cách tính) |
 | ADMIN | Tạo/sửa cụm và trần công suất, duyệt/gỡ duyệt/từ chối/khóa/mở khóa trạm, sửa biểu giá (kiểm tra không hở, không chồng), giám sát `optimization_job` và `optimization_run`, audit log có lọc và phân trang, Benchmark Lab chạy kịch bản và lưu `benchmark_result` | Dữ liệu benchmark là kịch bản mô phỏng; màn Dự báo dùng `HOURLY_MEAN` gắn nhãn Thử nghiệm | Áp giá ngày lễ (`HOLIDAY` lưu được nhưng chưa dùng), 6 kịch bản seed chỉ có mô tả nên chưa chạy được, biểu đồ hàng đợi theo thời gian |
 
-Chưa có phép đo nào cho 10.000 người dùng đồng thời. Không có adapter OCPP, nên hệ thống không gửi lệnh tới trạm thật.
+Chưa có phép đo nào cho 10.000 người dùng đồng thời. Phần chịu tải 10.000 người dùng đã được bỏ khỏi phạm vi đợt hoàn thiện này (quyết định ngày 14/12/2026); con số 10.000 trong báo cáo thiết kế là yêu cầu chưa kiểm chứng. Không có adapter OCPP, nên hệ thống không gửi lệnh tới trạm thật.
 
 ## Deployment
 
@@ -50,11 +50,13 @@ Trên server mới, từ thư mục gốc repo:
 cp .env.example .env
 # Điền POSTGRES_PASSWORD, JWT_SECRET và AUTH_PASSWORD_HASHES_JSON theo .env.example.
 ./scripts/check-env.sh
-docker compose up -d --build
+CODE_VERSION=$(git rev-parse --short=12 HEAD) docker compose up -d --build
 docker compose ps -a
 ```
 
 Stack gồm `postgres`, `ai-engine`, `catalog-seed` (áp migration rồi nạp catalog, thoát mã 0), `backend`, `worker` và `web`. Nếu thiếu `worker`, đặt lịch vẫn nhận 202 nhưng job đứng ở `QUEUED`. Chạy nhiều bản worker bằng `docker compose up -d --scale worker=2`.
+
+Backend chạy qua `python -m backend.serve`: số tiến trình uvicorn bằng số nhân CPU dùng được (tối đa 8), đặt riêng bằng biến `BACKEND_PROCESSES` trong `.env`. Các tiến trình chia đều ngân sách kết nối `BACKEND_DB_POOL_TOTAL` (mặc định 64); PostgreSQL mở tối đa `POSTGRES_MAX_CONNECTIONS` (mặc định 200). Giới hạn thử đăng nhập chia theo số tiến trình nên tổng vẫn 20 lần/tài khoản/IP/phút. Khi hủy request đụng khóa với lượt ghi lịch, backend thử lại tối đa 3 lần; vẫn không được thì trả 503 `DATABASE_BUSY` kèm `Retry-After: 1`.
 
 File `ai_engine/benchmark_real.json` đã có trong Git và được backend mount chỉ đọc. Với server đã cấu hình, giữ `.env` hiện tại. Mở `http://localhost` và chạy trên cùng máy Ubuntu (đã cài `cloudflared`):
 
@@ -156,6 +158,24 @@ Tổng 16 kịch bản seed 42, TOU:
 - `MILP_MPC` vượt ngân sách 10 s ở 33/68 lượt cụm và phần lớn trả `FALLBACK`; `MASTER_LP` luôn trong ngân sách (cụm chậm nhất 8,1 s).
 - Thông lượng: 10.000 request (`LLF_THROUGHPUT_ONLY`) LLF giải trong 1.418 ms tổng hai cụm, 0 vượt trần. **Chưa có số đo nào chứng minh đạt 10.000 người dùng đồng thời.**
 
+### Benchmark sau đợt hoàn thiện (14/12/2026)
+
+Đo lại 22 kịch bản `data/benchmark/manifest.json` × TOU/FLAT, `code_version` 0ffd392 (cùng cây mã `develop` 58c4db8), seed 42, cùng máy i5-13420H. So với lượt đo trước đợt sửa (`docs/benchmark/benchmark_before.json`, 98b307d). Kết quả đầy đủ: [benchmark_final.json](docs/benchmark/benchmark_final.json), phân tích: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md). Dữ liệu **mô phỏng**.
+
+Tổng 22 kịch bản, TOU:
+
+| Thuật toán | Thiếu trước (kWh) | Thiếu sau (kWh) | Giá bình quân sau (đ/kWh) | Vượt trần |
+|---|---:|---:|---:|---:|
+| MASTER_LP (mặc định) | 23.213,6 | 20.809,4 | 2.818 | 0 |
+| LP_MPC | 31.197,1 | 20.108,2 | 2.877 | 0 |
+| MILP_MPC | 35.081,5 | 34.547,7 | 2.772 | 0 |
+| LLF | 36.069,2 | 36.069,2 | 2.750 | 0 |
+| FCFS | 43.031,4 | 43.031,4 | 3.157 | 0 |
+| ASAP (mốc, không điều phối) | 39.110,8 | 39.110,8 | 3.411 | 419 |
+
+- MASTER_LP giải trong 149 s tổng cho 34 lượt cụm, LP_MPC 240 s. Lượt này LP_MPC thiếu ít hơn 3,4 % nhưng chi phí cao hơn; ở lượt T15 thì MASTER_LP thiếu ít hơn. Đường mặc định giữ MASTER_LP.
+- MASTER_LP trả `FALLBACK` ở 5/34 lượt cụm, ở những cụm không vượt được nghiệm LLF; trước đợt sửa các cụm này vẫn mang nhãn FEASIBLE. MILP_MPC rơi về LLF ở 28/34 lượt cụm.
+
 ## Liên hệ chủ đề WEFE (Smart Campus 2026)
 
 Trong trụ cột **Năng lượng xanh và Giao thông thông minh**, lịch sạc là một phụ tải có thể điều phối dưới trần công suất cố định. Trên cùng 16 kịch bản mô phỏng (TOU):
@@ -203,17 +223,17 @@ Luồng ba vai trò có widget test qua toàn bộ app (router + màn hình, HTT
 | ADMIN sửa biểu giá, USER thấy giá mới | [admin_tariff_editor_test.dart](test/admin_tariff_editor_test.dart) |
 | HOST đăng ký trạm → ADMIN duyệt → USER thấy trạm trên bản đồ; gỡ duyệt; trạm thiếu tọa độ không duyệt được | [three_role_flow_test.dart](test/three_role_flow_test.dart) |
 
-### Kết quả chạy ngày 11/12/2026
+### Kết quả chạy ngày 14/12/2026
 
-Chạy trên Windows 11, Docker Desktop, nhánh `feature/tk-32-fe-tests-readme`.
+Chạy trên Windows 11, Docker Desktop, cây mã `develop` 58c4db8. Chi tiết ở [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md).
 
 | Thành phần | Lệnh | Kết quả |
 |---|---|---:|
-| Backend | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `backend-tests`) | 318 đạt, 1 lỗi |
-| AI Engine | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `ai-tests`) | 208 đạt |
-| Flutter | `flutter test` | 197 đạt |
+| Backend | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `backend-tests`) | 501 đạt |
+| AI Engine | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `ai-tests`) | 496 đạt |
+| Flutter | `flutter test` | 323 đạt |
 
-`test_verification_cases.py::test_solver_timeout` đặt ngân sách 1 ms nên phụ thuộc tốc độ máy. Test này đang đỏ và sẽ được sửa ở vòng sau. `dart format` không đổi file nào và `flutter analyze` báo `No issues found!`.
+9 case kiểm chứng (CLAUDE.md §9) đạt 9/9, kể cả `test_solver_timeout` (đỏ ở lần chạy 11/12/2026). `dart format` không đổi file nào và `flutter analyze` báo `No issues found!` (hook pre-commit).
 
 ### Lệnh trong README đã chạy thử (11/12/2026)
 
@@ -225,7 +245,7 @@ Chạy trên Windows 11, Docker Desktop, nhánh `feature/tk-32-fe-tests-readme`.
 | `docker compose up -d --scale worker=2` | Hai worker chạy |
 | `docker compose run --rm catalog-seed python -m backend.migrations` | "Schema đã cập nhật, không có migration mới." |
 | `docker compose run --rm --no-deps catalog-seed python scripts/import_catalog.py --tariffs-only` | Nạp 24 khung biểu giá |
-| `sh scripts/test.sh`, `.\scripts\test.ps1`, các lệnh Flutter ở trên | Xem bảng kết quả. Hai script test cho cùng số liệu và thoát mã 1 vì test đỏ đã biết. |
+| `sh scripts/test.sh`, `.\scripts\test.ps1`, các lệnh Flutter ở trên | Lúc 11/12 cả hai script thoát mã 1 vì một test đỏ; lần chạy 14/12 xem bảng kết quả ở trên (thoát mã 0). |
 | `flutter build web --release --dart-define=API_BASE_URL=…` | Build xong `build/web` |
 
 Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần cổng cố định 8000/8001/5432 đang bận, mới kiểm cú pháp PowerShell), service `web` (Nginx, cổng 80), `cloudflared`, `firebase deploy` (cần tài khoản Firebase), `python -m ai_engine.scripts.benchmark_real` (bảng benchmark giữ nguyên số đo cũ).

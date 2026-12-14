@@ -16,6 +16,7 @@ import time
 import httpx
 import pytest
 import uvicorn
+from fastapi import Request
 
 from backend import notification_stream
 from backend.auth import AuthUser, get_current_user
@@ -160,3 +161,68 @@ def test_reconnecting_with_last_event_id_replays_missed_notifications(server, db
     event = next_event(events, timeout=2)
     assert event["id"] == str(missed)
     assert json.loads(event["data"])["title"] == "Bị lỡ khi mất kết nối"
+
+
+def count_fetches(monkeypatch):
+    calls = []
+    original = notification_stream._fetch_many
+
+    def counted(pairs):
+        calls.append(list(pairs))
+        return original(pairs)
+
+    monkeypatch.setattr(notification_stream, "_fetch_many", counted)
+    return calls
+
+
+def next_ping(events, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, "no ping in time"
+        item = events.get(timeout=remaining)
+        if item[0] == "comment" and item[1].startswith(": ping"):
+            return
+
+
+def test_heartbeat_pings_without_reading_notifications(server, db_conn, monkeypatch):
+    calls = count_fetches(monkeypatch)
+    me = add_user(db_conn, "quiet@sharegrid.vn")
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(me, "USER", "quiet@sharegrid.vn", "Tôi")
+
+    events = open_stream(server)
+    next_ping(events, timeout=5)
+    after_first_ping = len(calls)
+    for _ in range(3):
+        next_ping(events, timeout=3)
+
+    assert 1 <= after_first_ping <= 2
+    assert len(calls) == after_first_ping
+
+
+def test_streams_woken_together_share_one_query(server, db_conn, monkeypatch):
+    users = [add_user(db_conn, f"batch{index}@sharegrid.vn") for index in range(5)]
+
+    def header_user(request: Request):
+        user_id = int(request.headers["X-Test-User"])
+        return AuthUser(user_id, "USER", f"{user_id}@sharegrid.vn", "Tôi")
+
+    app.dependency_overrides[get_current_user] = header_user
+    streams = [open_stream(server, {"X-Test-User": str(user_id)}) for user_id in users]
+    for events in streams:
+        next_ping(events, timeout=5)
+    calls = count_fetches(monkeypatch)
+
+    with db_conn.cursor() as cursor:
+        for user_id in users:
+            cursor.execute(
+                "INSERT INTO notification (user_id, type, title, body) "
+                "VALUES (%s, 'SCHEDULE_CHANGED', 'Lịch sạc đã đổi', 'Lịch sạc đã đổi [Mô phỏng]')",
+                (user_id,),
+            )
+    db_conn.commit()
+    for events in streams:
+        assert json.loads(next_event(events, timeout=3)["data"])["title"] == "Lịch sạc đã đổi"
+
+    assert sorted(user_id for pairs in calls for user_id, _ in pairs) == sorted(users)
+    assert len(calls) <= 2

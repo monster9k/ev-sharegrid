@@ -183,6 +183,7 @@ class Port(APIModel):
     """Thông số và trạng thái một cổng sạc."""
 
     port_id: Identifier = Field(description="Mã cổng duy nhất trong toàn cụm.")
+    port_code: str | None = Field(default=None, min_length=1, max_length=40, description="Mã cổng hiển thị cho người dùng (P1, P2…); thiếu thì lời giải thích dùng port_id.")
     connector_type: ConnectorInput = Field(description="Chuẩn đầu nối của cổng.")
     control_type: ControlType = Field(description="Kiểu điều khiển công suất.")
     min_power_kw: NonNegativeFloat = Field(description="Công suất nhỏ nhất khi bật, kW.")
@@ -353,9 +354,9 @@ class OptimizeRequest(APIModel):
     snapshot_time: LocalDatetime = Field(description="Thời điểm chụp trạng thái ISO-8601 +07:00; có thể nằm giữa slot.")
     slot_minutes: Literal[15] = Field(description="Độ dài slot cố định 15 phút, tương đương 0,25 giờ.")
     horizon_slots: PositiveInt = Field(description="Số slot trong khoảng lập lịch.")
-    previous_schedule: list[ScheduleItem] = Field(default_factory=list, description="Lịch MPC cũ. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot.")
+    previous_schedule: list[ScheduleItem] = Field(default_factory=list, description="Lịch MPC cũ: slot đã chạy, slot hiện tại (đóng băng) và lịch tương lai đã công bố. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot; lịch tương lai chỉ dùng để phạt thay đổi và được giữ nguyên khi lịch mới không tốt hơn theo thứ tự mục tiêu.")
     grid_limit_kw: NonNegativeFloat = Field(description="Giới hạn công suất cụm áp dụng cho mọi slot, kW.")
-    time_budget_ms: PositiveInt = Field(default=DEFAULT_TIME_BUDGET_MS, description="Ngân sách thời gian giải tối đa, mili giây.")
+    time_budget_ms: PositiveInt = Field(default=DEFAULT_TIME_BUDGET_MS, description="Ngân sách thời gian giải tối đa, mili giây. Không gửi thì dùng mặc định theo quy mô (DEFAULT_TIME_BUDGET_MS, hoặc LARGE_SCENARIO_TIME_BUDGET_MS từ SMALL_SCENARIO_REQUEST_LIMIT request); giá trị gửi lên được giữ nguyên.")
     stations: list[Station] = Field(description="Danh sách trạm và cổng thuộc cụm.")
     tariffs: list[Tariff] = Field(description="Các khoảng giá điện không chồng lấn; phủ thời gian cần tính phí.")
     requests: list[ChargingRequestIn] = Field(description="Các yêu cầu sạc trong snapshot, mã không trùng.")
@@ -363,19 +364,13 @@ class OptimizeRequest(APIModel):
     @model_validator(mode="before")
     @classmethod
     def apply_scale_time_budget(cls, value: Any) -> Any:
-        """Dùng mặc định 10 giây cho snapshot nhỏ và chặn ngân sách mặc định ở tải lớn."""
         if not isinstance(value, dict):
             return value
         payload = dict(value)
         requests = payload.get("requests")
         count = len(requests) if isinstance(requests, list) else 0
-        if count >= SMALL_SCENARIO_REQUEST_LIMIT:
-            if "time_budget_ms" not in payload:
-                payload["time_budget_ms"] = LARGE_SCENARIO_TIME_BUDGET_MS
-            else:
-                budget = payload["time_budget_ms"]
-                if isinstance(budget, int) and not isinstance(budget, bool):
-                    payload["time_budget_ms"] = min(budget, LARGE_SCENARIO_TIME_BUDGET_MS)
+        if count >= SMALL_SCENARIO_REQUEST_LIMIT and payload.get("time_budget_ms") is None:
+            payload["time_budget_ms"] = LARGE_SCENARIO_TIME_BUDGET_MS
         return payload
 
     @model_validator(mode="after")
@@ -415,6 +410,7 @@ class OptimizeResponse(APIModel):
     status: SolverStatus = Field(description="Trạng thái giải hoặc fallback.")
     algorithm: Algorithm | None = Field(description="Thuật toán thực tế tạo ra nghiệm; null nếu chưa có nghiệm.")
     fallback_reason: FallbackReason = Field(default=FallbackReason.NONE, description="Lý do fallback hoặc lỗi; NONE nếu có nghiệm từ thuật toán yêu cầu.")
+    time_budget_ms: PositiveInt | None = Field(default=None, description="Ngân sách thời gian thực dùng cho lượt giải, mili giây, sau khi áp mặc định theo quy mô.")
     solve_ms: NonNegativeFloat = Field(description="Tổng thời gian thực AI Engine xử lý lượt gọi này, mili giây (gồm cả thời gian chờ worker và LLF dự phòng; không gồm mạng giữa Backend và AI).")
     stage_ms: dict[str, NonNegativeFloat] = Field(default_factory=dict, description="Thời gian từng giai đoạn, mili giây: normalize, solve, build; llf_seed, model_build, milp_<tầng> bên trong MILP; worker, worker_timeout, fallback_llf ở tầng API.")
     kpi: KPI = Field(description="Các chỉ số đánh giá nghiệm.")

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../data/models.dart';
 import '../../theme.dart';
@@ -99,9 +100,8 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     }
   }
 
-  String _errorMessage(Object error) => error is ApiException
-      ? error.userMessage
-      : 'Không thể tải lịch từ máy chủ: $error';
+  String _errorMessage(Object error) =>
+      describeError(error, fallback: 'Không thể tải lịch từ máy chủ.');
 
   Map<String, dynamic> get _data {
     final root = _schedule ?? const <String, dynamic>{};
@@ -226,10 +226,22 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     (maxPower, slot) => _power(slot) > maxPower ? _power(slot) : maxPower,
   );
 
+  String _solverLine(String? algorithm, String? solverStatus) {
+    final solveMs = asNum(_data['solve_ms']);
+    final parts = [
+      if (algorithm != null && algorithm != '—') 'Thuật toán $algorithm',
+      if (solverStatusHint(solverStatus).isNotEmpty)
+        solverStatusHint(solverStatus),
+      if (solveMs != null) 'giải trong ${vnDec(solveMs / 1000, 1)} giây',
+    ];
+    return parts.isEmpty
+        ? 'Thông tin bộ giải chưa được trả về'
+        : parts.join(' · ');
+  }
+
   String _fmtNumber(Object? value, {int fractionDigits = 2}) {
     if (value == null) return '—';
-    if (value is num) return value.toStringAsFixed(fractionDigits);
-    return value.toString();
+    return vnNum(value, maxDigits: fractionDigits);
   }
 
   /// Trường điền sẵn cho form đặt lại (không có endpoint "sửa request":
@@ -305,6 +317,8 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     final canCancel =
         canConfirm || status == 'CONFIRMED' || status == 'PENDING';
     final actionDisabled = _loading || _working;
+    final fromSession = _data['figures_source'] == 'SESSION';
+    final released = _data['schedule_active'] == false && !fromSession;
     final algorithm = (_data['algorithm'] ?? summary['algorithm'])?.toString();
     final solverStatus = (_data['solver_status'] ?? summary['solver_status'])
         ?.toString();
@@ -373,7 +387,17 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
             text: 'Chưa có lịch sạc. Hãy gửi yêu cầu ở màn Đặt lịch.',
           )
         else if (!_loading && _error == null && _schedule != null) ...[
-          _SummaryCard(summary: summary),
+          if (_statusNotice(
+                status,
+                released: released,
+                fromSession: fromSession,
+              )
+              case final notice?)
+            _Notice(
+              key: const ValueKey('schedule-status-notice'),
+              text: notice,
+            ),
+          if (!released) _SummaryCard(summary: summary, actual: fromSession),
           AppCard(
             color: AppColors.sky200,
             borderColor: null,
@@ -386,28 +410,17 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Pill(
-                      status ?? '—',
+                      requestStatusLabel(status),
                       bg: status == 'CONFIRMED'
                           ? AppColors.success
                           : AppColors.warning,
                       fg: Colors.white,
                     ),
-                    if (solverStatus != null) solverStatusPill(solverStatus),
+                    if (solverStatus != null && !released)
+                      solverStatusPill(solverStatus),
                     if (version != null) Pill.neutral('Lịch v$version'),
                     MutedText(
-                      [
-                            if (algorithm != null && algorithm != '—')
-                              algorithm,
-                            if (_data['solve_ms'] != null)
-                              '${_fmtNumber(_data['solve_ms'])} ms',
-                          ].join(' · ').isEmpty
-                          ? 'Thông tin bộ giải chưa được trả về'
-                          : [
-                              if (algorithm != null && algorithm != '—')
-                                algorithm,
-                              if (_data['solve_ms'] != null)
-                                '${_fmtNumber(_data['solve_ms'])} ms',
-                            ].join(' · '),
+                      _solverLine(algorithm, solverStatus),
                       size: 12,
                       color: AppColors.skyInk,
                     ),
@@ -425,122 +438,142 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
                 BoldText('Yêu cầu #$id', size: 18, color: AppColors.skyInk),
                 const Gap(4),
                 MutedText(
-                  slots.isEmpty
-                      ? 'Máy chủ chưa phân bổ slot sạc cho yêu cầu này.'
+                  released
+                      ? 'Không còn lịch hiệu lực.'
+                      : slots.isEmpty
+                      ? 'Chưa có slot sạc nào được xếp cho yêu cầu này.'
                       : 'Cổng $firstPort · ${formatVietnamTime(firstStart!)}–${formatVietnamTime(lastStart!.add(const Duration(minutes: 15)))}',
                   color: AppColors.skyInk,
                 ),
               ],
             ),
           ),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = (constraints.maxWidth - 16) / 3;
-              final needed =
-                  (summary['energy_needed_kwh'] as num?)?.toDouble() ?? 0.0;
-              final shortfall =
-                  (summary['shortfall_kwh'] as num?)?.toDouble() ?? 0.0;
-              final fulfillmentPct =
-                  (summary['fulfillment_pct'] as num?)?.toDouble() ??
-                  (needed > 0
-                      ? ((needed - shortfall) / needed * 100).clamp(0.0, 100.0)
-                      : 100.0);
-              final expectedSoc = (summary['expected_soc'] as num?)?.toDouble();
+          if (!released)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = (constraints.maxWidth - 16) / 3;
+                final needed =
+                    (summary['energy_needed_kwh'] as num?)?.toDouble() ?? 0.0;
+                final shortfall =
+                    (summary['shortfall_kwh'] as num?)?.toDouble() ?? 0.0;
+                final fulfillmentPct =
+                    (summary['fulfillment_pct'] as num?)?.toDouble() ??
+                    (needed > 0
+                        ? ((needed - shortfall) / needed * 100).clamp(
+                            0.0,
+                            100.0,
+                          )
+                        : 100.0);
+                final expectedSoc =
+                    (summary[fromSession ? 'soc_end' : 'expected_soc'] as num?)
+                        ?.toDouble();
 
-              final estimatedCost =
-                  (summary['estimated_cost_vnd'] as num?)?.toDouble() ??
-                  slots.fold<double>(
-                    0.0,
-                    (sum, s) =>
-                        sum + ((s['slot_cost_vnd'] as num?)?.toDouble() ?? 0.0),
-                  );
+                final estimatedCost =
+                    (summary[fromSession
+                                ? 'actual_cost_vnd'
+                                : 'estimated_cost_vnd']
+                            as num?)
+                        ?.toDouble() ??
+                    slots.fold<double>(
+                      0.0,
+                      (sum, s) =>
+                          sum +
+                          ((s['slot_cost_vnd'] as num?)?.toDouble() ?? 0.0),
+                    );
 
-              return Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _Metric(
-                    label: 'Đáp ứng nhu cầu',
-                    value:
-                        '${fulfillmentPct.toStringAsFixed(fulfillmentPct % 1 == 0 ? 0 : 1)}%',
-                    note: expectedSoc != null
-                        ? 'SOC dự kiến: ${expectedSoc.toStringAsFixed(expectedSoc % 1 == 0 ? 0 : 1)}%'
-                        : 'theo kết quả API',
-                    width: width,
-                  ),
-                  _Metric(
-                    label: 'Điện thiếu',
-                    value: shortfall.toStringAsFixed(
-                      shortfall % 1 == 0 ? 0 : 2,
-                    ),
-                    note: 'kWh',
-                    width: width,
-                  ),
-                  _Metric(
-                    label: 'Chi phí điện',
-                    value: formatVnd(estimatedCost),
-                    note: 'ước tính',
-                    width: width,
-                  ),
-                ],
-              );
-            },
-          ),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Lịch theo slot 15 phút',
-                        style: AppFonts.display(size: 17),
-                      ),
+                    _Metric(
+                      label: 'Đáp ứng nhu cầu',
+                      value: '${vnNum(fulfillmentPct, maxDigits: 1)}%',
+                      note: expectedSoc != null
+                          ? '${fromSession ? 'Pin lúc rút' : 'Pin dự kiến'}: ${vnNum(expectedSoc, maxDigits: 1)}%'
+                          : 'theo kết quả máy chủ',
+                      width: width,
                     ),
-                    MutedText('${slots.length} slot', size: 12),
+                    _Metric(
+                      label: 'Điện thiếu',
+                      value: vnNum(shortfall),
+                      note: 'kWh',
+                      width: width,
+                    ),
+                    _Metric(
+                      label: 'Chi phí điện',
+                      value: formatVnd(estimatedCost),
+                      note: fromSession ? 'thực tế (Mô phỏng)' : 'ước tính',
+                      width: width,
+                    ),
                   ],
-                ),
-                const Gap(10),
-                if (slots.isEmpty)
-                  const MutedText('API chưa trả về slot sạc.', size: 13)
-                else ...[
-                  SlotScheduleChart(
-                    slots: _chartSlots,
-                    from: _chartStart,
-                    to: _chartEnd - _chartStart < 1.0
-                        ? _chartStart + 1.0
-                        : _chartEnd,
-                    maxKw: _maxPower,
-                    tariffBands: _tariffBands,
-                  ),
-                  const Gap(8),
-                  for (var index = 0; index < slots.length; index++)
-                    _SlotLine(
-                      start: _slotTime(slots[index]),
-                      powerKw: _power(slots[index]),
-                      port:
-                          (slots[index]['port_code'] ??
-                                  slots[index]['port_id'] ??
-                                  '—')
-                              .toString(),
-                      tariffTier: slots[index]['tariff_tier']?.toString(),
-                      unitPriceVnd: (slots[index]['unit_price_vnd'] as num?),
-                      slotCostVnd: (slots[index]['slot_cost_vnd'] as num?),
-                      last: index == slots.length - 1,
-                    ),
-                ],
-              ],
+                );
+              },
             ),
-          ),
-          ?_commitmentCard(status),
+          if (!released)
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          fromSession
+                              ? 'Slot đã sạc'
+                              : 'Lịch theo slot 15 phút',
+                          style: AppFonts.display(size: 17),
+                        ),
+                      ),
+                      MutedText('${slots.length} slot', size: 12),
+                    ],
+                  ),
+                  const Gap(10),
+                  if (slots.isEmpty)
+                    MutedText(
+                      status == 'PENDING'
+                          ? 'Yêu cầu đang chờ bộ xếp lịch.'
+                          : 'Chưa có slot sạc nào được xếp cho yêu cầu này.',
+                      size: 13,
+                    )
+                  else ...[
+                    SlotScheduleChart(
+                      slots: _chartSlots,
+                      from: _chartStart,
+                      to: _chartEnd - _chartStart < 1.0
+                          ? _chartStart + 1.0
+                          : _chartEnd,
+                      maxKw: _maxPower,
+                      tariffBands: _tariffBands,
+                    ),
+                    const Gap(8),
+                    for (var index = 0; index < slots.length; index++)
+                      _SlotLine(
+                        start: _slotTime(slots[index]),
+                        powerKw: _power(slots[index]),
+                        port:
+                            (slots[index]['port_code'] ??
+                                    slots[index]['port_id'] ??
+                                    '—')
+                                .toString(),
+                        tariffTier: slots[index]['tariff_tier']?.toString(),
+                        unitPriceVnd: (slots[index]['unit_price_vnd'] as num?),
+                        slotCostVnd: (slots[index]['slot_cost_vnd'] as num?),
+                        last: index == slots.length - 1,
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          if (!released && !fromSession) ?_commitmentCard(status),
           if (summary['feasibility'] is Map)
             FeasibilityCard(
               feasibility: Map<String, dynamic>.from(
                 summary['feasibility'] as Map,
               ),
             ),
-          if ((summary['explanation'] ?? _data['explanation']) is String)
+          if (!released &&
+              !fromSession &&
+              (summary['explanation'] ?? _data['explanation']) is String)
             AppCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -557,6 +590,26 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
         ],
       ],
     );
+  }
+
+  String? _statusNotice(
+    String? status, {
+    required bool released,
+    required bool fromSession,
+  }) {
+    if (fromSession) {
+      return 'Đã sạc xong: số liệu lấy từ phiên sạc thực tế (Mô phỏng), '
+          'không phải lịch dự kiến.';
+    }
+    if (!released) return null;
+    return switch (status) {
+      'CANCELLED' => 'Yêu cầu đã hủy: không còn lịch hiệu lực.',
+      'NO_SHOW' =>
+        'Xe không check-in đúng giờ nên lịch đã được nhả: không còn lịch hiệu lực.',
+      'FAILED' =>
+        'Yêu cầu không được xếp lịch trước giờ rời: không còn lịch hiệu lực.',
+      _ => 'Không còn lịch hiệu lực.',
+    };
   }
 
   /// Cam kết kWh (EV-N06): có sau khi xác nhận, gợi ý xác nhận khi lịch đang SCHEDULED.
@@ -637,9 +690,10 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
 /// tiết kiệm so với sạc ngay khi cắm (mốc tham chiếu) và điện đã cam kết.
 /// Dòng nào thiếu trường từ máy chủ thì ẩn; không đoán số.
 class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.summary});
+  const _SummaryCard({required this.summary, this.actual = false});
 
   final Map<String, dynamic> summary;
+  final bool actual;
 
   /// Dưới mức này coi như không tiết kiệm (tránh khoe vài trăm đồng).
   static const _smallSavingsVnd = 500;
@@ -657,11 +711,12 @@ class _SummaryCard extends StatelessWidget {
   );
 
   String? get _socLine {
-    final soc = _number('expected_soc');
+    final soc = _number(actual ? 'soc_end' : 'expected_soc');
     final departure = DateTime.tryParse(
       summary['departure_time']?.toString() ?? '',
     );
     final socText = soc == null ? null : '${vnDec(soc, soc % 1 == 0 ? 0 : 1)}%';
+    if (actual) return socText == null ? null : 'Pin lúc rút $socText';
     if (socText != null && departure != null) {
       return 'Pin dự kiến $socText lúc rời ${formatVietnamTime(departure)}';
     }
@@ -685,7 +740,7 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cost = _number('estimated_cost_vnd');
+    final cost = _number(actual ? 'actual_cost_vnd' : 'estimated_cost_vnd');
     final committed = _number('committed_kwh');
     final commitUntil = DateTime.tryParse(
       summary['commit_until']?.toString() ?? '',
@@ -693,7 +748,10 @@ class _SummaryCard extends StatelessWidget {
     final lines = <(IconData, String)>[
       if (_socLine case final line?) (Icons.battery_charging_full, line),
       if (cost != null)
-        (Icons.payments_outlined, 'Tổng tiền điện ${vnInt(cost)} đ'),
+        (
+          Icons.payments_outlined,
+          '${actual ? 'Tiền điện thực tế' : 'Tổng tiền điện'} ${vnInt(cost)} đ',
+        ),
       if (_savingsLine case final line?) (Icons.savings_outlined, line),
       if (committed != null)
         (
@@ -732,7 +790,12 @@ class _SummaryCard extends StatelessWidget {
 }
 
 class _Notice extends StatelessWidget {
-  const _Notice({required this.text, this.error = false, this.onRetry});
+  const _Notice({
+    super.key,
+    required this.text,
+    this.error = false,
+    this.onRetry,
+  });
 
   final String text;
   final bool error;
@@ -867,7 +930,7 @@ class _SlotLine extends StatelessWidget {
               const Gap(6),
               Expanded(
                 child: Text(
-                  '${formatVietnamTime(start)} · Cổng $port · ${powerKw.toStringAsFixed(1)} kW',
+                  '${formatVietnamTime(start)} · Cổng $port · ${vnDec(powerKw, 1)} kW',
                   style: AppFonts.body(size: 12),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -889,7 +952,7 @@ class _SlotLine extends StatelessWidget {
                 size: 11,
               ),
               const Spacer(),
-              MutedText('${energyKwh.toStringAsFixed(2)} kWh', size: 11),
+              MutedText('${vnDec(energyKwh, 2)} kWh', size: 11),
             ],
           ),
         ],
@@ -910,10 +973,7 @@ class FeasibilityCard extends StatelessWidget {
     'OTHER_STATION': 'Trạm khác cùng cụm',
   };
 
-  static String _kwh(Object? value) {
-    final number = (value as num?)?.toDouble() ?? 0;
-    return number.toStringAsFixed(number % 1 == 0 ? 0 : 2);
-  }
+  static String _kwh(Object? value) => vnNum(asNum(value) ?? 0);
 
   @override
   Widget build(BuildContext context) {

@@ -27,11 +27,13 @@ try:
     from backend.clock import SLOT, VN_TZ
     from backend.db import dict_cursor, transaction
     from backend.errors import api_error
+    from backend.port_order import port_code_order
 except ModuleNotFoundError:  # `python backend/main.py`
     from ai_contract import station_open_windows
     from clock import SLOT, VN_TZ
     from db import dict_cursor, transaction
     from errors import api_error
+    from port_order import port_code_order
 
 MIN_WINDOW = SLOT
 MAX_STATION_SUGGESTIONS = 3
@@ -262,7 +264,8 @@ def _station(cursor, station_id: int):
 
 def _ports(cursor, station_id: int):
     cursor.execute(
-        "SELECT port_code, connector_type, status FROM port WHERE station_id = %s ORDER BY port_code",
+        "SELECT port_code, connector_type, status FROM port WHERE station_id = %s "
+        f"ORDER BY {port_code_order()}, port_id",
         (station_id,),
     )
     return cursor.fetchall()

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -20,6 +21,7 @@ class ApiException implements Exception {
     this.message, {
     this.code,
     this.suggestions = const [],
+    this.details = const {},
   });
 
   final int statusCode;
@@ -34,15 +36,51 @@ class ApiException implements Exception {
   /// `detail.suggestions`; each item is a map with a `type`.
   final List<Map<String, dynamic>> suggestions;
 
-  String get userMessage => switch (statusCode) {
-    401 => 'Vui lòng đăng nhập lại. (HTTP 401)',
-    403 => 'Tài khoản không có quyền thực hiện thao tác này. (HTTP 403)',
-    _ => '$message (HTTP $statusCode)',
-  };
+  final Map<String, dynamic> details;
+
+  static final _vietnamese = RegExp(
+    '[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]',
+    caseSensitive: false,
+  );
+
+  String get userMessage {
+    if (code != null && _vietnamese.hasMatch(message)) return message;
+    return switch (statusCode) {
+      401 => 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      403 => 'Tài khoản không có quyền thực hiện thao tác này.',
+      404 => 'Không tìm thấy dữ liệu cần mở.',
+      408 || 504 => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
+      409 => 'Dữ liệu vừa thay đổi. Vui lòng tải lại rồi thử lại.',
+      413 => 'Dữ liệu gửi lên quá lớn.',
+      422 => 'Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại.',
+      429 => 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.',
+      >= 500 => 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau.',
+      _ when _vietnamese.hasMatch(message) => message,
+      _ => 'Yêu cầu chưa thực hiện được. Vui lòng thử lại.',
+    };
+  }
 
   @override
   String toString() => 'HTTP $statusCode: $message';
 }
+
+String describeError(
+  Object error, {
+  String fallback = 'Không thể kết nối máy chủ. Vui lòng thử lại.',
+}) => switch (error) {
+  ApiException() => error.userMessage,
+  ProfileLoadException(:final cause) => describeError(
+    cause,
+    fallback: fallback,
+  ),
+  TimeoutException() => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
+  FormatException(:final message)
+      when ApiException._vietnamese.hasMatch(message) =>
+    message,
+  StateError(:final message) when ApiException._vietnamese.hasMatch(message) =>
+    message,
+  _ => fallback,
+};
 
 /// The credentials were accepted, but the account could not be loaded.
 class ProfileLoadException implements Exception {
@@ -57,6 +95,8 @@ class ApiClient extends ChangeNotifier {
       _baseUrl = (baseUrl ?? apiBase).replaceFirst(RegExp(r'/+$'), '');
 
   static const _tokenKey = 'access_token';
+  static const _introKey = 'intro_seen';
+  bool introSeen = false;
   final http.Client _client;
   final String _baseUrl;
   String? _accessToken;
@@ -142,9 +182,17 @@ class ApiClient extends ChangeNotifier {
     }
   }
 
+  Future<void> markIntroSeen() async {
+    if (introSeen) return;
+    introSeen = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_introKey, true);
+  }
+
   Future<void> restoreSession() async {
     final version = _sessionVersion;
     final prefs = await SharedPreferences.getInstance();
+    introSeen = prefs.getBool(_introKey) ?? introSeen;
     if (version != _sessionVersion) return;
     final token = prefs.getString(_tokenKey);
     if (token == null) return;
@@ -341,6 +389,11 @@ class ApiClient extends ChangeNotifier {
   /// Latest operational optimization runs and their summary (ADMIN).
   Future<Map<String, dynamic>> getAdminRuns({int limit = 50}) =>
       _getMonitoring('/api/v1/admin/runs?limit=$limit', 'runs');
+
+  Future<Map<String, dynamic>> acknowledgeDeadEvents({int? clusterId}) =>
+      _writeJson('POST', '/api/v1/admin/events/dead/ack', {
+        'cluster_id': ?clusterId,
+      });
 
   Future<Map<String, dynamic>> _getMonitoring(String path, String key) async {
     final result = await getJson(path).timeout(const Duration(seconds: 10));
@@ -611,10 +664,20 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> changePassword({
     required String currentPassword,
     required String newPassword,
-  }) => postJson(
-    '/api/v1/auth/change-password',
-    body: {'current_password': currentPassword, 'new_password': newPassword},
-  );
+  }) async {
+    final version = _sessionVersion;
+    final result = await postJson(
+      '/api/v1/auth/change-password',
+      body: {'current_password': currentPassword, 'new_password': newPassword},
+    );
+    final token = result['access_token'];
+    if (version == _sessionVersion && token is String && token.isNotEmpty) {
+      _accessToken = token;
+      final prefs = await SharedPreferences.getInstance();
+      if (version == _sessionVersion) await prefs.setString(_tokenKey, token);
+    }
+    return result;
+  }
 
   Future<List<Map<String, dynamic>>> getTariffs({int? clusterId}) => _getRows(
     clusterId == null
@@ -800,6 +863,7 @@ class ApiClient extends ChangeNotifier {
       var detail = text.trim();
       String? code;
       var suggestions = const <Map<String, dynamic>>[];
+      var details = const <String, dynamic>{};
       try {
         final decoded = jsonDecode(text);
         if (decoded is Map && decoded['detail'] != null) {
@@ -812,6 +876,9 @@ class ApiClient extends ChangeNotifier {
           };
           if (value is Map) {
             code = value['code']?.toString();
+            if (value['details'] case final Map raw) {
+              details = Map<String, dynamic>.from(raw);
+            }
             final raw = value['suggestions'];
             if (raw is List) {
               suggestions = raw
@@ -829,6 +896,7 @@ class ApiClient extends ChangeNotifier {
         detail.isEmpty ? 'Yêu cầu API thất bại.' : detail,
         code: code,
         suggestions: suggestions,
+        details: details,
       );
     }
     if (text.trim().isEmpty) return <String, dynamic>{};

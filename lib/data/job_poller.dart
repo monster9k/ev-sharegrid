@@ -81,8 +81,7 @@ class JobPoller {
     _timer = Timer(delay, _poll);
   }
 
-  static String _message(ApiException error) =>
-      error.code != null ? error.message : error.userMessage;
+  static String _message(ApiException error) => error.userMessage;
 
   Future<void> _poll() async {
     try {

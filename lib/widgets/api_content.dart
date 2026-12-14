@@ -11,24 +11,17 @@ class ApiErrorCard extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => AppCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        MutedText(
-          error is ApiException
-              ? (error as ApiException).userMessage
-              : 'Không thể tải dữ liệu từ máy chủ.',
-        ),
-        if (error is ApiException && (error as ApiException).statusCode == 401)
-          TextButton(
-            onPressed: () => context.go('/login'),
-            child: const Text('Đăng nhập'),
-          )
-        else if (onRetry != null)
-          TextButton(onPressed: onRetry, child: const Text('Thử lại')),
-      ],
-    ),
+  Widget build(BuildContext context) => ErrorBanner(
+    describeError(error, fallback: 'Không thể tải dữ liệu từ máy chủ.'),
+    actions: [
+      if (error is ApiException && (error as ApiException).statusCode == 401)
+        TextButton(
+          onPressed: () => context.go('/login'),
+          child: const Text('Đăng nhập'),
+        )
+      else if (onRetry != null)
+        TextButton(onPressed: onRetry, child: const Text('Thử lại')),
+    ],
   );
 }
 

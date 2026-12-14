@@ -87,7 +87,7 @@ class _GarageScreenState extends State<GarageScreen> {
       await _loadVehicles();
     } catch (err) {
       if (!mounted) return;
-      final msg = err is ApiException ? err.userMessage : err.toString();
+      final msg = describeError(err);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Không thể đặt mặc định: $msg')));
@@ -132,7 +132,7 @@ class _GarageScreenState extends State<GarageScreen> {
       await _loadVehicles();
     } catch (err) {
       if (!mounted) return;
-      final msg = err is ApiException ? err.userMessage : err.toString();
+      final msg = describeError(err);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Lỗi khi xóa xe: $msg')));
@@ -145,7 +145,7 @@ class _GarageScreenState extends State<GarageScreen> {
       builder: (ctx) => _VehicleFormDialog(
         editingVehicle: editingVehicle,
         models: _models,
-        onSave: (modelId, plate, nickname, isDefault) async {
+        onSave: (modelId, plate, nickname, socTarget, isDefault) async {
           if (editingVehicle != null) {
             final id = (editingVehicle['vehicle_id'] as num).toInt();
             await _api.updateVehicle(
@@ -153,6 +153,7 @@ class _GarageScreenState extends State<GarageScreen> {
               modelId: modelId,
               licensePlate: plate,
               nickname: nickname,
+              defaultSocTarget: socTarget,
               isDefault: isDefault,
             );
           } else {
@@ -160,6 +161,7 @@ class _GarageScreenState extends State<GarageScreen> {
               modelId: modelId,
               licensePlate: plate,
               nickname: nickname,
+              defaultSocTarget: socTarget,
               isDefault: isDefault,
             );
           }
@@ -270,7 +272,8 @@ class _GarageScreenState extends State<GarageScreen> {
                     ),
                     const Gap(4),
                     MutedText(
-                      '${vehicle['connector_type'] ?? 'CCS2'} · ${vehicle['battery_kwh'] ?? '—'} kWh · Tối đa ${vehicle['max_kw'] ?? '—'} kW',
+                      '${vehicle['connector_type'] ?? 'CCS2'} · Pin ${vnNum(vehicle['battery_kwh'])} kWh · Tối đa ${vnNum(vehicle['max_kw'])} kW'
+                      '${vehicle['default_soc_target'] != null ? ' · Sạc tới ${vnNum(vehicle['default_soc_target'])}%' : ''}',
                       size: 12,
                     ),
                     const Gap(12),
@@ -300,7 +303,7 @@ class _GarageScreenState extends State<GarageScreen> {
                         AppButton(
                           label: 'Xóa',
                           expand: false,
-                          kind: AppButtonKind.danger,
+                          kind: AppButtonKind.dangerText,
                           radius: 999,
                           fontSize: 12,
                           onPressed: () => _confirmDelete(vehicle),
@@ -315,9 +318,6 @@ class _GarageScreenState extends State<GarageScreen> {
         FutureBuilder<List<Map<String, dynamic>>>(
           future: _modelsFuture,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const LinearProgressIndicator();
-            }
             if (snapshot.hasError) {
               return ApiErrorCard(
                 error: snapshot.error!,
@@ -325,26 +325,7 @@ class _GarageScreenState extends State<GarageScreen> {
                     setState(() => _modelsFuture = _api.getVehicleModels()),
               );
             }
-            final models = snapshot.data ?? const [];
-            return AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  BoldText('Danh mục mẫu xe · ${models.length} mẫu'),
-                  if (models.isEmpty) const MutedText('Chưa có mẫu xe.'),
-                  for (final model in models)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: BoldText(
-                        '${model['brand']} ${model['model_name']}',
-                      ),
-                      subtitle: MutedText(
-                        '${model['connector_type']} · ${model['battery_kwh']} kWh · ${model['max_kw']} kW',
-                      ),
-                    ),
-                ],
-              ),
-            );
+            return const SizedBox.shrink();
           },
         ),
       ],
@@ -365,6 +346,7 @@ class _VehicleFormDialog extends StatefulWidget {
     int modelId,
     String plate,
     String? nickname,
+    double socTarget,
     bool isDefault,
   )
   onSave;
@@ -379,6 +361,7 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
   late TextEditingController _plateCtrl;
   late TextEditingController _nickCtrl;
   late bool _isDefault;
+  late double _socTarget;
   bool _saving = false;
   String? _errorMessage;
 
@@ -406,6 +389,10 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
     );
     _nickCtrl = TextEditingController(text: v?['nickname']?.toString() ?? '');
     _isDefault = v?['is_default'] == true;
+    _socTarget = (asNum(v?['default_soc_target']) ?? 80)
+        .toDouble()
+        .clamp(10, 100)
+        .toDouble();
   }
 
   @override
@@ -431,15 +418,14 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
         normalizePlate(_plateCtrl.text, _vehicleType) ??
             _plateCtrl.text.trim().toUpperCase(),
         _nickCtrl.text.trim().isEmpty ? null : _nickCtrl.text.trim(),
+        _socTarget,
         _isDefault,
       );
       if (mounted) Navigator.pop(context);
     } catch (err) {
       if (mounted) {
         setState(() {
-          _errorMessage = err is ApiException
-              ? err.userMessage
-              : err.toString();
+          _errorMessage = describeError(err);
           _saving = false;
         });
       }
@@ -505,6 +491,12 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
                   errorMaxLines: 3,
                 ),
                 textCapitalization: TextCapitalization.characters,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                onChanged: (_) {
+                  if (_errorMessage != null) {
+                    setState(() => _errorMessage = null);
+                  }
+                },
                 validator: (val) => plateError(val ?? '', _vehicleType),
               ),
               const Gap(12),
@@ -517,6 +509,23 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
                 ),
               ),
               const Gap(12),
+              Text(
+                'Mức pin mục tiêu mặc định: ${vnNum(_socTarget)}%',
+                style: AppFonts.body(size: 13, weight: FontWeight.w600),
+              ),
+              Slider(
+                key: const Key('vehicle-default-soc'),
+                value: _socTarget,
+                min: 10,
+                max: 100,
+                divisions: 18,
+                label: '${vnNum(_socTarget)}%',
+                semanticFormatterCallback: (value) =>
+                    'Mức pin mục tiêu ${vnNum(value)} phần trăm',
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _socTarget = value),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Đặt làm xe mặc định'),

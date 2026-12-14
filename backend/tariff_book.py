@@ -212,6 +212,15 @@ def price_at(cursor: Any, cluster_id: int, instant: datetime, *, tz: tzinfo = VN
     return timeline(cursor, cluster_id, instant, instant + timedelta(minutes=1), tz=tz)[0]
 
 
+DAY_TYPE_LABELS = {
+    "MON_SAT": "Thứ 2 – Thứ 7",
+    "SUNDAY": "Chủ nhật",
+    "HOLIDAY": "Ngày lễ",
+    "WEEKDAY": "Ngày thường",
+    "WEEKEND": "Cuối tuần",
+}
+
+
 def validate(rows: Iterable[Mapping[str, Any]]) -> list[str]:
     """Lỗi của một bộ biểu giá cho mọi loại ngày: phủ kín 24 giờ, không chồng, không hở."""
     errors: list[str] = []
@@ -233,22 +242,22 @@ def validate(rows: Iterable[Mapping[str, Any]]) -> list[str]:
             errors.append(f"Dòng {index + 1}: giờ phải có dạng HH:MM")
             continue
         if end_min <= start_min:
-            errors.append(f"{day_type}: giờ kết thúc phải sau giờ bắt đầu ({row['start_time']})")
+            errors.append(f"{DAY_TYPE_LABELS[day_type]}: giờ kết thúc phải sau giờ bắt đầu ({row['start_time']})")
             continue
         grouped.setdefault(day_type, []).append((start_min, end_min))
 
     present = set(grouped)
     if not ({"MON_SAT", "SUNDAY"} <= present or {"WEEKDAY", "WEEKEND"} <= present):
-        errors.append("Biểu giá phải có đủ MON_SAT và SUNDAY (hoặc WEEKDAY và WEEKEND)")
+        errors.append("Biểu giá phải có đủ Thứ 2 – Thứ 7 và Chủ nhật (hoặc Ngày thường và Cuối tuần)")
     for day_type in DAY_TYPES:
         cursor_min = 0
         for start_min, end_min in sorted(grouped.get(day_type, [])):
             if start_min != cursor_min:
                 issue = "chồng" if start_min < cursor_min else "hở"
-                errors.append(f"{day_type}: biểu giá bị {issue} tại {_format_clock(cursor_min)}")
+                errors.append(f"{DAY_TYPE_LABELS[day_type]}: biểu giá bị {issue} tại {_format_clock(cursor_min)}")
             cursor_min = max(cursor_min, end_min)
         if day_type in grouped and cursor_min != MINUTES_PER_DAY:
-            errors.append(f"{day_type}: biểu giá phải phủ tới 24:00")
+            errors.append(f"{DAY_TYPE_LABELS[day_type]}: biểu giá phải phủ tới 24:00")
     return errors
 
 

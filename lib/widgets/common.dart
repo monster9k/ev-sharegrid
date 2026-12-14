@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 
 /// Nút chính / viền / chữ dùng chung toàn app.
-enum AppButtonKind { primary, outline, soft, ghost, danger }
+enum AppButtonKind { primary, outline, soft, ghost, danger, dangerText }
 
 class AppButton extends StatelessWidget {
   const AppButton({
@@ -17,6 +17,7 @@ class AppButton extends StatelessWidget {
     this.expand = true,
     this.radius = 14,
     this.fontSize = 16,
+    this.maxLines = 1,
   });
 
   final String label;
@@ -28,6 +29,7 @@ class AppButton extends StatelessWidget {
   final bool expand;
   final double radius;
   final double fontSize;
+  final int maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +47,7 @@ class AppButton extends StatelessWidget {
         AppColors.red,
         const BorderSide(color: AppColors.red, width: 1.5),
       ),
+      AppButtonKind.dangerText => (Colors.transparent, AppColors.red, null),
     };
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -54,6 +57,8 @@ class AppButton extends StatelessWidget {
         Flexible(
           child: Text(
             label,
+            maxLines: maxLines,
+            textAlign: maxLines > 1 ? TextAlign.center : null,
             overflow: TextOverflow.ellipsis,
             style: AppFonts.body(
               size: fontSize,
@@ -68,7 +73,7 @@ class AppButton extends StatelessWidget {
         ],
       ],
     );
-    return SizedBox(
+    final button = SizedBox(
       height: height,
       width: expand ? double.infinity : null,
       child: Material(
@@ -86,6 +91,11 @@ class AppButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      child: onPressed == null ? Opacity(opacity: .55, child: button) : button,
     );
   }
 }
@@ -284,6 +294,55 @@ class LinkText extends StatelessWidget {
       ),
     );
   }
+}
+
+class ErrorBanner extends StatelessWidget {
+  const ErrorBanner(this.message, {super.key, this.actions = const []});
+  final String message;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    container: true,
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: AppColors.redBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.red.withValues(alpha: .35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(Icons.error_outline, size: 18, color: AppColors.red),
+          ),
+          const Gap(8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  message,
+                  style: AppFonts.body(
+                    size: 13,
+                    weight: FontWeight.w600,
+                    color: const Color(0xFF8A1218),
+                    height: 1.4,
+                  ),
+                ),
+                if (actions.isNotEmpty)
+                  Wrap(spacing: 4, runSpacing: 0, children: actions),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Chữ phụ màu xám.
@@ -545,6 +604,7 @@ class CircleIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       button: true,
       label: tooltip,
       child: Material(
@@ -895,6 +955,50 @@ class SimpleTable extends StatelessWidget {
       ],
     );
   }
+}
+
+class WideTable extends StatefulWidget {
+  const WideTable({super.key, required this.width, required this.child});
+
+  final double width;
+  final Widget child;
+
+  @override
+  State<WideTable> createState() => _WideTableState();
+}
+
+class _WideTableState extends State<WideTable> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth >= widget.width) return widget.child;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const MutedText('Kéo ngang để xem đủ các cột →', size: 12),
+          const Gap(6),
+          Scrollbar(
+            controller: _scroll,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: _scroll,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SizedBox(width: widget.width, child: widget.child),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// Ô chữ bảng.

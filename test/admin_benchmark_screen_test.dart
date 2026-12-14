@@ -268,7 +268,7 @@ void main() {
     await _open(tester, (_) async => _json({'detail': 'not found'}, 404));
     await tester.pumpAndSettle();
     expect(
-      find.text('Máy chủ không cung cấp dữ liệu benchmark (HTTP 404).'),
+      find.text('Máy chủ không cung cấp dữ liệu benchmark.'),
       findsOneWidget,
     );
     expect(find.byType(SimpleTable), findsNothing);
@@ -340,7 +340,7 @@ void main() {
       expect(posts, [
         {
           'scenario_id': 'demo',
-          'algorithms': ['MILP_MPC', 'LLF'],
+          'algorithms': ['MASTER_LP', 'LLF'],
           'repeats': 1,
         },
       ]);
@@ -433,14 +433,40 @@ void main() {
 
     expect(posts, hasLength(1));
     expect(posts.single['scenario_id'], 'page20');
-    expect(posts.single['algorithms'], ['MILP_MPC', 'EDF']);
+    expect(posts.single['algorithms'], ['MASTER_LP', 'EDF']);
     expect(posts.single['repeats'], 1);
     expect((posts.single['snapshot'] as Map)['input_version'], 'page20-v1');
     expect(
-      find.text('AI Engine không chạy được thuật toán nào đã chọn. (HTTP 409)'),
+      find.text('AI Engine không chạy được thuật toán nào đã chọn.'),
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'defaults to the dispatch path and states the MILP_MPC limits when picked',
+    (tester) async {
+      await _open(
+        tester,
+        (_) async =>
+            _json({'source': 'benchmark_result', 'count': 0, 'results': []}),
+        other: (request) async =>
+            _json({'count': _scenarios.length, 'data': _scenarios}),
+      );
+      await tester.pumpAndSettle();
+
+      FilterChipX chip(String name) => tester.widget<FilterChipX>(
+        find.ancestor(of: find.text(name), matching: find.byType(FilterChipX)),
+      );
+      expect(chip('MASTER_LP').selected, isTrue);
+      expect(chip('LLF').selected, isTrue);
+      expect(chip('MILP_MPC').selected, isFalse);
+      expect(find.text(milpMpcLimitNote), findsNothing);
+
+      await tester.tap(find.text('MILP_MPC'));
+      await tester.pumpAndSettle();
+      expect(find.text(milpMpcLimitNote), findsOneWidget);
+    },
+  );
 
   testWidgets('shows only the algorithms the AI Engine reports', (
     tester,
@@ -525,11 +551,11 @@ void main() {
     expect(
       [for (final post in posts) post['algorithms']],
       [
-        ['MILP_MPC'],
+        ['MASTER_LP'],
         ['LLF'],
       ],
     );
-    expect(find.textContaining('MILP_MPC · FEASIBLE'), findsOneWidget);
+    expect(find.textContaining('MASTER_LP · FEASIBLE'), findsOneWidget);
     expect(find.textContaining('LLF · FEASIBLE'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

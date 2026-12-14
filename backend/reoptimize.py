@@ -37,7 +37,7 @@ from pydantic import ValidationError
 from ai_engine.schemas import OptimizeResponse
 from backend import ai_contract
 from backend.ai_contract import AIUpstreamError
-from backend.db import transaction
+from backend.db import retry_lock_conflicts, transaction
 from backend.jobs import JobLease, holds_lease, input_seq
 from backend.clock import VN_TZ
 
@@ -325,7 +325,7 @@ def _classify(exc: Exception, stage: str) -> _Abort:
         code = "AI_UNAVAILABLE" if stage == "solve" and exc.status_code == 503 else (
             "AI_REJECTED" if stage == "solve" else "AI_RESULT_INVALID"
         )
-        return _Abort(code, f"AI Engine không trả được lịch dùng được ({exc.detail}).", exc)
+        return _Abort(code, f"Bộ lập lịch AI chưa trả được lịch dùng được: {exc.detail}.", exc)
     if isinstance(exc, (ValueError, ValidationError)):
         if stage == "snapshot":
             return _Abort(
@@ -395,10 +395,13 @@ def reoptimize_cluster(
             stage = "solve"
             result = solver(snapshot)
             stage = "commit"
-            verdict, run_id = _commit_attempt(
-                cluster_id=cluster_id, job=job, version=version, snapshot=snapshot, result=result,
-                trigger_type=trigger_type, new_request_ids=new_request_ids,
-                trigger_event_ids=event_ids, seq=seq, lease=lease,
+            verdict, run_id = retry_lock_conflicts(
+                lambda: _commit_attempt(
+                    cluster_id=cluster_id, job=job, version=version, snapshot=snapshot, result=result,
+                    trigger_type=trigger_type, new_request_ids=new_request_ids,
+                    trigger_event_ids=event_ids, seq=seq, lease=lease,
+                ),
+                label=f"Ghi lịch cụm {cluster_id}",
             )
         except _LeaseLost:
             return outcome("FAILED", attempt, **_LEASE_LOST)

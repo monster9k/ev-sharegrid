@@ -88,9 +88,9 @@ class BenchmarkRunBody(BaseModel):
     @model_validator(mode="after")
     def _consistent(self):
         if len(set(self.algorithms)) != len(self.algorithms):
-            raise ValueError("algorithms không được trùng")
+            raise ValueError("Danh sách thuật toán không được trùng")
         if isinstance(self.scenario_id, int) and self.snapshot is not None:
-            raise ValueError("kịch bản trong DB đã có dữ liệu; không gửi kèm snapshot")
+            raise ValueError("Kịch bản đã lưu sẵn dữ liệu; không gửi kèm snapshot")
         return self
 
 

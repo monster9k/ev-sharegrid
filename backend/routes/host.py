@@ -9,10 +9,11 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from backend import audit, host_report, tariff_book
+from backend import audit, host_report, schedule_scope, tariff_book
 from backend.clock import SLOT, vn_iso
 from backend.errors import api_error
 from backend.jobs import enqueue_optimization, queued_fields
+from backend.port_order import port_code_order
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor, transaction
 from backend.station_lifecycle import MAX_STATION_POWER_KW, StationEdit, edit_station, set_station_status
@@ -47,15 +48,15 @@ class HostStationCreate(BaseModel):
     def validate_nonblank_text(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("value must not be blank")
+            raise ValueError("không được để trống")
         return value
 
     @model_validator(mode="after")
     def validate_station_hours_and_location(self):
         if (self.lat is None) != (self.lng is None):
-            raise ValueError("lat and lng must be supplied together")
+            raise ValueError("Vĩ độ và kinh độ phải nhập cùng nhau")
         if not self.is_24h and self.open_time == self.close_time:
-            raise ValueError("non-24h station open_time and close_time must differ")
+            raise ValueError("Trạm không mở 24h thì giờ mở và giờ đóng cửa phải khác nhau")
         return self
 
 
@@ -71,15 +72,15 @@ class HostPortCreate(BaseModel):
     def validate_port_code(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("port_code must not be blank")
+            raise ValueError("không được để trống")
         return value
 
     @model_validator(mode="after")
     def validate_power(self):
         if self.min_power_kw > self.max_power_kw:
-            raise ValueError("min_power_kw must be <= max_power_kw")
+            raise ValueError("Công suất tối thiểu không được lớn hơn công suất tối đa")
         if self.control_type == "ON_OFF_SWITCH" and self.min_power_kw != self.max_power_kw:
-            raise ValueError("ON_OFF_SWITCH requires min_power_kw == max_power_kw")
+            raise ValueError("Cổng bật/tắt cần công suất tối thiểu bằng công suất tối đa")
         return self
 
 
@@ -93,9 +94,9 @@ class PortStatusPatch(BaseModel):
         if self.expected_back_at is None:
             return self
         if self.status == "ACTIVE":
-            raise ValueError("expected_back_at chỉ dùng khi cổng MAINTENANCE hoặc OFFLINE")
+            raise ValueError("Thời gian dự kiến hoạt động lại chỉ dùng khi cổng đang bảo trì hoặc ngừng hoạt động")
         if self.expected_back_at <= datetime.now(timezone.utc):
-            raise ValueError("expected_back_at phải ở tương lai")
+            raise ValueError("Thời gian dự kiến hoạt động lại phải ở tương lai")
         return self
 
 
@@ -108,7 +109,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
-                """
+                f"""
                 SELECT s.station_id, s.cluster_id, s.name, s.address, s.province, s.area_label,
                        s.status, s.verified, s.lat, s.lng, s.station_power_kw,
                        s.supported_vehicle_type, s.is_24h,
@@ -131,7 +132,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
                             expected_back_at AT TIME ZONE 'Asia/Ho_Chi_Minh',
                             'YYYY-MM-DD"T"HH24:MI:SS"+07:00"'
                         )
-                    ) ORDER BY port_id) AS ports
+                    ) ORDER BY {port_code_order()}, port_id) AS ports
                     FROM port
                     WHERE station_id = s.station_id
                 ) p ON TRUE
@@ -172,13 +173,12 @@ def create_host_station(
                         cluster_id, owner_id, name, address, province, area_label,
                         supported_vehicle_type, status, lat, lng, location,
                         open_time, close_time, is_24h, verified,
-                        station_power_kw, service_fee_vnd, field_sources
+                        station_power_kw, service_fee_vnd, source_type, source_ref, field_sources
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, 'PENDING', %s, %s,
                         CASE WHEN %s IS NULL THEN NULL
                              ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326) END,
-                        %s, %s, %s, FALSE, %s, %s,
-                        -- Chủ trạm tự khai các trường trong form: nhãn NHA_VAN_HANH.
+                        %s, %s, %s, FALSE, %s, %s, 'REAL', 'HOST_SELF_DECLARED',
                         '{"coordinates": "NHA_VAN_HANH", "open_hours": "NHA_VAN_HANH",
                           "station_power_kw": "NHA_VAN_HANH", "service_fee_vnd": "NHA_VAN_HANH"}'::jsonb
                     )
@@ -374,13 +374,15 @@ def get_host_station_schedule(
             if cursor.fetchone() is None:
                 raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc.")
             cursor.execute(
-                """
-                SELECT sc.schedule_id, sc.request_id, sc.port_id, sc.slot_start,
-                       sc.power_kw, sc.version
+                f"""
+                SELECT sc.schedule_id, sc.request_id, sc.port_id, p.port_code, sc.slot_start,
+                       sc.power_kw, sc.version, cr.status AS request_status
                 FROM schedule sc
                 JOIN port p ON p.port_id = sc.port_id
+                JOIN charging_request cr ON cr.request_id = sc.request_id
                 WHERE p.station_id = %s AND sc.is_active = TRUE
-                ORDER BY sc.slot_start, sc.port_id, sc.request_id
+                  AND {schedule_scope.effective_slot("sc", "cr")}
+                ORDER BY sc.slot_start, {port_code_order("p.port_code")}, sc.request_id
                 """,
                 (station_id,),
             )
@@ -389,7 +391,9 @@ def get_host_station_schedule(
                 {
                     "schedule_id": int(row["schedule_id"]),
                     "request_id": int(row["request_id"]),
+                    "request_status": row.get("request_status"),
                     "port_id": int(row["port_id"]),
+                    "port_code": row.get("port_code"),
                     "slot_start": row["slot_start"].isoformat(),
                     "slot_end": (row["slot_start"] + SLOT).isoformat(),
                     "power_kw": float(row["power_kw"]),

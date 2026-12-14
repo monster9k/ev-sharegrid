@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
@@ -45,7 +46,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
     super.initState();
     // Progress is a schedule-based estimate; refresh it while charging.
     _poll = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_progress.isNotEmpty) setState(_progress.clear);
+      if (mounted) setState(_progress.clear);
     });
   }
 
@@ -104,10 +105,11 @@ class _SessionsScreenState extends State<SessionsScreen> {
         title: Text(stop ? 'Dừng sạc?' : 'Hoàn tất sạc?'),
         content: Text(
           stop
-              ? 'Phiên #$id kết thúc ngay; các slot còn lại được nhả cho xe '
-                    'khác và cụm được tối ưu lại. Không thể hoàn tác.'
-              : 'Phiên #$id được đóng với lượng điện đã nạp tới lúc này. '
-                    'Không thể hoàn tác.',
+              ? 'Phiên sạc của ${requestRef(id).toLowerCase()} kết thúc ngay; '
+                    'các slot còn lại được nhả cho xe khác và cụm được tối '
+                    'ưu lại. Không thể hoàn tác.'
+              : 'Phiên sạc của ${requestRef(id).toLowerCase()} được đóng với '
+                    'lượng điện đã nạp tới lúc này. Không thể hoàn tác.',
         ),
         actions: [
           TextButton(
@@ -126,7 +128,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
       id,
       () => stop ? _api.stopRequest(id) : _api.completeRequest(id),
       notice: (result) => [
-        'Phiên #$id đã kết thúc',
+        'Đã kết thúc phiên sạc của ${requestRef(id).toLowerCase()}',
         if (result['energy_kwh'] case final num kwh)
           'đã nạp ${vnDec(kwh)} kWh (Mô phỏng)',
         if (result['job_id'] != null) 'cụm đang được tối ưu lại',
@@ -134,7 +136,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
     );
   }
 
-  Future<void> _reportLate(int id) async {
+  Future<void> _reportLate(int id, {num? committedKwh}) async {
     final minutes = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -147,6 +149,16 @@ class _SessionsScreenState extends State<SessionsScreen> {
               'tối ưu lại.',
             ),
           ),
+          if (committedKwh != null)
+            Padding(
+              key: const ValueKey('late-commitment-warning'),
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                'Lịch này đang được cam kết cấp ${vnDec(committedKwh, (committedKwh * 10) % 1 == 0 ? 1 : 2)} kWh. '
+                'Báo đến trễ sẽ bỏ cam kết đó; lịch mới có thể cấp ít điện hơn.',
+                style: const TextStyle(color: AppColors.red),
+              ),
+            ),
           for (final value in const [15, 30, 45, 60])
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, value),
@@ -241,7 +253,13 @@ class _SessionsScreenState extends State<SessionsScreen> {
     children: [
       Text('Lịch đặt của tôi', style: AppFonts.display(size: 26)),
       if (_error != null) ApiErrorCard(error: _error!),
-      if (_notice != null) AppCard(child: BoldText(_notice!, size: 13)),
+      if (_notice != null)
+        AppCard(
+          child: Semantics(
+            liveRegion: true,
+            child: BoldText(_notice!, size: 13),
+          ),
+        ),
       if (_requests == null)
         const SignInCard('Đăng nhập để xem lịch sạc.')
       else
@@ -351,6 +369,8 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final status = _status(row);
     final busy = _busy.contains(id);
     final canCheckIn = status == 'SCHEDULED' || status == 'CONFIRMED';
+    final arrival = DateTime.tryParse(row['arrival_time']?.toString() ?? '');
+    final tooEarly = arrival != null && DateTime.now().isBefore(arrival);
     final canReportLate = canCheckIn || status == 'PENDING';
     final charging = status == 'CHARGING';
     final hasPortOrSession =
@@ -371,7 +391,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
               children: [
                 Expanded(
                   child: BoldText(
-                    '#$id · ${row['station_name'] ?? 'Trạm sạc'}',
+                    '${requestRef(id)} · ${row['station_name'] ?? 'Trạm sạc'}',
                     size: 15,
                     maxLines: 1,
                   ),
@@ -454,9 +474,9 @@ class _SessionsScreenState extends State<SessionsScreen> {
                           child: Text(
                             [
                               if (row['energy_needed_kwh'] != null)
-                                'Nhu cầu: ${row['energy_needed_kwh']} kWh',
+                                'Nhu cầu: ${vnNum(row['energy_needed_kwh'])} kWh',
                               if (row['estimated_cost_vnd'] != null)
-                                'Chi phí: ${formatVnd(row['estimated_cost_vnd'] as num)}',
+                                'Chi phí: ${formatVnd(row['estimated_cost_vnd'])}',
                             ].join(' · '),
                             style: AppFonts.body(
                               size: 12,
@@ -490,10 +510,14 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   const Gap(10),
                   Expanded(
                     child: AppButton(
-                      label: busy ? 'Đang check-in…' : 'Check-in tại trạm',
+                      label: busy
+                          ? 'Đang check-in…'
+                          : tooEarly
+                          ? 'Check-in từ ${formatVietnamTime(arrival)}'
+                          : 'Check-in tại trạm',
                       radius: 999,
                       fontSize: 13,
-                      onPressed: busy ? null : () => _checkIn(id),
+                      onPressed: busy || tooEarly ? null : () => _checkIn(id),
                     ),
                   ),
                 ],
@@ -528,7 +552,12 @@ class _SessionsScreenState extends State<SessionsScreen> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  onPressed: busy ? null : () => _reportLate(id),
+                  onPressed: busy
+                      ? null
+                      : () => _reportLate(
+                          id,
+                          committedKwh: row['committed_kwh'] as num?,
+                        ),
                   icon: const Icon(Icons.schedule_outlined, size: 16),
                   label: const Text('Báo đến trễ'),
                 ),
@@ -603,17 +632,3 @@ class _SessionsScreenState extends State<SessionsScreen> {
     },
   );
 }
-
-/// Vietnamese label for a `charging_request.status`.
-String requestStatusLabel(String status) => switch (status.toUpperCase()) {
-  'PENDING' => 'Chờ xếp lịch',
-  'SCHEDULED' => 'Đã xếp lịch',
-  'CONFIRMED' => 'Đã xác nhận',
-  'CHARGING' => 'Đang sạc',
-  'DONE' || 'COMPLETED' => 'Hoàn tất',
-  'CANCELLED' => 'Đã hủy',
-  'FAILED' => 'Thất bại',
-  'NO_SHOW' => 'Không đến',
-  '' => '—',
-  final other => other,
-};

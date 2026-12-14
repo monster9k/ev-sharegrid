@@ -87,12 +87,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
     return _idempotencyKey!;
   }
 
-  static String _message(Object error) => switch (error) {
-    ApiException(code: _?) => error.message,
-    ApiException() => error.userMessage,
-    FormatException(:final message) => message,
-    _ => 'Không thể kết nối máy chủ. Vui lòng thử lại.',
-  };
+  static String _message(Object error) => describeError(error);
 
   Future<void> _submit() async {
     final stationId = int.tryParse(_stationCode.text.trim());
@@ -227,9 +222,11 @@ class _WalkInScreenState extends State<WalkInScreen> {
     children: [
       MobileHeader(
         title: 'Sạc không đặt trước',
-        onBack: () => context.go('/map'),
+        onBack: () => context.go(
+          widget.stationId == null ? '/map' : '/station/${widget.stationId}',
+        ),
       ),
-      if (_error != null) MutedText(_error!, color: AppColors.red),
+      if (_error != null) ErrorBanner(_error!),
       if (_requestId == null) ..._form() else ..._queue(),
     ],
   );

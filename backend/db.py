@@ -11,11 +11,18 @@ caller waits when every connection is lent out.
 from __future__ import annotations
 
 import collections
+import logging
 import os
+import random
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, TypeVar
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
+CONFLICT_ATTEMPTS = 3
 
 
 class DatabaseConfigurationError(RuntimeError):
@@ -186,3 +193,26 @@ def dict_cursor(connection: Any) -> Any:
     from psycopg2.extras import RealDictCursor
 
     return connection.cursor(cursor_factory=RealDictCursor)
+
+
+def lock_conflict(exc: BaseException) -> str | None:
+    import psycopg2.errors
+
+    if isinstance(exc, psycopg2.errors.DeadlockDetected):
+        return "deadlock (40P01)"
+    if isinstance(exc, psycopg2.errors.SerializationFailure):
+        return "serialization failure (40001)"
+    return None
+
+
+def retry_lock_conflicts(work: Callable[[], T], *, label: str, attempts: int = CONFLICT_ATTEMPTS) -> T:
+    for attempt in range(1, attempts + 1):
+        try:
+            return work()
+        except Exception as exc:
+            conflict = lock_conflict(exc)
+            if conflict is None or attempt == attempts:
+                raise
+            logger.warning("%s: %s, thử lại lần %d/%d: %s", label, conflict, attempt + 1, attempts, exc)
+            time.sleep(random.uniform(0.02, 0.1) * attempt)
+    raise AssertionError("unreachable")

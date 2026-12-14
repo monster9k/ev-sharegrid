@@ -54,7 +54,49 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
 
   static String _time(Object? value) {
     final time = DateTime.tryParse(value?.toString() ?? '');
-    return time == null ? '—' : formatVietnamTime(time);
+    if (time == null) return '—';
+    final wall = vietnamWallTime(time);
+    final today = vietnamWallTime(DateTime.now());
+    if (wall.year == today.year &&
+        wall.month == today.month &&
+        wall.day == today.day) {
+      return formatVietnamTime(time);
+    }
+    final day =
+        '${wall.day.toString().padLeft(2, '0')}/'
+        '${wall.month.toString().padLeft(2, '0')}'
+        '${wall.year == today.year ? '' : '/${wall.year}'}';
+    return '$day ${formatVietnamTime(time)}';
+  }
+
+  static Widget? _staleWarning(List<PortalRow> queue) {
+    final now = DateTime.now();
+    final stale = [
+      for (final row in queue)
+        if (DateTime.tryParse('${row['oldest_pending_at']}') case final oldest?
+            when now.difference(oldest) > const Duration(hours: 1))
+          '${row['cluster_name'] ?? 'Cụm #${row['cluster_id']}'} '
+              '(từ ${_time(row['oldest_pending_at'])})',
+    ];
+    if (stale.isEmpty) return null;
+    return Container(
+      key: const ValueKey('stale-events-warning'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.warningBg,
+        border: Border.all(color: AppColors.warning.withValues(alpha: .4)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Text(
+        'Có event chờ hơn 1 giờ chưa được xử lý: ${stale.join(' · ')}. '
+        'Kiểm tra worker và hàng đợi tối ưu.',
+        style: AppFonts.body(
+          size: 13,
+          weight: FontWeight.w600,
+          color: AppColors.warning,
+        ),
+      ),
+    );
   }
 
   static String _version(Object? value) =>
@@ -68,40 +110,75 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     'SOLVER_ERROR': 'bộ giải chính gặp lỗi',
   };
 
-  /// Cảnh báo khi outbox có event DEAD: thay đổi của người dùng chưa được
-  /// phản ánh vào lịch và worker không tự thử lại nữa (CLAUDE.md §8).
+  bool _acknowledging = false;
+
+  Future<void> _acknowledge() async {
+    setState(() => _acknowledging = true);
+    try {
+      await _api.acknowledgeDeadEvents();
+      if (!mounted) return;
+      _reload();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không đánh dấu được: ${error.message}')),
+      );
+    } finally {
+      if (mounted) setState(() => _acknowledging = false);
+    }
+  }
+
   Widget? _deadWarning(PortalRow totals, List<PortalRow> queue) {
     final dead = _int(totals['dead_events']) ?? 0;
     if (dead <= 0) return null;
+    final unscheduled = _int(totals['dead_unscheduled']) ?? dead;
+    final covered = dead - unscheduled;
+    final urgent = unscheduled > 0;
     final clusters = [
       for (final row in queue)
-        if ((_int(row['dead_events']) ?? 0) > 0)
+        if ((_int(row['dead_unscheduled'] ?? row['dead_events']) ?? 0) > 0)
           '${row['cluster_name'] ?? 'Cụm #${row['cluster_id']}'}: '
-              '${_count(row['dead_events'])}',
+              '${_count(row['dead_unscheduled'] ?? row['dead_events'])}',
     ].join(' · ');
+    final message = urgent
+        ? '${_count(unscheduled)} event hết lượt thử (DEAD) chưa có lượt tối ưu '
+              'nào chạy sau đó${clusters.isEmpty ? '' : ' – $clusters'}. '
+              'Kiểm tra AI Engine và worker rồi tối ưu lại cụm.'
+              '${covered > 0 ? ' ${_count(covered)} event DEAD khác đã được lượt tối ưu sau phản ánh.' : ''}'
+        : '${_count(dead)} event hết lượt thử (DEAD) đã được lượt tối ưu chạy '
+              'sau đó phản ánh vào lịch; lịch hiện tại không bị ảnh hưởng.';
+    final color = urgent ? AppColors.red : AppColors.navy;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.redBg,
-        border: Border.all(color: AppColors.red.withValues(alpha: .4)),
+        color: urgent ? AppColors.redBg : AppColors.sky100,
+        border: Border.all(color: color.withValues(alpha: .4)),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, color: AppColors.red, size: 20),
+          Icon(
+            urgent ? Icons.error_outline : Icons.info_outline,
+            color: color,
+            size: 20,
+          ),
           const Gap(10),
           Expanded(
             child: Text(
-              '${_count(dead)} event hết lượt thử (DEAD) chưa được xếp lịch'
-              '${clusters.isEmpty ? '' : ' – $clusters'}. Kiểm tra AI Engine '
-              'và worker rồi tối ưu lại cụm.',
+              message,
               style: AppFonts.body(
                 size: 13,
                 weight: FontWeight.w600,
-                color: AppColors.red,
+                color: color,
               ),
             ),
+          ),
+          const Gap(10),
+          WebBtn(
+            _acknowledging ? 'Đang lưu…' : 'Đã xử lý',
+            icon: Icons.done_all,
+            onTap: _acknowledging ? null : _acknowledge,
           ),
         ],
       ),
@@ -151,8 +228,10 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
       summary['by_status'],
     ).entries.map((e) => '${e.key} ${e.value}').join(' · ');
     final deadWarning = _deadWarning(totals, queue);
+    final staleWarning = _staleWarning(queue);
     return [
       if (deadWarning != null) ...[deadWarning, const Gap(16)],
+      if (staleWarning != null) ...[staleWarning, const Gap(16)],
       AutoGrid(
         minWidth: 200,
         children: [
@@ -358,11 +437,8 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     required List<String> columns,
     required List<int> flex,
     required List<List<Widget>> rows,
-  }) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: SizedBox(
-      width: width,
-      child: SimpleTable(columns: columns, flex: flex, rows: rows),
-    ),
+  }) => WideTable(
+    width: width,
+    child: SimpleTable(columns: columns, flex: flex, rows: rows),
   );
 }

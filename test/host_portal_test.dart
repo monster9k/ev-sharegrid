@@ -183,7 +183,7 @@ void main() {
       expect(
         find.textContaining(
           'Trạm #8 · Bảo trì · 2 yêu cầu bị hủy · '
-          'Tái tối ưu · đã xếp hàng (job #14)',
+          'Đã gửi tối ưu lại lịch cụm',
         ),
         findsOneWidget,
       );

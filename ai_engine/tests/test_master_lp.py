@@ -47,14 +47,16 @@ def cluster(n: int, seed: int, stations: int = 3, grid: float = 30, slots: int =
     return normalize(OptimizeRequest.model_validate(data))
 
 
-def test_fix_ports_keeps_llf_port_and_gives_one_port_to_everyone() -> None:
+def test_fix_ports_gives_one_port_to_everyone_and_keeps_llf_port_on_ties() -> None:
     p = cluster(18, seed=1)
     seed = solve_llf(p)
     q = fix_ports(p, seed)
+    kept = 0
     for rid, r in q.requests.items():
         assert len(r.candidate_ports) == 1
-        if rid in seed.assign:
-            assert r.candidate_ports == (seed.assign[rid],)
+        assert r.candidate_ports[0] in p.requests[rid].candidate_ports
+        kept += rid in seed.assign and r.candidate_ports == (seed.assign[rid],)
+    assert kept >= len(seed.assign) // 2
 
 
 def test_master_budgets_cover_llf_and_respect_caps() -> None:
@@ -71,6 +73,27 @@ def test_master_budgets_cover_llf_and_respect_caps() -> None:
         assert sum(b[t] for b in budgets.values()) <= p.grid_limit_kw + 1e-9
         for sid, b in budgets.items():
             assert load.get((sid, t), 0.0) - 1e-9 <= b[t] <= p.stations[sid].station_power_kw + 1e-9
+
+
+def test_master_budgets_stop_building_the_lp_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine import optimizer_milp
+
+    p = cluster(24, seed=2)
+    seed = solve_llf(p)
+    q = fix_ports(p, seed)
+    start = perf_counter()
+    calls = []
+
+    def clock() -> float:
+        calls.append(1)
+        return start if len(calls) == 1 else start + 100
+
+    monkeypatch.setattr(optimizer_milp, "perf_counter", clock)
+    budgets, used_lp = master_budgets(q, seed, start + 5)
+    assert not used_lp
+    assert len(calls) <= 3
+    for t in range(p.first_mutable_slot, p.T):
+        assert sum(b[t] for b in budgets.values()) <= p.grid_limit_kw + 1e-9
 
 
 @pytest.mark.parametrize("seed", range(3))

@@ -149,7 +149,7 @@ void main() {
     await _save(tester);
 
     expect(
-      find.textContaining('MON_SAT: biểu giá bị hở tại 05:00'),
+      find.textContaining('Thứ 2 – Thứ 7: biểu giá bị hở tại 05:00'),
       findsOneWidget,
     );
     expect(backend.puts, isEmpty);
@@ -165,7 +165,7 @@ void main() {
     await _save(tester);
 
     expect(
-      find.textContaining('SUNDAY: biểu giá bị chồng tại 07:00'),
+      find.textContaining('Chủ nhật: biểu giá bị chồng tại 07:00'),
       findsOneWidget,
     );
     expect(backend.puts, isEmpty);
@@ -196,7 +196,12 @@ void main() {
         ('SUNDAY', 'NORMAL', '06:00', '24:00', 2700),
       ]),
     });
-    expect(find.textContaining('Tái tối ưu · FEASIBLE'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Đã tối ưu lại lịch cụm (Hợp lệ, chưa chứng minh tối ưu)',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('thêm khung ngày lễ rồi lưu: khung mới có trong payload', (
@@ -245,9 +250,7 @@ void main() {
 
     expect(backend.puts, hasLength(1));
     expect(
-      find.text(
-        'Biểu giá không hợp lệ: Ngày hiệu lực không được ở quá khứ (HTTP 422)',
-      ),
+      find.text('Biểu giá không hợp lệ: Ngày hiệu lực không được ở quá khứ'),
       findsOneWidget,
     );
   });
@@ -267,5 +270,39 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Cao điểm: 5.000 đ/kWh'), findsOneWidget);
+  });
+
+  testWidgets('rời màn Biểu giá khi chưa lưu thì hỏi lại', (tester) async {
+    final backend = _FakeBackend();
+    await _openEditor(tester, backend);
+
+    await tester.enterText(_field('MON_SAT', 0, 'price'), '1700');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Duyệt trạm').first);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('tariff-unsaved-dialog')), findsOneWidget);
+    await tester.tap(find.text('Ở lại'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lưu biểu giá'), findsOneWidget);
+
+    await tester.tap(find.text('Duyệt trạm').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bỏ thay đổi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lưu biểu giá'), findsNothing);
+  });
+
+  testWidgets('rời màn Biểu giá khi không đổi gì thì không hỏi', (
+    tester,
+  ) async {
+    final backend = _FakeBackend();
+    await _openEditor(tester, backend);
+
+    await tester.tap(find.text('Duyệt trạm').first);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('tariff-unsaved-dialog')), findsNothing);
+    expect(find.text('Lưu biểu giá'), findsNothing);
   });
 }

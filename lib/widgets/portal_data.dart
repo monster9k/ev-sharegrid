@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/labels.dart';
+import '../theme.dart';
 import 'api_content.dart';
 import 'common.dart';
 
@@ -23,7 +25,7 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
   List<Widget> get operationFeedback => [
     if (working) const LinearProgressIndicator(),
     if (_operationError != null) ApiErrorCard(error: _operationError!),
-    if (_result != null) AppCard(child: BoldText(_result!)),
+    if (_result != null) _SuccessBanner(_result!),
   ];
 
   Future<void> perform(
@@ -31,7 +33,6 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
     String Function(PortalRow) describe,
   ) async {
     if (working) return;
-    final timer = Stopwatch()..start();
     setState(() {
       working = true;
       _result = null;
@@ -40,10 +41,7 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
     try {
       final result = await action();
       if (mounted) {
-        setState(
-          () =>
-              _result = '${describe(result)} · ${timer.elapsedMilliseconds} ms',
-        );
+        setState(() => _result = describe(result));
       }
     } catch (error) {
       if (mounted) setState(() => _operationError = error);
@@ -73,27 +71,110 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
 }
 
 String optimizationLabel(PortalRow result) => switch (result) {
-  {'optimization_status': final Object status} => 'Tái tối ưu · $status',
-  {'job_id': final Object job} => 'Tái tối ưu · đã xếp hàng (job #$job)',
-  // The route answered and decided no re-optimization was needed.
-  {'job_id': null} => 'Không cần tối ưu lại',
-  _ => 'Tái tối ưu · Máy chủ chưa trả trạng thái',
+  {'optimization_status': final Object status} =>
+    'Đã tối ưu lại lịch cụm (${solverStatusHint(status).isEmpty ? status : solverStatusHint(status)})',
+  {'job_id': final Object _} => 'Đã gửi tối ưu lại lịch cụm',
+  {'job_id': null} => 'Không cần tối ưu lại lịch',
+  _ => 'Đang chờ máy chủ tối ưu lại lịch',
 };
+
+class _SuccessBanner extends StatelessWidget {
+  const _SuccessBanner(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    container: true,
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.successBg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.check_circle_outline,
+            size: 18,
+            color: AppColors.success,
+          ),
+          const Gap(8),
+          Expanded(child: BoldText(text, size: 14, color: AppColors.ink)),
+        ],
+      ),
+    ),
+  );
+}
 
 class PortalField {
   const PortalField(
     this.label, {
     this.initial = '',
     this.choices = const [],
+    this.choiceLabel,
     this.isNumber = false,
     this.optional = false,
+    this.min,
+    this.minInclusive = true,
+    this.max,
+    this.integer = false,
+    this.minLength = 0,
   });
 
   final String label;
   final String initial;
   final List<String> choices;
+  final String Function(String)? choiceLabel;
   final bool isNumber;
   final bool optional;
+  final num? min;
+  final bool minInclusive;
+  final num? max;
+  final bool integer;
+  final int minLength;
+
+  String get _name {
+    final cut = label.indexOf(' (');
+    return cut < 0 ? label : label.substring(0, cut);
+  }
+
+  String? validate(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) {
+      return optional
+          ? null
+          : 'Vui lòng nhập ${_name.substring(0, 1).toLowerCase()}${_name.substring(1)}.';
+    }
+    if (!isNumber) {
+      return value.length < minLength
+          ? '$_name cần ít nhất $minLength ký tự.'
+          : null;
+    }
+    final number = parsePortalNumber(value);
+    if (number == null) return '$_name phải là số.';
+    if (integer && number != number.roundToDouble()) {
+      return '$_name phải là số nguyên.';
+    }
+    if (min case final low?) {
+      if (minInclusive ? number < low : number <= low) {
+        return minInclusive
+            ? '$_name phải từ ${vnNum(low)} trở lên.'
+            : '$_name phải lớn hơn ${vnNum(low)}.';
+      }
+    }
+    if (max case final high? when number > high) {
+      return '$_name không được lớn hơn ${vnNum(high)}.';
+    }
+    return null;
+  }
+}
+
+double? parsePortalNumber(String raw) {
+  final value = double.tryParse(raw.trim().replaceAll(',', '.'));
+  return value != null && value.isFinite ? value : null;
 }
 
 Future<Map<String, String>?> askPortalFields(
@@ -130,20 +211,14 @@ Future<Map<String, String>?> askPortalFields(
                                   signed: true,
                                 )
                               : null,
-                          validator: (raw) {
-                            final value = raw?.trim() ?? '';
-                            if (value.isEmpty) {
-                              return entry.value.optional
-                                  ? null
-                                  : 'Vui lòng nhập giá trị.';
-                            }
-                            if (entry.value.isNumber &&
-                                double.tryParse(value)?.isFinite != true) {
-                              return 'Vui lòng nhập số hợp lệ.';
-                            }
-                            return null;
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          validator: (raw) => entry.value.validate(raw ?? ''),
+                          onSaved: (value) {
+                            final text = value!.trim();
+                            values[entry.key] = entry.value.isNumber
+                                ? text.replaceAll(',', '.')
+                                : text;
                           },
-                          onSaved: (value) => values[entry.key] = value!.trim(),
                         )
                       : DropdownButtonFormField<String>(
                           initialValue: entry.value.choices.first,
@@ -155,7 +230,10 @@ Future<Map<String, String>?> askPortalFields(
                             for (final choice in entry.value.choices)
                               DropdownMenuItem(
                                 value: choice,
-                                child: Text(choice),
+                                child: Text(
+                                  entry.value.choiceLabel?.call(choice) ??
+                                      choice,
+                                ),
                               ),
                           ],
                           onChanged: (_) {},
@@ -185,6 +263,26 @@ Future<Map<String, String>?> askPortalFields(
   },
 );
 
+class HostStationMemory {
+  static int? stationId;
+
+  static PortalRow? pick(List<PortalRow> stations, int? requested) {
+    if (stations.isEmpty) return null;
+    PortalRow? byId(int? id) => id == null
+        ? null
+        : stations
+              .where((row) => (row['station_id'] as num?)?.toInt() == id)
+              .firstOrNull;
+    final station = requested != null
+        ? byId(requested)
+        : byId(stationId) ?? stations.first;
+    if (station != null) {
+      stationId = (station['station_id'] as num).toInt();
+    }
+    return station;
+  }
+}
+
 class PortalStationPicker extends StatelessWidget {
   const PortalStationPicker({
     super.key,
@@ -197,24 +295,29 @@ class PortalStationPicker extends StatelessWidget {
   final int stationId;
   final ValueChanged<int> onChanged;
 
+  static String _label(PortalRow station) =>
+      '#${station['station_id']} · ${station['name']}';
+
   @override
-  Widget build(BuildContext context) => DropdownButtonFormField<int>(
+  Widget build(BuildContext context) => DropdownMenu<int>(
     key: ValueKey(stationId),
-    initialValue: stationId,
-    isExpanded: true,
-    decoration: const InputDecoration(labelText: 'Trạm'),
-    items: [
+    initialSelection: stationId,
+    expandedInsets: EdgeInsets.zero,
+    enableFilter: true,
+    requestFocusOnTap: true,
+    menuHeight: 360,
+    label: const Text('Trạm (gõ tên để tìm)'),
+    dropdownMenuEntries: [
       for (final station in stations)
-        DropdownMenuItem(
+        DropdownMenuEntry(
           value: (station['station_id'] as num).toInt(),
-          child: Text(
-            '#${station['station_id']} · ${station['name']}',
-            overflow: TextOverflow.ellipsis,
-          ),
+          label: _label(station),
         ),
     ],
-    onChanged: (id) {
-      if (id != null) onChanged(id);
+    onSelected: (id) {
+      if (id == null) return;
+      HostStationMemory.stationId = id;
+      onChanged(id);
     },
   );
 }

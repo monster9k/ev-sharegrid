@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../data/notification_feed.dart';
 import '../../theme.dart';
@@ -298,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         'Yêu cầu #${latest['request_id']} · ${latest['station_name'] ?? 'Trạm sạc'}',
                       ),
                     ),
-                    Pill(latest['status']?.toString() ?? '—'),
+                    Pill(requestStatusLabel(latest['status'])),
                   ],
                 ),
               );

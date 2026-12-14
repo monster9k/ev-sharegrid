@@ -58,6 +58,7 @@ class OnboardingScreen extends StatelessWidget {
                           right: 12,
                           top: 16 + MediaQuery.paddingOf(context).top,
                           child: TextButton(
+                            key: const ValueKey('onboarding-skip'),
                             onPressed: () => context.go('/login'),
                             child: Text(
                               'Bỏ qua',
@@ -297,9 +298,10 @@ class _PriceHero extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         Positioned(
-          right: 46,
-          top: 78,
+          left: 34,
+          bottom: 40,
           child: Container(
+            key: const ValueKey('onboarding-price-dot'),
             width: 70,
             height: 70,
             decoration: BoxDecoration(

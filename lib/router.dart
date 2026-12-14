@@ -25,6 +25,7 @@ import 'screens/admin/admin_solver_screen.dart';
 import 'screens/admin/admin_benchmark_screen.dart';
 import 'screens/admin/admin_forecast_screen.dart';
 import 'screens/admin/admin_audit_screen.dart';
+import 'screens/not_found_screen.dart';
 import 'widgets/mobile_frame.dart';
 
 GoRoute _page(String path, Widget Function() build) => GoRoute(
@@ -141,7 +142,14 @@ List<RouteBase> _webRoutes(ApiClient client) => [
   GoRoute(path: '/admin', redirect: (_, _) => '/admin/clusters'),
   _page('/admin/clusters', () => AdminClustersScreen(client: client)),
   _page('/admin/review', () => AdminReviewScreen(client: client)),
-  _page('/admin/tariff', () => AdminTariffScreen(client: client)),
+  GoRoute(
+    path: '/admin/tariff',
+    onExit: (context, state) => AdminTariffScreen.confirmLeave(context),
+    pageBuilder: (context, state) => NoTransitionPage(
+      key: state.pageKey,
+      child: AdminTariffScreen(client: client),
+    ),
+  ),
   _page('/admin/solver', () => AdminSolverScreen(client: client)),
   _page('/admin/benchmark', () => AdminBenchmarkScreen(client: client)),
   _page('/admin/forecast', () => AdminForecastScreen(client: client)),
@@ -156,8 +164,13 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
     redirect: (context, state) {
       final path = state.uri.path;
       final role = client.role;
+      final intro =
+          path == '/' ||
+          path == '/onboarding' ||
+          path.startsWith('/onboarding/');
       if (client.accessToken == null || role == null) {
         if (client.sessionExpired && path != '/login') return '/login';
+        if (path == '/' && client.introSeen) return '/login';
         final isPublic =
             path == '/' ||
             path == '/login' ||
@@ -168,6 +181,7 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
       final host = path == '/host' || path.startsWith('/host/');
       final admin = path == '/admin' || path.startsWith('/admin/');
       if (path == '/login' ||
+          intro ||
           (host && role != 'HOST') ||
           (admin && role != 'ADMIN')) {
         return switch (role) {
@@ -182,6 +196,15 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
       }
       return null;
     },
+    errorBuilder: (context, state) => NotFoundScreen(
+      path: state.uri.path,
+      home: switch (client.role) {
+        'HOST' => '/host/stations',
+        'ADMIN' => '/admin/clusters',
+        'USER' => '/home',
+        _ => '/',
+      },
+    ),
     routes: [
       ShellRoute(
         builder: (context, state, child) => MobileFrame(child: child),
