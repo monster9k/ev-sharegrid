@@ -31,7 +31,7 @@ const _page20Key = 'page20';
 
 const milpMpcLimitNote =
     'MILP_MPC giải cả cụm bằng SCIP (chọn cả cổng), chỉ dùng để đối chiếu và kiểm chứng bài nhỏ; '
-    'hệ thống xếp lịch bằng MASTER_LP. Số đo 14/12/2026 (code 38cafb0, seed 42, giá TOU, 10 s mỗi cụm, '
+    'hệ thống xếp lịch bằng MASTER_LP. Số đo 14/12/2026 (seed 42, giá TOU, 10 s mỗi cụm, '
     'Intel i5-13420H): bài 8 request giải tối ưu; trên 22 kịch bản benchmark (47–344 request mỗi cụm) '
     'MILP_MPC tự xếp được 1/34 cụm (59 request), 30 cụm trả lịch LLF (FALLBACK), '
     '3 cụm trên 250 request chuyển sang MASTER_LP.';
