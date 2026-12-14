@@ -733,7 +733,7 @@ def save_schedule_version(
     unchanged = {
         request_id for request_id in result_by_id
         if request_id in old_requests
-        and _power_signature(old_schedule_by_request[request_id])
+        and _power_signature(old_schedule_by_request.get(request_id, []))
         == _power_signature(new_schedule_by_request.get(request_id, []))
     }
     for request_id, row in old_requests.items():
@@ -883,7 +883,8 @@ def save_schedule_version(
             ),
         )
     for request_id, old in old_requests.items():
-        if request_id in new_ids or request_id not in result_by_id or request_id in urgent:
+        if (request_id in new_ids or request_id not in result_by_id or request_id in urgent
+                or (request_id not in old_result and request_id not in old_schedule_by_request)):
             continue
         new_result = result_by_id[request_id]
         old_signature = _visible_signature(old_schedule_by_request.get(request_id, []))

@@ -159,7 +159,9 @@ class SaveCursor:
         if "SELECT request_id, user_id, shortfall_kwh FROM charging_request" in normalized:
             self.many = [{"request_id": 31, "user_id": 3, "shortfall_kwh": self.old_shortfall}]
         elif "FROM run_request rr" in normalized:
-            self.many = [{"request_id": 31, "shortfall_kwh": self.old_shortfall}]
+            self.many = [{"request_id": 31, "shortfall_kwh": self.old_shortfall,
+                          "allocated_kwh": Decimal(12) - self.old_shortfall, "expected_soc": Decimal(60),
+                          "estimated_cost_vnd": Decimal(1), "explanation": "Lượt trước."}]
         elif "FROM schedule sc" in normalized:
             self.many = []
         elif "RETURNING run_id" in normalized:
