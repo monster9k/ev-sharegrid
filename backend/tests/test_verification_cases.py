@@ -1,10 +1,10 @@
-"""Ma trận 9 case kiểm chứng (CLAUDE.md §9) chạy đầu-cuối: route HTTP → PostgreSQL thật →
+"""Ma trận 9 case kiểm chứng (Dac_ta_he_thong.md §9) chạy đầu-cuối: route HTTP → PostgreSQL thật →
 worker → AI Engine thật (service ``ai-engine`` trong docker-compose.test.yml, MILP OR-Tools qua
 HTTP ``/ai/optimize``) → lịch đã ghi.
 
 Tên test khớp từng case:
 
-| CLAUDE.md §9       | test                     |
+| Dac_ta_he_thong.md §9       | test                     |
 |--------------------|--------------------------|
 | New joins old      | test_new_joins_old       |
 | Old charging       | test_old_charging        |

@@ -10,7 +10,7 @@ Cây mã của `develop` 58c4db8 (sau PR #103) trùng từng byte với commit 0
 | AI Engine | `sh scripts/test.sh all` (phần AI) | 496 passed |
 | Flutter | `flutter test` (hook pre-push khi đẩy 0ffd392) | 323 passed |
 
-- **9 case kiểm chứng** (CLAUDE.md §9, `backend/tests/test_verification_cases.py`, AI Engine thật): 9/9 đạt. Gồm new joins old, old charging, terminal excluded, cross-cluster, tie-break, capacity conflict, concurrent booking, solver timeout, schedule change.
+- **9 case kiểm chứng** (Dac_ta_he_thong.md §9, `backend/tests/test_verification_cases.py`, AI Engine thật): 9/9 đạt. Gồm new joins old, old charging, terminal excluded, cross-cluster, tie-break, capacity conflict, concurrent booking, solver timeout, schedule change.
 - **Ca tính tay mục 16.5 / Trang 20** (`ai_engine/samples/page20_input.json`), gửi qua `POST /ai/optimize` 3 lần:
   - lần nào cũng `FEASIBLE MASTER_LP`, chi phí 5.500 đ, thiếu 0 kWh, đỉnh 3 kW;
   - ba lần cho cùng một lịch.

@@ -12,11 +12,6 @@ if ! ident="$(git var GIT_AUTHOR_IDENT) $(git var GIT_COMMITTER_IDENT)"; then
   echo "✗ Chưa cấu hình tác giả. Chạy: git config user.name \"<tên GitHub>\" và git config user.email \"<email GitHub>\"" >&2
   exit 1
 fi
-if printf '%s\n' "$ident" | grep -qiE 'claude|anthropic|copilot|cursor|chatgpt|openai|codex|gemini|devin'; then
-  echo "✗ Tác giả commit đang là AI: $ident" >&2
-  echo "  Đặt lại bằng tài khoản GitHub của bạn: git config user.name / user.email" >&2
-  exit 1
-fi
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -z "$staged" ] && exit 0

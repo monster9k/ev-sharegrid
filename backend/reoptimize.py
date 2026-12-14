@@ -16,7 +16,7 @@ giữ trong hai transaction ngắn:
    ``max_attempts`` lần). Không có job mới hơn → ghi version (``save_schedule_version``).
    Input của cụm đổi sau khi chụp snapshot (``grid_cluster.input_seq`` khác, kiểm cả trước
    và sau khi ghi trong savepoint) → kết quả cũ: hoàn tác phần ghi, job SUPERSEDED; job QUEUED
-   do route xếp cùng thay đổi đó sẽ giải lại trên dữ liệu mới (CLAUDE.md §8).
+   do route xếp cùng thay đổi đó sẽ giải lại trên dữ liệu mới (Dac_ta_he_thong.md §8).
 
 Worker hàng đợi (ticket 10) truyền ``lease`` (job đã claim): không tạo job mới, mỗi bước
 dưới khóa kiểm fencing (job còn RUNNING, đúng ``worker_id`` + ``lease_token``); mất lease →

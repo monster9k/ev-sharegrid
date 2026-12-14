@@ -1,4 +1,4 @@
-"""Bốn điều kiện đặt lịch kiểm trước khi lưu request (EV-T05, CLAUDE.md §4.1 bước 5).
+"""Bốn điều kiện đặt lịch kiểm trước khi lưu request (EV-T05, Dac_ta_he_thong.md §4.1 bước 5).
 
 1. Đầu nối: trạm có cổng cùng ``connector_type`` với mẫu xe, và ít nhất một cổng đó ACTIVE.
 2. Loại xe: ``supported_vehicle_type`` của trạm là ALL hoặc đúng loại xe (CAR/MOTORBIKE).
