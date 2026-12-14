@@ -337,13 +337,20 @@ def test_twenty_concurrent_bookings_in_one_cluster_are_acked_coalesced_and_all_s
             """
         )
         latest_run = dict(cursor.fetchall())
+        cursor.execute(
+            "SELECT (item->>'request_id')::bigint FROM optimization_run, "
+            "jsonb_array_elements(input_json->'requests') AS item WHERE run_id = %s",
+            (runs[-1][0],),
+        )
+        last_run_requests = {row[0] for row in cursor.fetchall()}
     db_conn.commit()
     assert set(statuses) == set(request_ids)
     assert set(statuses.values()) == {"SCHEDULED"}
     assert set(job_statuses) <= {"COMPLETED", "SUPERSEDED"}
     versions = [int(version) for _, version in runs]
     assert versions == sorted(set(versions))
-    assert set(latest_run.values()) == {runs[-1][0]}
+    assert last_run_requests == set(request_ids)
+    assert set(latest_run) == set(request_ids)
     for user, body in zip(users, bodies):
         job = TestClient(app).get(f"/api/v1/jobs/{body['job_id']}", headers={"X-Test-User": str(user[0])})
         assert job.json()["status"] == "COMPLETED", job.text
