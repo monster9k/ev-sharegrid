@@ -20,18 +20,23 @@
 
 ## Trạng thái giai đoạn
 
-| Giai đoạn | Trạng thái | Commit | Kiểm chứng |
+Cập nhật 14/12/2026. Mọi giai đoạn đã merge vào `develop` qua PR (squash, đủ 3 check CI). Chi tiết từng mã ở `docs/tien_do/*.md`.
+
+| Giai đoạn | Trạng thái | PR | Kiểm chứng / ghi chú |
 |---|---|---|---|
-| 0 – Dọn việc đang dở | Xong | `d6016ad`, `071f2f6` | Nút giọt kính + test đã commit; `devtools_options.yaml` vào `.gitignore`; trạm #911 + cổng 1004061 đã xóa khỏi DB (không có schedule/request liên quan) |
-| 1 – Lỗi chặn chức năng | Xong | `6845d59`, nhánh `fix/gd1-web-build-sac-ngay` | Xem chi tiết dưới |
-| 2 – Số liệu đúng | Xong, chờ merge | PR #89 `fix/gd2-so-lieu-theo-trang-thai` | Mọi mã xong (N1+V2-33, V2-07, V2-02, V2-09, V2-05); backend 424, flutter 270 đạt; CI xanh, trạng thái CLEAN. Chưa thử lại #10–#12 trên máy ảo |
-| 3 – Thuật toán | Gần xong | nhánh `feature/gd3-thuat-toan` (2670e39), `feature/gd3-ngan-sach-giai-thich` (0e8578e), chưa có PR | Bộ test hồi quy (vét cạn 300 bài, 81 ca đỏ trước sửa); xong V2-45, V2-36, V2-35/42, V2-15/43, V2-47, V2-37, V2-46, V2-34+V2-04, code_version benchmark; V2-48 xong một phần. Còn T15 (đo lại toàn bộ benchmark) – **Q5 đã chốt A**, xem dưới |
-| 4 – Lịch ổn định | Xong code, chưa có PR | nhánh `feature/gd4-on-dinh-lich` (40c983b, xếp trên 2 nhánh GĐ3) | V2-18, V2-14, V2-19, V2-58 xong kèm test; migration 380, 381. Còn đo phình bảng `schedule`/`run_request` (SOAK) |
-| 5 – Thông báo lỗi, nhãn | Xong, chờ merge | PR #92 `fix/gd5-thong-bao-nhan-dinh-dang` | V2-01, T1, T2, T11, G12, T4, G11, G10, T6, V2-23, V2-28 (ngôn ngữ) xong; flutter 276, backend 422 đạt |
-| 6 – Cổng Chủ trạm/Quản trị | Xong, chờ merge | PR #95 `feature/gd6-cong-chu-tram-quan-tri` (xếp trên nhánh GĐ2) | T13+V2-31, T10, T12, V2-03, T14 (app), T16, V2-17 (code, migration 360), V2-28 (cổng quản lý) xong; flutter 285 đạt. Merge sau #89 rồi rebase |
-| 8 – Bảo mật, vận hành | Xong, đã merge | #90, #93, #94 | V2-08/44, V2-38 (migration 370), V2-06, V2-11, V2-29, V2-41, V2-30, V2-16 (migration 371), V2-10 phần GĐ8 xong. V2-12 (README) để bước cuối |
-| 9 – Giao diện, trợ năng | Đang làm dở | `docs/tien_do/gd9_dang_lam.patch` (áp lên nhánh `fix/gd5-thong-bao-nhan-dinh-dang`) | Chưa đẩy được thành nhánh vì code dở làm hỏng vài test Flutter (hook pre-push chặn). Gồm `backend/port_order.py` sắp cổng P1, P2, …, P10 theo số + test, sửa màn đăng nhập, garage, bản đồ, đặt lịch, thông báo, cổng quản lý, `test/gd9_ui_test.dart`. Tạo lại: `git switch -c fix/gd9-giao-dien-tro-nang monster9k/fix/gd5-thong-bao-nhan-dinh-dang && git am docs/tien_do/gd9_dang_lam.patch` (lấy patch từ `develop`) |
-| 7, 10, bước cuối | Chưa làm | | Làm sau khi 2–6, 8, 9 đã merge (Giai đoạn 7 chạm cùng file với nhiều giai đoạn) |
+| 0 – Dọn việc đang dở | Xong | #87 | Nút giọt kính + test; trạm #911 + cổng 1004061 đã xóa khỏi DB |
+| 1 – Lỗi chặn chức năng | Xong | #87, #91 | Xem chi tiết dưới |
+| 2 – Số liệu đúng | Xong | #89 | N1+V2-33, V2-07, V2-02, V2-09, V2-05 (`docs/tien_do/gd2_gd6.md`) |
+| 3 – Thuật toán | Xong | #97, #98 | Bộ test hồi quy vét cạn; V2-45, V2-36, V2-35/42, V2-15/43, V2-47, V2-37, V2-48 (giới hạn nút SCIP tất định), V2-46, V2-34+V2-04, `code_version` (`docs/tien_do/gd3_gd4.md`) |
+| 4 – Lịch ổn định | Xong | #99 | V2-18, V2-14, V2-19, V2-58; migration 380, 381 |
+| T15 – Benchmark sau Q5 = A | Xong | #100 | MASTER_LP là đường mặc định; MILP_MPC chỉ trong Benchmark Lab và bài nhỏ, ghi rõ giới hạn kèm số đo; `docs/benchmark/benchmark_t15.json` |
+| 5 – Thông báo lỗi, nhãn | Xong | #92 | V2-01, T1, T2, T11, G12, T4, G11, G10, T6, V2-23, V2-28 (`docs/tien_do/gd5_gd9.md`) |
+| 6 – Cổng Chủ trạm/Quản trị | Xong | #95 | T13+V2-31, T10, T12, V2-03, T14, T16, V2-17 (code, migration 360), V2-28 |
+| 7 – Hiệu năng | Xong phần giữ lại | #102 | V2-39/40 (chỉ mục), V2-52 (SSE), V2-57 (web không CDN), V2-50 (nhiều tiến trình), V2-53 (deadlock hủy ↔ ghi lịch). Phần chịu tải 10k **bỏ khỏi phạm vi theo quyết định người dùng 14/12** (`docs/tien_do/gd7.md`) |
+| 8 – Bảo mật, vận hành | Xong | #90, #93, #94 | V2-08/44, V2-38, V2-06, V2-11, V2-29, V2-41, V2-30, V2-16, V2-10 (`docs/tien_do/gd8.md`) |
+| 9 – Giao diện, trợ năng | Xong | #101 | T3, T5, T7, G1, G3–G9, G13, V2-24, V2-28, V2-27 |
+| 10 – Dữ liệu trạm | Xong | #103 | Q4 người dùng duyệt 14/12: bỏ 6 trạm khác tỉnh (#81, #103–#107), trần 11 trạm về 1.000 kW giữ nhãn ASSUMED, migration 400 |
+| Bước cuối | Xem mục dưới | | Test toàn bộ, benchmark so trước/sau, README (V2-12), develop → main |
 
 ### Giai đoạn 1 – chi tiết
 
@@ -56,19 +61,10 @@ Prompt mẫu để giao cho Claude Code: `docs/tien_do/prompt_lam_tiep.md`.
 
 - **Q5 (14/12/2026): chọn A.** MILP_MPC đầy đủ đúng tối ưu trên bài nhỏ (300/300) nhưng không giải được cụm thật 47–142 request trong 10 s hay 30 s (rơi về LLF). Giữ **MASTER_LP làm đường mặc định cho mọi cụm**; MILP_MPC chỉ dùng trong Benchmark Lab và kiểm chứng bài nhỏ; báo cáo phải ghi rõ giới hạn này kèm số đo. Số đo tạm (chưa phải benchmark công bố, máy i5-13420H, seed 42, TOU): xem `docs/tien_do/gd3_gd4.md` trong nhánh `feature/gd4-on-dinh-lich`.
 
-## Đang mở (14/12/2026)
+## Phạm vi đã bỏ
 
-| PR / nhánh | Việc cần làm tiếp |
-|---|---|
-| #89 (GĐ2) | CI xanh, CLEAN → squash-merge vào `develop` |
-| #95 (GĐ6) | Sau khi #89 merge: rebase lên `develop`, chờ CI, squash-merge |
-| #92 (GĐ5) | Rebase lên `develop` mới nhất, chờ CI, squash-merge |
-| `feature/gd3-thuat-toan` → `feature/gd3-ngan-sach-giai-thich` → `feature/gd4-on-dinh-lich` | Mở PR (theo thứ tự, mỗi nhánh xếp trên nhánh trước), làm T15 theo Q5 = A. Tiến độ chi tiết + số đo Q5: `docs/tien_do/gd3_gd4.md` trong `feature/gd4-on-dinh-lich` |
+- Phần chịu tải 10.000 người dùng (quyết định người dùng 14/12/2026): V2-49, V2-13, V2-51, V2-56, V2-55 và việc đo E2/E3/E2-02/SOAK. Chưa có số đo nào cho 10.000 người dùng đồng thời; con số 10.000 chỉ là yêu cầu thiết kế chưa kiểm chứng.
 
-## Bước tiếp theo
+## Bước cuối
 
-1. Merge các PR đang mở theo bảng trên.
-2. Giai đoạn 3: T15 – đo lại toàn bộ `ai_engine/scripts/benchmark_real.py` (seed 42, code_version, cấu hình máy), so với `docs/benchmark/benchmark_before.json`; bảng Benchmark trong app định dạng số, cuộn ngang; chạy lại ma trận 9 case (F-5) và ca 16.5. V2-48: thêm giới hạn nút SCIP tất định, đo lặp 5 lần ở snapshot ≥ 248 request. V2-46: đo thời gian thật ở 10.000 request với ngân sách 2/5/10 s.
-3. Giai đoạn 9 (giao diện nhẹ, trợ năng): tạo lại nhánh từ patch (xem bảng trên), sửa cho test xanh, làm nốt các mã mục 12 của kế hoạch.
-4. Sau khi 2–6, 8, 9 đã merge: Giai đoạn 7 (hiệu năng, đo lại E2/E3/SOAK), rồi Giai đoạn 10 (dữ liệu trạm cần người dùng duyệt theo Q4).
-5. Bước cuối: chạy lại toàn bộ test + benchmark, so trước/sau, báo cáo, viết lại README (V2-12), rà soát code, gộp `develop` → `main`.
+Xem `docs/tien_do/buoc_cuoi.md`: kết quả test toàn bộ trên `develop`, benchmark so với `docs/benchmark/benchmark_before.json`, README, gộp `develop` → `main`.

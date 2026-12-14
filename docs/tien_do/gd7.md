@@ -16,11 +16,6 @@ Nhánh `fix/gd7-hieu-nang-csdl`, rebase lên `develop` @ 48a88f2 (sau GĐ4 #99, 
 
 Test toàn bộ trên nhánh (adb013b): backend 496 passed, AI 496 passed, Flutter 323 passed. `develop` @ 48a88f2 trước nhánh này: backend 474, AI 496, Flutter 319.
 
-## Còn lại
+## Phần chịu tải 10k – bỏ khỏi phạm vi
 
-| Mã | Người làm | Ghi chú |
-|---|---|---|
-| V2-49 (C5) | Claude | 503 + `Retry-After` khi hàng đợi/outbox quá ngưỡng; app gửi lại cùng `idempotency_key` |
-| V2-13 (C6) | Claude | Đặt lịch trả 202 ngay, kiểm khả thi chạy nền |
-| V2-51 (B2), V2-56 (B3), V2-55 (B4) | Bạn cùng nhóm | Theo `docs/Phan_cong_10k_2026-12-14.md` |
-| Đo lại E2/E3/SSE/SOAK (C9) | Claude, dùng công cụ B1 | Chưa có số đo; không ghi "đạt 10.000" khi chưa đo |
+Theo quyết định người dùng 14/12/2026: bỏ phần chịu tải 10.000 người dùng khỏi kế hoạch, giữ cả 5 bản sửa ở trên (đã merge, PR #102). Các mã sau **không làm**: V2-49 (503 + `Retry-After` khi hàng đợi đầy), V2-13 (kiểm khả thi chạy nền), V2-51 (phân trang `GET /stations`), V2-56 (một `NotificationFeed` dùng chung), V2-55 (bản đồ nhẹ, tìm không dấu), và việc đo lại E2/E3/E2-02/SOAK. Chưa có số đo nào cho 10.000 người dùng đồng thời; con số 10.000 chỉ là yêu cầu thiết kế chưa kiểm chứng.
