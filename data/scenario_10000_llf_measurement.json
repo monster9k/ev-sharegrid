@@ -1,7 +1,7 @@
 {
   "label": "LLF_THROUGHPUT_ONLY",
   "purpose": "10,000-request throughput test; not a dispatch-quality result",
-  "measured_at": "2026-12-11T16:16:47+07:00",
+  "measured_at": "2026-12-14T18:40:37+07:00",
   "seed": 42,
   "request_count": 10000,
   "source_csv": "data/scenario_10000_requests.csv",
@@ -30,8 +30,8 @@
       "1": "NONE",
       "2": "NONE"
     },
-    "solve_ms": 1418.296134999764,
-    "solve_ms_max_cluster": 838.2795320003424,
+    "solve_ms": 1279.0712839996559,
+    "solve_ms_max_cluster": 803.8160220021382,
     "kpi": {
       "on_time_rate": 0.0211,
       "total_shortfall_kwh": 221992.8326,
@@ -45,7 +45,7 @@
         "status": "FEASIBLE",
         "actual_algorithm": "LLF",
         "fallback_reason": "NONE",
-        "solve_ms": 838.2795320003424,
+        "solve_ms": 803.8160220021382,
         "request_count": 5882,
         "kpi": {
           "total_shortfall_kwh": 130667.5248,
@@ -62,7 +62,7 @@
         "status": "FEASIBLE",
         "actual_algorithm": "LLF",
         "fallback_reason": "NONE",
-        "solve_ms": 580.0166029994216,
+        "solve_ms": 475.25526199751766,
         "request_count": 4118,
         "kpi": {
           "total_shortfall_kwh": 91325.3078,
