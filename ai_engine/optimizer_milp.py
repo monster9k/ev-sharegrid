@@ -16,7 +16,7 @@ from typing import Callable
 from . import settings
 from .baselines import solve_llf
 from .normalizer import NormProblem, Solution, hour_slot, natural_id
-from .schemas import Algorithm, FallbackReason, SolverStatus
+from .schemas import Algorithm, FallbackReason, RequestStatus, SolverStatus
 from .settings import (COMMIT_EPS_KWH, DECOMPOSE_THRESHOLD, EPS_KW, EPS_KWH, HOURLY_BLOCK_SLOTS,
                        LEX_TOL_FAIR, LEX_TOL_KW, LEX_TOL_KWH, LEX_TOL_REL, LEX_TOL_VND,
                        is_leq, is_zero, minimum_active_power, snap)
@@ -31,6 +31,22 @@ def _stop(best: Solution, reason: FallbackReason) -> Solution:
     if best.status == SolverStatus.FALLBACK:
         return replace(best, fallback_reason=reason)
     return best
+
+
+def scip_parameters(seed: int, limit_root_cuts: bool = False) -> str:
+    parameters = [f"randomization/randomseedshift = {seed % 2147483647}"]
+    if sys.platform == "win32":
+        parameters.append("timing/clocktype = 1")
+    if settings.MILP_STAGE_NODE_LIMIT:
+        parameters += [f"limits/nodes = {settings.MILP_STAGE_NODE_LIMIT}", "presolving/maxrestarts = 0"]
+        if limit_root_cuts:
+            parameters.append(f"separating/maxroundsroot = {settings.MILP_ROOT_CUT_ROUNDS}")
+    return "\n".join(parameters)
+
+
+def _time_cut(model, status: int, lp: bool) -> bool:
+    return (status == model.FEASIBLE and not lp and bool(settings.MILP_STAGE_NODE_LIMIT)
+            and model.nodes() < settings.MILP_STAGE_NODE_LIMIT)
 
 
 def _solve_stage(model, stage_ms: int, lp: bool) -> int:
@@ -175,6 +191,44 @@ def tie_break_order(p: NormProblem) -> list[str]:
     return sorted(p.requests, key=key)
 
 
+def order_interchangeable(p: NormProblem, sol: Solution) -> Solution:
+    rank = {rid: i for i, rid in enumerate(tie_break_order(p))}
+    previous = {rid for rid, _, _ in p.previous_schedule} | set(p.prior_on_slot)
+    groups: dict[tuple, list[str]] = defaultdict(list)
+    for rid, r in p.requests.items():
+        if rid in previous or r.locked_port_id or r.commit_kwh > EPS_KWH or r.status == RequestStatus.CHARGING:
+            continue
+        groups[r.station_id, r.connector_type, r.vehicle_max_kw, r.feasible_max_kw, r.arrival_slot,
+               r.departure_slot, tuple(r.active_slots), r.remaining_kwh, r.priority_weight, r.candidate_ports,
+               r.hourly_rounding].append(rid)
+    assign, power, shortfall = dict(sol.assign), dict(sol.power), dict(sol.shortfall)
+    changed = False
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        plans = []
+        for rid in members:
+            rows = sorted((pid, t, kw) for (owner, pid, t), kw in sol.power.items() if owner == rid)
+            plans.append((sol.shortfall.get(rid, p.requests[rid].remaining_kwh), rows, sol.assign.get(rid), rid))
+        plans.sort(key=lambda plan: (plan[0], -sum(kw for _, _, kw in plan[1]), plan[1], rank[plan[3]]))
+        for rid, (short, rows, port, source) in zip(sorted(members, key=rank.__getitem__), plans):
+            if rid == source:
+                continue
+            changed = True
+            for key in [k for k in power if k[0] == rid]:
+                del power[key]
+            assign.pop(rid, None)
+        for rid, (short, rows, port, source) in zip(sorted(members, key=rank.__getitem__), plans):
+            if rid == source:
+                continue
+            for pid, t, kw in rows:
+                power[rid, pid, t] = kw
+            if port is not None:
+                assign[rid] = port
+            shortfall[rid] = short
+    return replace(sol, assign=assign, power=power, shortfall=shortfall) if changed else sol
+
+
 def _optimize(p: NormProblem, prefer_lp: bool, seed: Solution | None = None,
               label: Algorithm | None = None, single: bool = False) -> Solution:
     """Chạy mô hình và gắn thời gian từng giai đoạn (stage_ms) vào nghiệm trả về.
@@ -182,7 +236,7 @@ def _optimize(p: NormProblem, prefer_lp: bool, seed: Solution | None = None,
     seed: nghiệm LLF đã có (hợp lệ với p) để khỏi giải lại; label: tên thuật toán ghi vào nghiệm.
     """
     timings: dict[str, float] = {}
-    sol = _optimize_timed(p, prefer_lp, timings, seed, label, single)
+    sol = order_interchangeable(p, _optimize_timed(p, prefer_lp, timings, seed, label, single))
     sol.stage_ms = {**sol.stage_ms, **timings}
     return sol
 
@@ -227,10 +281,7 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         raise RuntimeError("Thiếu backend OR-Tools")
     if not lp:
         m.SetNumThreads(1)
-        parameters = f"randomization/randomseedshift = {BENCHMARK_SEED.get() % 2147483647}"
-        if sys.platform == "win32":
-            parameters += "\ntiming/clocktype = 1"
-        m.SetSolverSpecificParametersAsString(parameters)
+        m.SetSolverSpecificParametersAsString(scip_parameters(BENCHMARK_SEED.get(), limit_root_cuts=single or prefer_lp))
     ps, xs, gaps = {}, {}, {}
     commit_gaps: dict[str, object] = {}
     has_hard_commit = False
@@ -468,6 +519,9 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         stage_start = perf_counter()
         status = _solve_stage(m, stage_ms, lp)
         timings[f"milp_{name}"] = (perf_counter()-stage_start)*1000
+        if settings.MILP_DISCARD_TIME_CUT and _time_cut(m, status, lp):
+            LOG.info("Tầng %d dừng theo thời gian trước giới hạn nút, giữ nghiệm tầng trước", i)
+            status = m.NOT_SOLVED
         all_optimal &= status == m.OPTIMAL
         if status == m.NOT_SOLVED:
             LOG.info("Tầng %d hết thời gian trước khi có nghiệm", i)

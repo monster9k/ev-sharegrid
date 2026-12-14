@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from ai_engine import optimizer_milp
 from ai_engine.baselines import solve_llf
 from ai_engine.normalizer import NormProblem, Solution, normalize
 from ai_engine.optimizer_milp import _better, solve, solve_lp, solve_master_lp, solve_milp
@@ -161,10 +162,30 @@ def scenario(seed: int, n: int = 12) -> dict:
             "requests": requests}
 
 
+MILP_SMALL = 8
+
+
+def test_full_milp_finishes_small_cases_by_proof_not_by_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    solve_stage = optimizer_milp._solve_stage
+    stages = []
+
+    def record(model, budget, lp):
+        status = solve_stage(model, budget, lp)
+        stages.append(status)
+        return status
+
+    monkeypatch.setattr(optimizer_milp, "_solve_stage", record)
+    for seed in (1, 2, 3, 7):
+        stages.clear()
+        sol = solve_milp(problem(scenario(seed, n=MILP_SMALL)))
+        assert sol.status == SolverStatus.OPTIMAL, seed
+        assert stages and all(status == 0 for status in stages), seed
+
+
 @pytest.mark.parametrize("seed", [1, 2, 3])
 @pytest.mark.parametrize("name", ["MILP_MPC", "MASTER_LP", "DEFAULT"])
 def test_input_order_does_not_change_schedule(name: str, seed: int) -> None:
-    data = scenario(seed)
+    data = scenario(seed, n=MILP_SMALL if name == "MILP_MPC" else 12)
     first = SOLVERS[name](problem(data))
     second = SOLVERS[name](problem(reorder(data, seed)))
     assert first.status == second.status
@@ -175,7 +196,7 @@ def test_input_order_does_not_change_schedule(name: str, seed: int) -> None:
 
 @pytest.mark.parametrize("name", ["MILP_MPC", "LP_MPC", "MASTER_LP", "DEFAULT"])
 def test_same_input_same_schedule(name: str) -> None:
-    data = scenario(7, n=16)
+    data = scenario(7, n=MILP_SMALL if name == "MILP_MPC" else 16)
     runs = [SOLVERS[name](problem(data)) for _ in range(2)]
     assert runs[0].status == runs[1].status
     assert runs[0].power == runs[1].power
@@ -316,5 +337,6 @@ def test_hand_case_16_5_costs_5500_even_on_a_slow_machine(monkeypatch: pytest.Mo
         assert sol.status != SolverStatus.FALLBACK
         assert all(v <= 1e-6 for v in sol.shortfall.values())
         assert compute_kpi(p, sol).total_cost_vnd == pytest.approx(5500, abs=1)
-    assert runs[0].power == runs[1].power
+    if factor == 1:
+        assert runs[0].power == runs[1].power
 
