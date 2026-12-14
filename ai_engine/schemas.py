@@ -354,7 +354,7 @@ class OptimizeRequest(APIModel):
     snapshot_time: LocalDatetime = Field(description="Thời điểm chụp trạng thái ISO-8601 +07:00; có thể nằm giữa slot.")
     slot_minutes: Literal[15] = Field(description="Độ dài slot cố định 15 phút, tương đương 0,25 giờ.")
     horizon_slots: PositiveInt = Field(description="Số slot trong khoảng lập lịch.")
-    previous_schedule: list[ScheduleItem] = Field(default_factory=list, description="Lịch MPC cũ. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot.")
+    previous_schedule: list[ScheduleItem] = Field(default_factory=list, description="Lịch MPC cũ: slot đã chạy, slot hiện tại (đóng băng) và lịch tương lai đã công bố. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot; lịch tương lai chỉ dùng để phạt thay đổi và được giữ nguyên khi lịch mới không tốt hơn theo thứ tự mục tiêu.")
     grid_limit_kw: NonNegativeFloat = Field(description="Giới hạn công suất cụm áp dụng cho mọi slot, kW.")
     time_budget_ms: PositiveInt = Field(default=DEFAULT_TIME_BUDGET_MS, description="Ngân sách thời gian giải tối đa, mili giây. Không gửi thì dùng mặc định theo quy mô (DEFAULT_TIME_BUDGET_MS, hoặc LARGE_SCENARIO_TIME_BUDGET_MS từ SMALL_SCENARIO_REQUEST_LIMIT request); giá trị gửi lên được giữ nguyên.")
     stations: list[Station] = Field(description="Danh sách trạm và cổng thuộc cụm.")

@@ -331,8 +331,8 @@ def normalize(req: OptimizeRequest) -> NormProblem:
     if continuing:
         first_mutable = int(now != t0 or any(t == 0 for _, _, t in previous))
     else:
-        first_mutable = int(now != t0 or bool(previous) or any(r.status == RequestStatus.CHARGING
-                                                             for r in requests.values()))
+        first_mutable = int(now != t0 or any(t == 0 for _, _, t in previous)
+                            or any(r.status == RequestStatus.CHARGING for r in requests.values()))
     # Slot đang dở mà Backend không gửi dòng khóa nằm ngoài phần lịch được lập lại.
     # Nối lượt đang sạc vào slot có thể lập lịch đầu tiên, không tạo dòng cấp điện giả.
     prior_on_slot = {rid: (0 if first_mutable and (rid, pid, 0) not in previous else -1)

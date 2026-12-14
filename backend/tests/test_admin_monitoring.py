@@ -210,6 +210,38 @@ def test_events_that_ran_out_of_retries_are_counted_as_dead_outside_the_queue_de
     assert body["totals"]["dead_events"] == 1
 
 
+def test_dead_event_covered_by_later_run_is_not_reported_unscheduled_and_can_be_acknowledged(
+        world, monkeypatch, db_conn):
+    from backend import jobs
+
+    monkeypatch.setattr(jobs, "RETRY_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(jobs, "MAX_EVENT_ATTEMPTS", 1)
+    monkeypatch.setattr(ai_contract, "_call_ai", failing_ai)
+    carol, bob = world["carol"], world["bob"]
+    post_booking(carol, booking(carol, world["other_station"], "c-dead-2"))
+    assert worker.run_once("test-worker") is True
+
+    as_admin()
+    other = queue_of(CLIENT.get("/api/v1/admin/jobs").json(), world["other_cluster"])
+    assert (other["dead_events"], other["dead_unscheduled"]) == (1, 1)
+
+    monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: answer(snapshot, solve_ms=5))
+    post_booking(bob, booking(bob, world["other_station"], "b-later"))
+    assert worker.run_once("test-worker") is True
+    as_admin()
+    other = queue_of(CLIENT.get("/api/v1/admin/jobs").json(), world["other_cluster"])
+    assert (other["dead_events"], other["dead_unscheduled"]) == (1, 0)
+
+    response = CLIENT.post("/api/v1/admin/events/dead/ack", json={"cluster_id": world["other_cluster"]})
+    assert response.status_code == 200
+    assert response.json()["acknowledged"] == 1
+    body = CLIENT.get("/api/v1/admin/jobs").json()
+    assert (body["totals"]["dead_events"], body["totals"]["dead_unscheduled"]) == (0, 0)
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM audit_log WHERE action = 'DEAD_EVENTS_ACKNOWLEDGED'")
+        assert cursor.fetchone()[0] == 1
+
+
 def test_finished_rounds_leave_the_queue_empty(world, monkeypatch):
     monkeypatch.setattr(ai_contract, "_call_ai", lambda snapshot: answer(snapshot, solve_ms=5))
     alice = world["alice"]

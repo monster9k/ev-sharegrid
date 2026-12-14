@@ -13,7 +13,9 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
+from backend import audit
 from backend.auth import AuthUser, require_roles
 from backend.db import dict_cursor, transaction
 from backend.errors import database_unavailable
@@ -151,9 +153,14 @@ def _queue(cursor: Any, cluster_id: int | None) -> dict[str, Any]:
             SELECT cluster_id,
                    COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_events,
                    COUNT(*) FILTER (WHERE status = 'FAILED') AS retrying_events,
-                   COUNT(*) FILTER (WHERE status = 'DEAD') AS dead_events,
+                   COUNT(*) FILTER (WHERE status = 'DEAD' AND acknowledged_at IS NULL) AS dead_events,
+                   COUNT(*) FILTER (WHERE status = 'DEAD' AND acknowledged_at IS NULL AND NOT EXISTS (
+                       SELECT 1 FROM optimization_run r
+                       WHERE r.cluster_id = e.cluster_id AND r.scenario_id IS NULL
+                         AND r.status <> 'ERROR' AND r.started_at > e.created_at
+                   )) AS dead_unscheduled,
                    MIN(created_at) FILTER (WHERE status IN ('PENDING', 'FAILED')) AS oldest_pending_at
-            FROM outbox_event
+            FROM outbox_event e
             WHERE cluster_id IS NOT NULL
             GROUP BY cluster_id
         )
@@ -164,6 +171,7 @@ def _queue(cursor: Any, cluster_id: int | None) -> dict[str, Any]:
                COALESCE(e.pending_events, 0) AS pending_events,
                COALESCE(e.retrying_events, 0) AS retrying_events,
                COALESCE(e.dead_events, 0) AS dead_events,
+               COALESCE(e.dead_unscheduled, 0) AS dead_unscheduled,
                e.oldest_pending_at
         FROM grid_cluster c
         LEFT JOIN job_counts j ON j.cluster_id = c.cluster_id
@@ -173,7 +181,8 @@ def _queue(cursor: Any, cluster_id: int | None) -> dict[str, Any]:
         """,
         {"cluster_id": cluster_id},
     )
-    counters = ("queued_jobs", "running_jobs", "failed_jobs", "pending_events", "retrying_events", "dead_events")
+    counters = ("queued_jobs", "running_jobs", "failed_jobs", "pending_events", "retrying_events", "dead_events",
+                "dead_unscheduled")
     queue = []
     for row in cursor.fetchall():
         item = {
@@ -242,3 +251,29 @@ def _jobs(cursor: Any, cluster_id: int | None, status: str | None, limit: int) -
             "run_ms": _ms_between(row["started_at"], row["finished_at"]),
         })
     return {"count": len(jobs), "jobs": jobs}
+
+
+class DeadAck(BaseModel):
+    cluster_id: int | None = Field(default=None, ge=1)
+
+
+@router.post("/events/dead/ack")
+def acknowledge_dead_events(body: DeadAck, admin: AuthUser = Depends(ADMIN)):
+    def run(cursor: Any) -> dict[str, Any]:
+        cursor.execute(
+            """
+            UPDATE outbox_event
+            SET acknowledged_at = CURRENT_TIMESTAMP, acknowledged_by = %(admin)s
+            WHERE status = 'DEAD' AND acknowledged_at IS NULL
+              AND (%(cluster_id)s::bigint IS NULL OR cluster_id = %(cluster_id)s)
+            RETURNING event_id
+            """,
+            {"admin": admin.user_id, "cluster_id": body.cluster_id},
+        )
+        ids = sorted(int(row["event_id"]) for row in cursor.fetchall())
+        if ids:
+            audit.record(cursor, admin, "DEAD_EVENTS_ACKNOWLEDGED", "grid_cluster", body.cluster_id,
+                         new={"event_ids": ids})
+        return {"acknowledged": len(ids), "event_ids": ids}
+
+    return _read(run)

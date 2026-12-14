@@ -910,6 +910,28 @@ def solve_master_lp(problem: NormProblem, time_budget_ms: int | None = None) -> 
     return combined
 
 
+def previous_plan(p: NormProblem) -> Solution | None:
+    rows = {k: kw for k, kw in p.previous_schedule.items() if k[0] in p.requests and not is_zero(kw, EPS_KW)}
+    if not any(t >= p.first_mutable_slot for _, _, t in rows):
+        return None
+    assign: dict[str, str] = {}
+    energy: dict[str, float] = defaultdict(float)
+    for (rid, pid, _), kw in sorted(rows.items(), key=lambda item: item[0][2]):
+        assign.setdefault(rid, pid)
+        energy[rid] += kw * p.dt
+    shortfall = {rid: snap(max(0.0, r.remaining_kwh - energy[rid])) for rid, r in p.requests.items()}
+    plan = Solution(assign, rows, SolverStatus.FEASIBLE, Algorithm.MASTER_LP, shortfall)
+    return plan if validate_solution(p, plan, strict=True).ok else None
+
+
+def keep_previous(p: NormProblem, sol: Solution) -> Solution:
+    plan = previous_plan(p)
+    if plan is None or _better(p, sol, plan):
+        return sol
+    return replace(sol, assign=plan.assign, power=plan.power, shortfall=plan.shortfall,
+                   stage_ms={**sol.stage_ms, "kept_previous": 0.0})
+
+
 def solve(problem: NormProblem) -> Solution:
     """Đường mặc định của API: Master LP (gán cổng LLF, chia ngân sách trạm, giải trạm song song).
 
@@ -933,7 +955,7 @@ def solve(problem: NormProblem) -> Solution:
     try:
         if p.time_budget_ms <= 1:
             raise TimeoutError("Ngân sách quá nhỏ để khởi tạo solver")
-        return solve_master_lp(p)
+        return keep_previous(p, solve_master_lp(p))
     except Exception as exc:
         logging.getLogger(__name__).info("Dùng LLF: %s",exc)
         left = max(0,int(p.time_budget_ms-1000*(perf_counter()-start)))

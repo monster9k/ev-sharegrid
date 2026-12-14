@@ -17,24 +17,38 @@ from backend.clock import SLOT
 
 TITLE = "Lịch sạc đã thay đổi"
 
-# Lý do theo trigger_type của outbox event/job (route nào xếp tối ưu lại).
 TRIGGER_REASONS = {
     "NEW_BOOKING": "có yêu cầu sạc mới trong cụm",
     "USER_CANCEL": "có yêu cầu sạc trong cụm vừa bị hủy",
     "LATE_CHECKIN": "có xe báo đến trễ",
+    "LATE_ARRIVAL": "có xe báo đến trễ",
+    "SESSION_STOPPED": "có xe dừng sạc sớm, cổng được giải phóng",
+    "USER_STOPPED": "có xe dừng sạc sớm, cổng được giải phóng",
+    "SESSION_COMPLETED": "có phiên sạc vừa hoàn tất, cổng được giải phóng",
+    "SWEEP": "có yêu cầu quá giờ hoặc không đến được giải phóng chỗ",
+    "WALKIN_HELD": "có xe đến trực tiếp được giữ cổng",
     "PORT_FAULT": "một cổng sạc chuyển sang bảo trì hoặc ngừng hoạt động",
     "PORT_RESTORED": "một cổng sạc hoạt động trở lại",
+    "PORT_STATUS_CHANGED": "trạng thái một cổng sạc thay đổi",
     "GRID_LIMIT_CHANGED": "trần công suất của cụm thay đổi",
+    "CLUSTER_UPDATED": "thông tin cụm điều phối thay đổi",
     "STATION_VERIFIED": "có trạm được duyệt vào cụm",
-    "STATION_UNVERIFIED": "một trạm trong cụm bị hủy duyệt hoặc khóa",
+    "STATION_UNVERIFIED": "một trạm trong cụm bị hủy duyệt",
+    "STATION_LOCKED": "một trạm trong cụm bị khóa",
+    "STATION_FAULT": "một trạm trong cụm tạm ngừng hoạt động",
+    "STATION_RESTORED": "một trạm trong cụm hoạt động trở lại",
+    "STATION_UPDATED": "thông tin một trạm trong cụm thay đổi",
+    "STATION_STATUS_CHANGED": "trạng thái một trạm trong cụm thay đổi",
     "TARIFF_CHANGED": "biểu giá điện của cụm thay đổi",
     "PERIODIC": "tối ưu lại định kỳ mỗi 15 phút",
+    "OPTIMIZATION_REQUESTED": "hệ thống tối ưu lại cụm",
 }
+UNKNOWN_REASON = "có thay đổi khác trong cụm"
 
 
 def reason_for(trigger_codes: Sequence[str]) -> dict[str, Any]:
     codes = list(dict.fromkeys(code for code in trigger_codes if code))
-    parts = [TRIGGER_REASONS.get(code, f"sự kiện {code}") for code in codes]
+    parts = list(dict.fromkeys(TRIGGER_REASONS.get(code, UNKNOWN_REASON) for code in codes))
     return {"codes": codes, "message": "; ".join(parts) or "hệ thống tối ưu lại cụm"}
 
 
@@ -127,4 +141,4 @@ def schedule_change_notice(
     return TITLE, body, payload
 
 
-__all__ = ["TRIGGER_REASONS", "reason_for", "schedule_change_notice", "segments"]
+__all__ = ["TRIGGER_REASONS", "UNKNOWN_REASON", "reason_for", "schedule_change_notice", "segments"]
