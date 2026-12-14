@@ -941,10 +941,11 @@ def keep_previous(p: NormProblem, sol: Solution) -> Solution:
 def solve(problem: NormProblem) -> Solution:
     """Đường mặc định của API: Master LP (gán cổng LLF, chia ngân sách trạm, giải trạm song song).
 
-    Chốt theo benchmark EV-N07 (11/12/2026, 22 kịch bản × TOU/FLAT, ai_engine/benchmark_real.json):
-    trên 60 lượt cụm mà LP_MPC chạy đường riêng (≤ DECOMPOSE_THRESHOLD request), Master LP thiếu
-    ít hơn ở 40 lượt, LP_MPC ở 9, chênh < 1 kWh ở 11; tổng thiếu 48.699 so với 68.622 kWh và tổng
-    solve_ms 371 so với 534 s. LP_MPC và MILP_MPC vẫn chạy được qua /ai/benchmark.
+    Chốt theo Q5 = A với benchmark 14/12/2026 (code 38cafb0, 22 kịch bản × TOU/FLAT, seed 42,
+    docs/benchmark/benchmark_t15.json): trên 58 lượt cụm mà LP_MPC chạy đường riêng (≤ DECOMPOSE_THRESHOLD
+    request), Master LP thiếu ít hơn ở 26 lượt, LP_MPC ở 21, chênh < 1 kWh ở 11; tổng thiếu 27.873 so với
+    30.598 kWh và tổng solve_ms 264 so với 433 s. MILP_MPC chỉ tự xếp được 1/34 cụm (TOU) nên chỉ dùng
+    qua /ai/benchmark và cho bài nhỏ.
     """
     # Có thể đổi cổng dự phòng trước khi xe bắt đầu sạc.
     changed = {}

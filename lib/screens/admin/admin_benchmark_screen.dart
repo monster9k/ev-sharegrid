@@ -28,6 +28,13 @@ const benchmarkAlgorithms = [
 /// The hand-checked example (report §16.5), sent as a snapshot labelled
 /// `page20` until the backend has registered it as a scenario.
 const _page20Key = 'page20';
+
+const milpMpcLimitNote =
+    'MILP_MPC giải cả cụm bằng SCIP (chọn cả cổng), chỉ dùng để đối chiếu và kiểm chứng bài nhỏ; '
+    'hệ thống xếp lịch bằng MASTER_LP. Số đo 14/12/2026 (code 38cafb0, seed 42, giá TOU, 10 s mỗi cụm, '
+    'Intel i5-13420H): bài 8 request giải tối ưu; trên 22 kịch bản benchmark (47–344 request mỗi cụm) '
+    'MILP_MPC tự xếp được 1/34 cụm (59 request), 30 cụm trả lịch LLF (FALLBACK), '
+    '3 cụm trên 250 request chuyển sang MASTER_LP.';
 const _page20Asset = 'ai_engine/samples/page20_input.json';
 
 /// A5 – Benchmark Lab: chọn kịch bản + thuật toán, chạy, xem lịch sử đo.
@@ -57,7 +64,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
   bool _algorithmsFromAi = false;
   String? _scenarioError;
   String? _selectedKey;
-  final Set<String> _algorithms = {'MILP_MPC', 'LLF'};
+  final Set<String> _algorithms = {'MASTER_LP', 'LLF'};
   int _repeats = 1;
 
   // Latest run.
@@ -460,6 +467,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
           ),
         ],
       ),
+      if (_algorithms.contains('MILP_MPC')) const InfoNote(milpMpcLimitNote),
       if (!_algorithmsFromAi && _scenarios.isNotEmpty)
         const InfoNote(
           'Chưa đọc được danh sách thuật toán từ AI Engine; đang hiện các thuật toán theo hợp đồng API.',
