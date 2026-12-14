@@ -8,6 +8,11 @@ ZERO_MINIMUM_ON_KW = 0.001
 # Dung sai khi kiểm số kWh đã cam kết (1 Wh): polish() có thể bớt ~2,5e-4 kWh mỗi slot
 # để sửa dung sai trần của SCIP, không được coi là phá cam kết.
 COMMIT_EPS_KWH = 1e-3
+LEX_TOL_KWH = 1e-4
+LEX_TOL_KW = 1e-4
+LEX_TOL_FAIR = 1e-5
+LEX_TOL_VND = 1e-2
+LEX_TOL_REL = 1e-6
 # "Làm tròn theo giờ": khối dài bội số 4 slot (1 giờ), sạc xong xe giữ cổng tối đa
 # HOURLY_HOLD_SLOTS slot (1 slot = 15 phút, trong giới hạn 15–20 phút người dùng chốt).
 HOURLY_BLOCK_SLOTS = 4
@@ -49,6 +54,11 @@ DECOMPOSE_THRESHOLD = positive("DECOMPOSE_THRESHOLD", 250)
 # của một trạm để giải bằng MILP cổng cố định; trạm lớn hơn dùng LLF trong ngân sách được cấp.
 MASTER_LP_THREADS = positive("MASTER_LP_THREADS", min(4, os.cpu_count() or 1))
 STATION_MILP_LIMIT = positive("STATION_MILP_LIMIT", 80)
+MILP_STAGE_NODE_LIMIT = int(os.getenv("MILP_STAGE_NODE_LIMIT", "200"))
+MILP_ROOT_CUT_ROUNDS = positive("MILP_ROOT_CUT_ROUNDS", 1)
+MILP_DISCARD_TIME_CUT = os.getenv("MILP_DISCARD_TIME_CUT", "0") == "1"
+if MILP_STAGE_NODE_LIMIT < 0:
+    raise ValueError("MILP_STAGE_NODE_LIMIT phải không âm (0 = chỉ dừng theo thời gian)")
 # Ngân sách LLF của POST /ai/feasibility (Backend gọi đồng bộ khi đặt lịch, timeout ngắn).
 FEASIBILITY_TIME_BUDGET_MS = positive("FEASIBILITY_TIME_BUDGET_MS", 1500)
 # Gộp thời gian theo MPC trong MILP: giữ slot 15 phút trong MPC_FINE_HOURS giờ đầu,

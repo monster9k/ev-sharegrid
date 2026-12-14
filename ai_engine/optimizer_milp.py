@@ -8,14 +8,17 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar, copy_context
 from dataclasses import replace
+from math import inf
 from threading import Timer
 from time import perf_counter
+from typing import Callable
 
 from . import settings
 from .baselines import solve_llf
-from .normalizer import NormProblem, Solution, hour_slot
-from .schemas import Algorithm, FallbackReason, SolverStatus
+from .normalizer import NormProblem, Solution, hour_slot, natural_id
+from .schemas import Algorithm, FallbackReason, RequestStatus, SolverStatus
 from .settings import (COMMIT_EPS_KWH, DECOMPOSE_THRESHOLD, EPS_KW, EPS_KWH, HOURLY_BLOCK_SLOTS,
+                       LEX_TOL_FAIR, LEX_TOL_KW, LEX_TOL_KWH, LEX_TOL_REL, LEX_TOL_VND,
                        is_leq, is_zero, minimum_active_power, snap)
 from .validator import validate_solution
 
@@ -28,6 +31,22 @@ def _stop(best: Solution, reason: FallbackReason) -> Solution:
     if best.status == SolverStatus.FALLBACK:
         return replace(best, fallback_reason=reason)
     return best
+
+
+def scip_parameters(seed: int, limit_root_cuts: bool = False) -> str:
+    parameters = [f"randomization/randomseedshift = {seed % 2147483647}"]
+    if sys.platform == "win32":
+        parameters.append("timing/clocktype = 1")
+    if settings.MILP_STAGE_NODE_LIMIT:
+        parameters += [f"limits/nodes = {settings.MILP_STAGE_NODE_LIMIT}", "presolving/maxrestarts = 0"]
+        if limit_root_cuts:
+            parameters.append(f"separating/maxroundsroot = {settings.MILP_ROOT_CUT_ROUNDS}")
+    return "\n".join(parameters)
+
+
+def _time_cut(model, status: int, lp: bool) -> bool:
+    return (status == model.FEASIBLE and not lp and bool(settings.MILP_STAGE_NODE_LIMIT)
+            and model.nodes() < settings.MILP_STAGE_NODE_LIMIT)
 
 
 def _solve_stage(model, stage_ms: int, lp: bool) -> int:
@@ -59,6 +78,8 @@ def _solve_stage(model, stage_ms: int, lp: bool) -> int:
 # SCIP chấp nhận vi phạm ràng buộc cỡ 1e-6 tương đối (~1e-4 kW ở trần 100 kW) trong khi
 # Validator chỉ cho 1e-6 tuyệt đối. Vi phạm nhỏ hơn ngưỡng này được sửa bằng cách GIẢM công suất.
 POLISH_KW = 1e-3
+FIRST_STAGE_SHARE = 0.6
+LOCK_TOL_REL = 1e-7
 
 
 def polish(p: NormProblem, sol: Solution, fixed: dict[tuple[str, str, int], float]) -> None:
@@ -145,6 +166,69 @@ def time_groups(p: NormProblem) -> tuple[int, int]:
     return k, p.first_mutable_slot + round(settings.MPC_FINE_HOURS * 4)
 
 
+def equivalence_groups(p: NormProblem) -> list[tuple[str, ...]]:
+    found: dict[tuple, list[str]] = defaultdict(list)
+    for rid, r in p.requests.items():
+        found[r.priority_weight, r.station_id, r.arrival_slot, r.departure_slot].append(rid)
+    return [tuple(ids) for ids in found.values() if len(ids) > 1]
+
+
+def fairness_value(p: NormProblem, groups: list[tuple[str, ...]], shortfall: dict[str, float]) -> float:
+    total = 0.0
+    for members in groups:
+        total += min((p.requests[rid].remaining_kwh - shortfall.get(rid, p.requests[rid].remaining_kwh))
+                     / p.requests[rid].remaining_kwh for rid in members)
+    return total
+
+
+def tie_break_order(p: NormProblem) -> list[str]:
+    def key(rid: str) -> tuple:
+        r = p.requests[rid]
+        hours = (r.departure_time - p.snapshot_time).total_seconds() / 3600
+        slack = hours - r.remaining_kwh / r.feasible_max_kw if r.feasible_max_kw > EPS_KW else inf
+        return (-r.priority_weight, slack, r.departure_time, r.arrival_time, natural_id(rid))
+
+    return sorted(p.requests, key=key)
+
+
+def order_interchangeable(p: NormProblem, sol: Solution) -> Solution:
+    rank = {rid: i for i, rid in enumerate(tie_break_order(p))}
+    previous = {rid for rid, _, _ in p.previous_schedule} | set(p.prior_on_slot)
+    groups: dict[tuple, list[str]] = defaultdict(list)
+    for rid, r in p.requests.items():
+        if rid in previous or r.locked_port_id or r.commit_kwh > EPS_KWH or r.status == RequestStatus.CHARGING:
+            continue
+        groups[r.station_id, r.connector_type, r.vehicle_max_kw, r.feasible_max_kw, r.arrival_slot,
+               r.departure_slot, tuple(r.active_slots), r.remaining_kwh, r.priority_weight, r.candidate_ports,
+               r.hourly_rounding].append(rid)
+    assign, power, shortfall = dict(sol.assign), dict(sol.power), dict(sol.shortfall)
+    changed = False
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        plans = []
+        for rid in members:
+            rows = sorted((pid, t, kw) for (owner, pid, t), kw in sol.power.items() if owner == rid)
+            plans.append((sol.shortfall.get(rid, p.requests[rid].remaining_kwh), rows, sol.assign.get(rid), rid))
+        plans.sort(key=lambda plan: (plan[0], -sum(kw for _, _, kw in plan[1]), plan[1], rank[plan[3]]))
+        for rid, (short, rows, port, source) in zip(sorted(members, key=rank.__getitem__), plans):
+            if rid == source:
+                continue
+            changed = True
+            for key in [k for k in power if k[0] == rid]:
+                del power[key]
+            assign.pop(rid, None)
+        for rid, (short, rows, port, source) in zip(sorted(members, key=rank.__getitem__), plans):
+            if rid == source:
+                continue
+            for pid, t, kw in rows:
+                power[rid, pid, t] = kw
+            if port is not None:
+                assign[rid] = port
+            shortfall[rid] = short
+    return replace(sol, assign=assign, power=power, shortfall=shortfall) if changed else sol
+
+
 def _optimize(p: NormProblem, prefer_lp: bool, seed: Solution | None = None,
               label: Algorithm | None = None, single: bool = False) -> Solution:
     """Chạy mô hình và gắn thời gian từng giai đoạn (stage_ms) vào nghiệm trả về.
@@ -152,7 +236,7 @@ def _optimize(p: NormProblem, prefer_lp: bool, seed: Solution | None = None,
     seed: nghiệm LLF đã có (hợp lệ với p) để khỏi giải lại; label: tên thuật toán ghi vào nghiệm.
     """
     timings: dict[str, float] = {}
-    sol = _optimize_timed(p, prefer_lp, timings, seed, label, single)
+    sol = order_interchangeable(p, _optimize_timed(p, prefer_lp, timings, seed, label, single))
     sol.stage_ms = {**sol.stage_ms, **timings}
     return sol
 
@@ -160,22 +244,15 @@ def _optimize(p: NormProblem, prefer_lp: bool, seed: Solution | None = None,
 def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                     given_seed: Solution | None = None, label: Algorithm | None = None,
                     single: bool = False) -> Solution:
-    """Tối ưu lần lượt thiếu điện, công bằng theo nhóm, giá và độ ổn định.
-
-    single=True (bài toán con của Master LP): một tầng duy nhất M·thiếu điện có trọng số + chi phí
-    với M = 1000 × giá cao nhất + 1, để SCIP dùng trọn thời gian thay vì presolve lại mỗi tầng.
-    """
     from ortools.linear_solver import pywraplp
 
     begin = perf_counter()
-    # Chừa 10% ngân sách: SCIP trên Windows có thể dừng trễ vài trăm ms sau khi bị ngắt.
     end = begin+0.9*p.time_budget_ms/1000
     old = p.previous_schedule
     fixed = {k:v for k,v in old.items() if k[2]<p.first_mutable_slot and not is_zero(v, EPS_KW)}
     seed = given_seed or solve_llf(replace(p,time_budget_ms=p.time_budget_ms//5))
-    seed = replace(seed, stage_ms={})
+    seed = replace(seed, stage_ms={}, status=SolverStatus.FALLBACK)
     timings["llf_seed"] = (perf_counter()-begin)*1000
-    seed.status = SolverStatus.FALLBACK
     if not validate_solution(p,seed).ok:
         raise ValueError("Lịch khóa không khả thi")
     occupied = set()
@@ -197,7 +274,6 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
     aggregated = block > 1 and coarse_from < p.T
 
     def group(t: int) -> int:
-        """Slot đại diện: giữ nguyên slot 15 phút ở phần đầu, gộp khối phía sau."""
         return t if not aggregated or t < coarse_from else coarse_from + (t - coarse_from) // block * block
 
     m = pywraplp.Solver.CreateSolver("GLOP" if lp else "SCIP")
@@ -205,18 +281,11 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         raise RuntimeError("Thiếu backend OR-Tools")
     if not lp:
         m.SetNumThreads(1)
-        parameters = f"randomization/randomseedshift = {BENCHMARK_SEED.get() % 2147483647}"
-        if sys.platform == "win32":
-            # SCIP's Windows wall clock can report a whole second during presolve.
-            parameters += "\ntiming/clocktype = 1"
-        m.SetSolverSpecificParametersAsString(parameters)
-    ps, xs, gaps, floors = {}, {}, {}, {}
-    # Cam kết kWh: cứng thì chặn biến thiếu điện; hạ cấp (cổng/trạm hỏng) thì phạt rất nặng.
+        m.SetSolverSpecificParametersAsString(scip_parameters(BENCHMARK_SEED.get(), limit_root_cuts=single or prefer_lp))
+    ps, xs, gaps = {}, {}, {}
     commit_gaps: dict[str, object] = {}
     has_hard_commit = False
-    # Slot xe làm tròn theo giờ còn giữ cổng sau khi sạc xong: chặn xe khác dùng cổng đó.
     holds: dict[tuple[str, int], list] = defaultdict(list)
-    # Biến dùng chung cho mọi slot 15 phút trong cùng khối gộp: (rid, pid, slot đại diện).
     shared: dict[tuple[str, str, int], tuple] = {}
     ports, stations, grid = defaultdict(list),defaultdict(list),defaultdict(list)
     peak = m.NumVar(0,p.grid_limit_kw,"")
@@ -233,9 +302,6 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
             else:
                 gap.SetUb(max(0.0, r.remaining_kwh - r.commit_kwh))
                 has_hard_commit = True
-        if r.priority_weight not in floors:
-            floors[r.priority_weight] = m.NumVar(0,1,"")
-        m.Add(r.remaining_kwh*floors[r.priority_weight]<=r.remaining_kwh-gap)
         for pid in r.candidate_ports:
             port = p.ports[pid]
             if not lp:
@@ -255,7 +321,6 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                     continue
                 g = group(t)
                 if (rid, pid, g) in shared:
-                    # Slot thuộc khối gộp đã có biến: cùng công suất và trạng thái bật cả khối.
                     v, x = shared[rid, pid, g]
                     ps[k] = v
                     if not lp:
@@ -267,8 +332,6 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                 else:
                     v=ps[k]=m.NumVar(0,hi,"")
                     x = None
-                    # m.Add overloads these operators to create exact symbolic MILP constraints.
-                    # EPS_KW is for checks on concrete floating-point solver results, never to relax caps.
                     if k in fixed:
                         m.Add(v==fixed[k])
                     if not lp:
@@ -280,8 +343,6 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                         if port.control_type=="ON_OFF_SWITCH":
                             m.Add(v==port.max_power_kw*x)
                         else:
-                            # Nếu sàn đầu vào là 0, biến bật vẫn phải có công suất
-                            # dương vượt dung sai của validator.
                             minimum = minimum_active_power(port.min_power_kw, min(hi, fixed.get(k, hi)))
                             m.Add(v>=minimum*x)
                         hints.extend([(x,int(k in seed.power)),(v,seed.power.get(k,0))])
@@ -306,7 +367,7 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
             starts = []
             for t, indicators in on_by_slot.items():
                 if aggregated and t - 1 in on_by_slot and group(t - 1) == group(t):
-                    continue  # Cùng khối gộp với slot trước nên không thể bắt đầu ở đây.
+                    continue
                 start = m.BoolVar("")
                 before = 1 if t - 1 == previous_on else m.Sum(on_by_slot.get(t - 1, ()))
                 on = m.Sum(indicators)
@@ -314,15 +375,12 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                 m.Add(start <= on)
                 m.Add(start <= 1 - before)
                 if rounding and not hour_slot(p, t):
-                    m.Add(start == 0)  # Làm tròn theo giờ: khối chỉ bắt đầu lúc :00.
+                    m.Add(start == 0)
                 starts.append(start)
                 hints.append((start, int(t in seed_slots and t - 1 not in seed_slots
                                          and t - 1 != previous_on)))
             m.Add(m.Sum(starts) <= int(previous_on is None))
             if rounding:
-                # Số slot sạc L = 4q - e: khối làm tròn lên bội số 1 giờ, e = 1 nghĩa là xe giữ
-                # cổng thêm 1 slot (15 phút) sau khi sạc xong; slot giữ đó phải còn trong giờ đỗ
-                # và không có xe khác cấp điện tại cổng.
                 blocks = m.IntVar(0, p.T // HOURLY_BLOCK_SLOTS + 1, "")
                 idle = m.BoolVar("")
                 m.Add(m.Sum([x for xs_t in on_by_slot.values() for x in xs_t])
@@ -337,7 +395,7 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                             continue
                         x_next = xs.get((rid, pid, nxt))
                         if x_next is None or nxt >= r.departure_slot:
-                            m.Add(idle <= 1 - x_prev)  # Khối kết thúc sát giờ rời/đóng cửa: không giữ cổng.
+                            m.Add(idle <= 1 - x_prev)
                             continue
                         hold = m.NumVar(0, 1, "")
                         m.Add(hold >= x_prev - x_next + idle - 1)
@@ -349,7 +407,8 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         m.Add(total+m.Sum(holds.get((pid,t),[]))<=1)
         if p.ports[pid].control_type=="ON_OFF_SWITCH":
             switches[pid,t]=total
-    for pid,t in sorted(switches.keys()|{(pid,t+1) for pid,t in switches if t+1<p.T}):
+    switch_keys = sorted(switches.keys()|{(pid,t+1) for pid,t in switches if t+1<p.T})
+    for pid,t in switch_keys:
         delta=switches.get((pid,t),0)-switches.get((pid,t-1),0)
         d=m.NumVar(0,1,"")
         m.Add(d>=delta)
@@ -357,8 +416,6 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         penalties.append(d)
     for (sid,t),vs in stations.items():
         m.Add(m.Sum(vs)<=p.stations[sid].station_power_kw)
-    seed_energy = _energy(p, seed)
-    # LLF không giữ cứng được cam kết; khi seed phá cam kết cứng thì cam kết đứng trên mốc seed.
     seed_kept = hard_commits_kept(p, seed)
     for t, vs in grid.items():
         m.Add(m.Sum(vs)<=peak)
@@ -366,109 +423,161 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
             m.Add(m.Sum(vs)<=p.grid_cap(t))
     if hints:
         m.SetHint(*zip(*hints))
-    objectives=[m.Sum([p.requests[r].priority_weight*g for r,g in gaps.items()]),
-                *[-floors[w] for w in sorted(floors,reverse=True)],m.Sum(costs),peak+m.Sum(penalties)]
-    names=["shortfall",*[f"fairness_w{w:g}" for w in sorted(floors,reverse=True)],"cost","peak_stability"]
-    short_expr = objectives[0]
-    commit_expr = m.Sum(list(commit_gaps.values())) if commit_gaps else None
-    if commit_expr is not None:
-        objectives = [commit_expr, *objectives]
-        names = ["commitment", *names]
+    groups = equivalence_groups(p)
+    floors = []
+    for members in groups:
+        floor = m.NumVar(0, 1, "")
+        for rid in members:
+            remaining = p.requests[rid].remaining_kwh
+            m.Add(remaining*floor <= remaining-gaps[rid])
+        floors.append(floor)
+    order = tie_break_order(p)
+    rank = {rid: len(order)-i for i, rid in enumerate(order)}
+    mutable_keys = [k for k in ps if old and k[2] >= p.first_mutable_slot]
+
+    def commit_value(sol: Solution) -> float:
+        return commit_gap(p, sol, soft_only=True)
+
+    def short_value(sol: Solution) -> float:
+        return sum(p.requests[r].priority_weight * sol.shortfall.get(r, p.requests[r].remaining_kwh) for r in gaps)
+
+    def fair_value(sol: Solution) -> float:
+        return -fairness_value(p, groups, sol.shortfall)
+
+    def cost_value(sol: Solution) -> float:
+        return _cost(p, sol)
+
+    def stability_value(sol: Solution) -> float:
+        load: dict[int, float] = defaultdict(float)
+        on = set()
+        for (_, pid, t), kw in sol.power.items():
+            load[t] += kw
+            on.add((pid, t))
+        value = max(load.values(), default=0.0)
+        value += sum(abs(sol.power.get(k, 0.0) - old.get(k, 0.0)) for k in mutable_keys)
+        value += sum(abs(int((pid, t) in switches and (pid, t) in on)
+                         - int((pid, t-1) in switches and (pid, t-1) in on)) for pid, t in switch_keys)
+        return value
+
+    def tie_value(sol: Solution) -> float:
+        return sum(rank[rid] * sol.shortfall.get(rid, p.requests[rid].remaining_kwh) for rid in gaps)
+
+    kwh_tol = max(LEX_TOL_KWH, POLISH_KW * p.dt * len(p.requests))
+    short_expr = m.Sum([p.requests[r].priority_weight*g for r,g in gaps.items()])
+    cost_expr = m.Sum(costs)
+    levels: list[tuple[str, object, Callable[[Solution], float], float]] = []
+    if commit_gaps:
+        levels.append(("commitment", m.Sum(list(commit_gaps.values())), commit_value, COMMIT_EPS_KWH))
+    levels.append(("shortfall", short_expr, short_value, kwh_tol))
+    if floors:
+        levels.append(("fairness", -m.Sum(floors), fair_value, LEX_TOL_FAIR))
+    levels.append(("cost", cost_expr, cost_value, LEX_TOL_VND))
+    if not single:
+        levels.append(("peak_stability", peak + m.Sum(penalties), stability_value, LEX_TOL_KW))
+        levels.append(("tiebreak", m.Sum([rank[r]*g for r, g in gaps.items()]), tie_value, LEX_TOL_KWH))
+    names = [name for name, *_ in levels]
     if single:
         big = 1000*max(p.price, default=1)+1
-        weighted_obj = short_expr*big+m.Sum(costs)
-        if commit_expr is not None:
-            weighted_obj += commit_expr*(big*commit_weight(p))
-        objectives=[weighted_obj]
-        names=["weighted"]
+        weighted_obj = short_expr*big+cost_expr
+        if commit_gaps:
+            weighted_obj += levels[0][1]*(big*commit_weight(p))
+        through = names.index("shortfall") + 1
+        if not floors:
+            through = len(levels)
+        stages = [("weighted", weighted_obj, through)]
+        stages += [(name, levels[j][1], j+1) for j, name in enumerate(names) if j >= through]
+    else:
+        stages = [(name, levels[j][1], j+1) for j, name in enumerate(names)]
     timings["model_build"] = (perf_counter()-begin)*1000 - timings["llf_seed"]
-    def weighted_shortfall(solution: Solution) -> float:
-        return sum(p.requests[r].priority_weight * solution.shortfall[r] for r in gaps)
 
-    seed_weighted = weighted_shortfall(seed)
-    seed_total = sum(seed.shortfall[r] for r in gaps)
-    seed_soft = sum(max(0.0, p.requests[r].commit_kwh - seed_energy[r]) for r in commit_gaps)
-    if seed_kept:
-        m.Add(short_expr <= seed_weighted + EPS_KWH)
-        m.Add(m.Sum(list(gaps.values())) <= seed_total + EPS_KWH)
-        if commit_expr is not None:
-            m.Add(commit_expr <= seed_soft + EPS_KWH)
-    # Bound cumulative rounding error for a whole slot and for a long session.
+    def values(sol: Solution) -> list[float]:
+        return [fn(sol) for _, _, fn, _ in levels]
+
+    def worse(candidate: list[float], incumbent: list[float], upto: int) -> bool:
+        for j in range(upto):
+            tol = levels[j][3] + abs(incumbent[j]) * LEX_TOL_REL
+            if candidate[j] < incumbent[j] - tol:
+                return False
+            if candidate[j] > incumbent[j] + tol:
+                return True
+        return False
+
     rounding_error = EPS_KW / max(1, len(p.requests), p.T * p.dt)
-    best=seed
+    best = seed
+    best_values = values(seed)
+    covered = 0
     all_optimal = True
     last_reason = FallbackReason.TIME_BUDGET_EXHAUSTED
-    for i,obj in enumerate(objectives):
+    for i, (name, obj, upto) in enumerate(stages):
         ms=int((end-perf_counter())*1000)
         if ms<=0:
-            return _stop(best, FallbackReason.TIME_BUDGET_EXHAUSTED)
+            all_optimal = False
+            last_reason = FallbackReason.TIME_BUDGET_EXHAUSTED
+            break
         m.Minimize(obj)
-        stage_ms = max(1, ms // (len(objectives) - i))
+        stage_ms = max(1, int(ms * FIRST_STAGE_SHARE) if i == 0 and len(stages) > 1 else ms // (len(stages) - i))
         stage_start = perf_counter()
         status = _solve_stage(m, stage_ms, lp)
-        timings[f"milp_{names[i]}"] = (perf_counter()-stage_start)*1000
+        timings[f"milp_{name}"] = (perf_counter()-stage_start)*1000
+        if settings.MILP_DISCARD_TIME_CUT and _time_cut(m, status, lp):
+            LOG.info("Tầng %d dừng theo thời gian trước giới hạn nút, giữ nghiệm tầng trước", i)
+            status = m.NOT_SOLVED
         all_optimal &= status == m.OPTIMAL
         if status == m.NOT_SOLVED:
             LOG.info("Tầng %d hết thời gian trước khi có nghiệm", i)
             last_reason = FallbackReason.TIME_BUDGET_EXHAUSTED
-            continue
-        if status not in (m.OPTIMAL,m.FEASIBLE):
+        elif status not in (m.OPTIMAL,m.FEASIBLE):
             LOG.info("Tầng %d: OR-Tools status=%s", i, status)
             if status == m.INFEASIBLE and has_hard_commit and not seed_kept:
-                # Không lịch nào giữ đủ mọi số kWh đã cam kết: trả LLF (ưu tiên xe có cam kết).
                 return _stop(best, FallbackReason.COMMITMENT_INFEASIBLE)
-            if aggregated and status == m.INFEASIBLE:
-                # Lưới gộp không biểu diễn được lịch tốt bằng nghiệm LLF ban đầu.
+            if status == m.INFEASIBLE and (aggregated or covered):
                 return _stop(best, FallbackReason.SEED_NOT_IMPROVED)
             return _stop(best, FallbackReason.SOLVER_ERROR)
-        sol=Solution({}, {},SolverStatus.FEASIBLE,label or (Algorithm.LP_MPC if lp else Algorithm.MILP_MPC),
-                     {rid:snap(max(0,g.solution_value())) for rid,g in gaps.items()})
-        for rid,r in p.requests.items():
-            if r.locked_port_id in r.candidate_ports:
-                sol.assign[rid]=r.locked_port_id
-        for k,v in ps.items():
-            rid, pid, _ = k
-            port = p.ports[pid]
-            kw = snap(v.solution_value(), EPS_KW)
-            if port.control_type == "ON_OFF_SWITCH":
-                kw = port.max_power_kw if xs[k].solution_value() > 0.5 else 0.0
-            elif k in fixed:
-                kw = fixed[k]
+        else:
+            sol=Solution({}, {},SolverStatus.FEASIBLE,label or (Algorithm.LP_MPC if lp else Algorithm.MILP_MPC),
+                         {rid:snap(max(0,g.solution_value())) for rid,g in gaps.items()})
+            for rid,r in p.requests.items():
+                if r.locked_port_id in r.candidate_ports:
+                    sol.assign[rid]=r.locked_port_id
+            for k,v in ps.items():
+                rid, pid, _ = k
+                port = p.ports[pid]
+                kw = snap(v.solution_value(), EPS_KW)
+                if port.control_type == "ON_OFF_SWITCH":
+                    kw = port.max_power_kw if xs[k].solution_value() > 0.5 else 0.0
+                elif k in fixed:
+                    kw = fixed[k]
+                else:
+                    rounded = round(kw, 6)
+                    if is_zero(kw - rounded, rounding_error):
+                        kw = rounded
+                if not is_zero(kw, EPS_KW):
+                    sol.assign[rid] = pid
+                    sol.power[k] = kw
+            polish(p, sol, fixed)
+            report = validate_solution(p, sol, strict=True)
+            if not report.ok:
+                LOG.info("Tầng %d: validator từ chối nghiệm: %s", i, report.violations[:3])
+                return _stop(best, FallbackReason.SOLVER_ERROR)
+            candidate = values(sol)
+            if worse(candidate, best_values, upto):
+                LOG.info("Tầng %d: nghiệm kém hơn nghiệm đang giữ, bỏ", i)
+                last_reason = FallbackReason.SEED_NOT_IMPROVED
             else:
-                rounded = round(kw, 6)
-                if is_zero(kw - rounded, rounding_error):
-                    kw = rounded
-            if not is_zero(kw, EPS_KW):
-                sol.assign[rid] = pid
-                sol.power[k] = kw
-        polish(p, sol, fixed)
-        report = validate_solution(p, sol, strict=True)
-        if not report.ok:
-            LOG.info("Tầng %d: validator từ chối nghiệm: %s", i, report.violations[:3])
-            return _stop(best, FallbackReason.SOLVER_ERROR)
-        weighted = weighted_shortfall(sol)
-        soft = commit_gap(p, sol, soft_only=True)
-        # Sai số dung sai sau polish được coi là bằng nhau, không phải nghiệm tệ hơn.
-        tol = max(EPS_KWH, POLISH_KW * p.dt * len(p.requests))
-        refs = ([seed] if seed_kept else []) + ([best] if best is not seed else [])
-        if (any(not is_leq(soft, commit_gap(p, ref, soft_only=True), tol)
-                or (is_leq(commit_gap(p, ref, soft_only=True), soft, tol)
-                    and not is_leq(weighted, weighted_shortfall(ref), tol)) for ref in refs)
-                or (seed_kept and not is_leq(sum(sol.shortfall.values()), seed_total, tol))):
-            LOG.info("Tầng %d: nghiệm vượt giới hạn điện thiếu", i)
-            return _stop(best, FallbackReason.SOLVER_ERROR)
-        if (status == m.FEASIBLE and i == 0 and seed_kept and is_leq(seed_soft, soft)
-                and is_leq(seed_weighted, weighted) and not single):
-            # Ràng buộc seed đã có trong mô hình. Dùng thời gian còn lại cho các tầng sau.
-            last_reason = FallbackReason.SEED_NOT_IMPROVED
-            continue
-        best=sol
-        if i==len(objectives)-1 and all_optimal:
-            best.status=SolverStatus.OPTIMAL
-        elif i<len(objectives)-1:
-            # Slack for lexicographic objective locking (also applies to price and fairness).
-            m.Add(obj<=m.Objective().Value()+1e-8)
-    return _stop(best, last_reason)
+                best, best_values = sol, candidate
+        if best is seed and aggregated:
+            return _stop(seed, last_reason)
+        if i < len(stages)-1:
+            for j in range(covered, upto):
+                expr, value = levels[j][1], best_values[j]
+                slack = LOCK_TOL_REL * (1 + abs(value)) if best is not seed else LEX_TOL_KWH + abs(value) * LEX_TOL_REL
+                m.Add(expr <= value + slack)
+        covered = upto
+    if best is seed:
+        return _stop(seed, last_reason)
+    if all_optimal and covered == len(levels):
+        best.status = SolverStatus.OPTIMAL
+    return best
 
 
 def solve_milp(problem: NormProblem, time_budget_ms: int | None = None) -> Solution:
@@ -480,44 +589,69 @@ def solve_milp(problem: NormProblem, time_budget_ms: int | None = None) -> Solut
 
 
 def solve_lp(problem: NormProblem, time_budget_ms: int | None = None) -> Solution:
-    """LP_MPC: bước 1 gán cổng theo LLF, bước 2 giải công suất với cổng đã cố định.
-
-    Dùng GLOP khi không cần biến nhị phân; vẫn là MILP (SCIP) khi có cổng ON_OFF hoặc
-    cần giữ khối sạc liền. Vượt ngưỡng thì tách theo trạm bằng Master LP.
-    """
     p = problem if time_budget_ms is None else replace(problem,time_budget_ms=time_budget_ms)
     if len(p.requests) > DECOMPOSE_THRESHOLD:
         return solve_master_lp(p)
     start = perf_counter()
-    seed = solve_llf(replace(p, time_budget_ms=max(1, p.time_budget_ms // 5)))
+    llf = solve_llf(replace(p, time_budget_ms=max(1, p.time_budget_ms // 5)))
+    q = fix_ports(p, llf)
+    seed = keep_ports(q, llf)
     seed_ms = (perf_counter() - start) * 1000
     left = max(1, int(p.time_budget_ms - seed_ms))
-    sol = _optimize(replace(fix_ports(p, seed), time_budget_ms=left), True, seed, Algorithm.LP_MPC)
-    sol.stage_ms = {**sol.stage_ms, "llf_seed": seed_ms}
+    sol = _optimize(replace(q, time_budget_ms=left), True, seed, Algorithm.LP_MPC)
+    stage_ms = {**sol.stage_ms, "llf_seed": seed_ms}
+    if _better(p, llf, sol):
+        return replace(llf, status=SolverStatus.FALLBACK, algorithm=Algorithm.LLF,
+                       fallback_reason=FallbackReason.SEED_NOT_IMPROVED, stage_ms=stage_ms)
+    if sol.status == SolverStatus.OPTIMAL and any(len(r.candidate_ports) > 1 for r in p.requests.values()):
+        sol = replace(sol, status=SolverStatus.FEASIBLE)
+    sol.stage_ms = stage_ms
     return sol
 
 
 def fix_ports(p: NormProblem, seed: Solution) -> NormProblem:
-    """Bước gán cổng: mỗi xe giữ đúng cổng LLF đã chọn.
-
-    Xe chưa được LLF cấp cổng nhận cổng ứng viên bận ít nhất trong cửa sổ của xe,
-    phá hòa bằng số xe đã gán thêm vào cổng đó rồi mã cổng.
-    """
-    busy: dict[str, set[int]] = defaultdict(set)
-    for _, pid, t in seed.power:
-        busy[pid].add(t)
-    extra: dict[str, int] = defaultdict(int)
+    order = tie_break_order(p)
+    occupancy: dict[tuple[str, int], float] = defaultdict(float)
     changed = {}
-    for rid, r in sorted(p.requests.items()):
-        if len(r.candidate_ports) <= 1:
+    for rid in order:
+        r = p.requests[rid]
+        slots = [t for t in r.active_slots if t >= p.first_mutable_slot]
+        if not slots:
             continue
-        port = seed.assign.get(rid)
-        if port not in r.candidate_ports:
-            port = min(r.candidate_ports, key=lambda j: (sum(t in busy[j] for t in r.active_slots), extra[j], j))
-            extra[port] += 1
-        changed[rid] = replace(r, candidate_ports=(port,),
-                               feasible_max_kw=min(r.vehicle_max_kw, p.ports[port].max_power_kw))
+
+        def power(pid: str) -> float:
+            return max(0.0, min(r.vehicle_max_kw, p.ports[pid].max_power_kw))
+
+        def deliverable(pid: str) -> float:
+            free = sum(max(0.0, 1.0 - occupancy[pid, t]) for t in slots)
+            return min(r.remaining_kwh, power(pid) * p.dt * free)
+
+        current = seed.assign.get(rid)
+        if not r.candidate_ports:
+            continue
+        if len(r.candidate_ports) == 1:
+            port = r.candidate_ports[0]
+        else:
+            ranked = sorted(r.candidate_ports, key=lambda pid: (
+                -round(deliverable(pid), 9), pid != current, -power(pid), natural_id(pid)))
+            port = ranked[0]
+            changed[rid] = replace(r, candidate_ports=(port,), feasible_max_kw=power(port))
+        kw = power(port)
+        if kw > EPS_KW:
+            share = min(1.0, r.remaining_kwh / (kw * p.dt) / len(slots))
+            for t in slots:
+                occupancy[port, t] += share
     return replace(p, requests=p.requests | changed) if changed else p
+
+
+def keep_ports(q: NormProblem, sol: Solution) -> Solution:
+    kept = {rid for rid, pid in sol.assign.items() if rid in q.requests and pid in q.requests[rid].candidate_ports}
+    shortfall = {rid: (sol.shortfall.get(rid, r.remaining_kwh) if rid in kept else r.remaining_kwh)
+                 for rid, r in q.requests.items()}
+    shortfall.update({rid: kwh for rid, kwh in sol.shortfall.items() if rid not in q.requests})
+    return replace(sol, assign={rid: pid for rid, pid in sol.assign.items() if rid in kept or rid not in q.requests},
+                   power={k: kw for k, kw in sol.power.items() if k[0] in kept or k[0] not in q.requests},
+                   shortfall=shortfall)
 
 
 def _cost(p: NormProblem, sol: Solution) -> float:
@@ -528,17 +662,20 @@ def _weighted(p: NormProblem, sol: Solution) -> float:
     return sum(r.priority_weight * sol.shortfall.get(rid, r.remaining_kwh) for rid, r in p.requests.items())
 
 
+def objective_key(p: NormProblem, sol: Solution) -> tuple[float, float, float, float]:
+    return (commit_gap(p, sol), _weighted(p, sol),
+            -fairness_value(p, equivalence_groups(p), sol.shortfall), _cost(p, sol))
+
+
 def _better(p: NormProblem, a: Solution, b: Solution) -> bool:
-    """a tốt hơn b theo thứ tự từ điển: thiếu so với cam kết, thiếu điện có trọng số, rồi chi phí điện."""
-    ca, cb = commit_gap(p, a), commit_gap(p, b)
-    if not is_leq(ca, cb, COMMIT_EPS_KWH):
-        return False
-    if ca < cb - COMMIT_EPS_KWH:
-        return True
-    wa, wb = _weighted(p, a), _weighted(p, b)
-    if not is_leq(wa, wb, EPS_KWH):
-        return False
-    return wa < wb - EPS_KWH or _cost(p, a) < _cost(p, b) - 1e-6
+    tolerances = (COMMIT_EPS_KWH, LEX_TOL_KWH, LEX_TOL_FAIR, LEX_TOL_VND)
+    for x, y, tol in zip(objective_key(p, a), objective_key(p, b), tolerances):
+        tol += abs(y) * LEX_TOL_REL
+        if x < y - tol:
+            return True
+        if x > y + tol:
+            return False
+    return False
 
 
 def _frozen_station_load(p: NormProblem) -> dict[tuple[str, int], float]:
@@ -695,33 +832,29 @@ def _solve_stations(subs: dict[str, NormProblem], seeds: dict[str, Solution]) ->
 
 
 def solve_master_lp(problem: NormProblem, time_budget_ms: int | None = None) -> Solution:
-    """MASTER_LP: gán cổng theo LLF, Master LP chia trần cụm cho từng trạm, giải các trạm song song.
-
-    Sau lượt đầu, phần trần cụm còn trống ở mỗi slot được cấp thêm cho các trạm còn thiếu điện
-    theo tỷ lệ điện thiếu (một lượt cân bằng lại theo giá nghẽn). Validator kiểm tra nghiệm ghép;
-    nghiệm không hợp lệ hoặc không tốt hơn LLF thì trả LLF.
-    """
     p = problem if time_budget_ms is None else replace(problem, time_budget_ms=time_budget_ms)
     start = perf_counter()
     end = start + 0.9 * p.time_budget_ms / 1000
     timings: dict[str, float] = {}
-    seed = solve_llf(replace(p, time_budget_ms=max(1, p.time_budget_ms // 2)))
+    llf = solve_llf(replace(p, time_budget_ms=max(1, p.time_budget_ms // 2)))
     timings["llf_seed"] = (perf_counter() - start) * 1000
-    seed = replace(seed, stage_ms={}, status=SolverStatus.FALLBACK, algorithm=Algorithm.LLF)
+    llf = replace(llf, stage_ms={}, status=SolverStatus.FALLBACK, algorithm=Algorithm.LLF)
 
     def keep_seed(reason: FallbackReason) -> Solution:
         timings["total"] = (perf_counter() - start) * 1000
-        return replace(seed, fallback_reason=reason, stage_ms=timings)
+        return replace(llf, fallback_reason=reason, stage_ms=timings)
 
+    if not p.requests:
+        timings["total"] = (perf_counter() - start) * 1000
+        return Solution({}, {}, SolverStatus.OPTIMAL, Algorithm.MASTER_LP, {}, stage_ms=timings)
     if end - perf_counter() < 0.3 * p.time_budget_ms / 1000:
         return keep_seed(FallbackReason.TIME_BUDGET_EXHAUSTED)
-    q = fix_ports(p, seed)
+    q = fix_ports(p, llf)
+    seed = keep_ports(q, llf)
     mark = perf_counter()
     budgets, used_lp = master_budgets(q, seed, mark + 0.25 * (end - mark))
     timings["master_lp" if used_lp else "master_seed_budget"] = (perf_counter() - mark) * 1000
-    stations = sorted({r.station_id for r in q.requests.values()})
-    if not stations:
-        return keep_seed(FallbackReason.NONE)
+    stations = sorted({r.station_id for r in q.requests.values()}, key=natural_id)
 
     def round_ms(share: float) -> int:
         """Thời gian mỗi trạm khi các trạm chia đều số luồng."""
@@ -770,9 +903,7 @@ def solve_master_lp(problem: NormProblem, time_budget_ms: int | None = None) -> 
         LOG.info("Master LP: validator từ chối nghiệm ghép: %s", report.violations[:3])
         broken = any(v.code == "COMMITMENT" for v in report.violations)
         return keep_seed(FallbackReason.COMMITMENT_INFEASIBLE if broken else FallbackReason.SOLVER_ERROR)
-    # Chỉ giữ LLF khi LLF tốt hơn hẳn; nghiệm ngang LLF (ví dụ cụm tải nhẹ, LLF đã đủ điện) vẫn là
-    # nghiệm hợp lệ của Master LP, không gắn nhãn FALLBACK vì đây là đường mặc định của API (EV-N07).
-    if _better(p, seed, combined):
+    if _better(p, llf, combined):
         return keep_seed(FallbackReason.SEED_NOT_IMPROVED)
     timings["total"] = (perf_counter() - start) * 1000
     combined.stage_ms = timings

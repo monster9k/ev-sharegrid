@@ -9,7 +9,7 @@ from math import ceil, fsum, inf
 from time import perf_counter
 from typing import Callable
 
-from .normalizer import NormProblem, NormRequest, Slots, Solution, hour_slot
+from .normalizer import NormProblem, NormRequest, Slots, Solution, hour_slot, natural_id
 from .settings import (EPS_KW, EPS_KWH, HOURLY_BLOCK_SLOTS, HOURLY_HOLD_SLOTS, is_leq,
                        minimum_active_power, snap)
 from .schemas import Algorithm, ControlType, KPI, SolverStatus
@@ -283,7 +283,8 @@ def llf_order(p: NormProblem, r: NormRequest) -> tuple:
     """Thứ tự chung của LLF: xe có cam kết → priority giảm dần → slack → deadline → giờ đến → request_id."""
     hours = (r.departure_time - p.t0_time).total_seconds() / 3600
     slack = hours - r.remaining_kwh / r.feasible_max_kw if r.feasible_max_kw > 0 else inf
-    return (not r.commit_kwh, -r.priority_weight, slack, r.departure_time, r.arrival_time, r.request_id)
+    return (not r.commit_kwh, -r.priority_weight, slack, r.departure_time, r.arrival_time,
+            natural_id(r.request_id))
 
 
 def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
