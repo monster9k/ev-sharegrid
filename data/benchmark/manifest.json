@@ -3,7 +3,7 @@
   "title": "Kịch bản benchmark EV-N07 theo tỷ lệ cầu/cung R (MÔ PHỎNG)",
   "data_label": "SIMULATED",
   "generated_by": "python scripts/generate_100k_data.py --ratio",
-  "code_version": "9e0a0d21166406b99de7a77ac8623bb10661ebc3",
+  "code_version": "921ae3e954861cf7a8de139977a8dcd16e791750",
   "generator_sha256": "b322d1c4450a1cfff8d9d70b32b752b91b8eff1529c1be266fc93f924a9cbd16",
   "simulation_day": "2026-11-18",
   "timezone": "Asia/Ho_Chi_Minh (+07:00)",
@@ -21,7 +21,7 @@
   ],
   "catalog": {
     "data/port_cleaned.csv": "11f21ddd676621cccd3090b23a039cac14c52370cd561f7054f94691448a5d5a",
-    "data/charging_station_cleaned.csv": "35d1148e2673afd31566dfda04522de25502534326febd963d2296784499b025",
+    "data/charging_station_cleaned.csv": "11972a3d956d86e6fe2b535d7d34a4534eb778cc3922dfcfd42d8c509b415363",
     "data/tariff_window_cleaned.csv": "b2fe842b217f6703f92456998e921da007b1aa80d1919222584e5e3d81fd15f2",
     "data/grid_cluster.csv": "a156f2dca20ad7dda82547275d417123f8eef7346561adc25ac621757f5056db",
     "data/vehicle_model_cleaned.csv": "99f72372bbcad8fd5d057f4bbb7a74490f4a3d6d28db095b99a1b06bd8af2fd2",

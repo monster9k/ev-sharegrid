@@ -89,6 +89,7 @@ BASE_USERS = (
     ('USER', 'Trần Thị Khách Hàng', 'user1@sharegrid.vn', '0901000003', 95.00),
 )
 DEFAULT_OWNER = "host1@sharegrid.vn"
+MAX_STATION_POWER_KW = 1_000
 SIMULATED_FIELDS = ("coordinates", "open_hours", "owner", "ports", "service_fee_vnd", "station_power_kw",
                     "status", "verified")
 PORT_ID_BASE = 100000  # Tránh trùng port_id 1001–1418 của catalog cũ khi nạp lại DB cũ.
@@ -208,9 +209,9 @@ def assign_cluster(province, address):
         return 3
     if province in ("TP. Hồ Chí Minh", "TP.HCM"):
         return 4
-    if province == "Đà Nẵng" and any(k in address for k in ("Sơn Trà", "Ngũ Hành Sơn", "Hòa Hải", "Hòa Quý")):
-        return 2
-    return 1
+    if province == "Đà Nẵng":
+        return 2 if any(k in address for k in ("Sơn Trà", "Ngũ Hành Sơn", "Hòa Hải", "Hòa Quý")) else 1
+    return None
 
 
 def parse_time(value):
@@ -344,6 +345,9 @@ def build_station_catalog(survey_stations, survey_ports, demo_stations, demo_ove
     stations, ports = [], []
     for st in survey_stations.to_dict("records"):
         sid = int(st["station_id"])
+        cluster_id = assign_cluster(st["province"], st["dia_chi"])
+        if cluster_id is None:
+            continue
         survey_rows = ports_by_station.get(sid, [])
         groups = _survey_port_groups(survey_rows)
         ports_label = "SURVEY" if groups else None
@@ -364,10 +368,14 @@ def build_station_catalog(survey_stations, survey_ports, demo_stations, demo_ove
             station_power_kw, power_label = float(st["cong_suat_toan_tram_kw"]), reliability
             power_note = "station_power_kw theo cong_suat_toan_tram_kw khảo sát."
         else:
-            station_power_kw = round(sum(p["max_power_kw"] for p in station_ports), 3)
+            nameplate_kw = round(sum(p["max_power_kw"] for p in station_ports), 3)
+            station_power_kw = min(nameplate_kw, MAX_STATION_POWER_KW)
             power_label = "ASSUMED"
             power_note = ("station_power_kw = tổng kW các cổng (trạm không có trần riêng, trần cụm vẫn giới hạn); "
                           "không suy từ kW một cổng.")
+            if nameplate_kw > MAX_STATION_POWER_KW:
+                power_note = (f"station_power_kw = {MAX_STATION_POWER_KW} kW, mức cao nhất chủ trạm/quản trị nhập được; "
+                              f"tổng danh định các cổng là {nameplate_kw:g} kW; trần thật chưa có nguồn.")
         listed_max = _number(st.get("kw_cong_lon_nhat_cu"))
         owner_email = (override or {}).get("owner_email") or DEFAULT_OWNER
         field_sources = {
@@ -387,7 +395,7 @@ def build_station_catalog(survey_stations, survey_ports, demo_stations, demo_ove
             notes.append("verified=TRUE nghĩa là ADMIN duyệt cho demo; nguồn khảo sát là " + reliability + ".")
         stations.append({
             "station_id": sid,
-            "cluster_id": assign_cluster(st["province"], st["dia_chi"]),
+            "cluster_id": cluster_id,
             "owner_email": owner_email,
             "name": st["ten"][:100],
             "address": st["dia_chi"],
