@@ -671,6 +671,20 @@ def save_schedule_version(
         if item.get("expected_soc") is None:
             raise AIUpstreamError(502, f"Bộ lập lịch AI thiếu mức pin dự kiến của yêu cầu {item['request_id']}")
 
+    cursor.execute(
+        """
+        SELECT cr.request_id
+        FROM charging_request cr
+        WHERE cr.cluster_id = %s
+          AND (cr.request_id = ANY(%s) OR EXISTS (
+              SELECT 1 FROM schedule sc
+              WHERE sc.request_id = cr.request_id AND sc.is_active = TRUE AND sc.slot_start >= %s
+          ))
+        ORDER BY cr.request_id
+        FOR NO KEY UPDATE OF cr
+        """,
+        (cluster_id, sorted(result_by_id), snapshot_time),
+    )
     old_request_rows = _fetchall(
         cursor,
         "SELECT request_id, user_id, shortfall_kwh FROM charging_request WHERE cluster_id = %s",
