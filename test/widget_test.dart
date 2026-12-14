@@ -97,7 +97,10 @@ void main() {
     expect(find.text('Dữ liệu mô phỏng'), findsNothing);
 
     final timeTile = find
-        .textContaining(RegExp(r'\d{2}/\d{2}/\d{4} · \d{2}:\d{2}'))
+        .descendant(
+          of: find.byKey(const Key('time-arrival')),
+          matching: find.textContaining(RegExp(r'^\d{2}:\d{2}$')),
+        )
         .first;
     await Scrollable.ensureVisible(tester.element(timeTile), alignment: .5);
     await tester.pumpAndSettle();
@@ -136,7 +139,12 @@ void main() {
       tester.view.physicalSize = size;
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
-        EvShareGridApp(initialLocation: '/', api: await signedIn()),
+        EvShareGridApp(
+          initialLocation: '/',
+          api: ApiClient(
+            client: MockClient((_) async => http.Response('{}', 401)),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
 

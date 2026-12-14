@@ -287,31 +287,13 @@ class UserScaffold extends StatelessWidget {
     };
     return Scaffold(
       backgroundColor: background,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                controller: scrollController,
-                padding: padding.copyWith(bottom: 24),
-                children: [
-                  if (showSimulationTag) ...[
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: SimTag(text: 'Dữ liệu mô phỏng'),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  for (var i = 0; i < children.length; i++) ...[
-                    if (i > 0) SizedBox(height: gap),
-                    children[i],
-                  ],
-                ],
+      bottomNavigationBar: bottomBar == null
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
               ),
-            ),
-            if (bottomBar != null)
-              SafeArea(
+              child: SafeArea(
                 top: false,
                 left: false,
                 right: false,
@@ -320,6 +302,24 @@ class UserScaffold extends StatelessWidget {
                   child: bottomBar,
                 ),
               ),
+            ),
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          controller: scrollController,
+          padding: padding.copyWith(bottom: 24),
+          children: [
+            if (showSimulationTag) ...[
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: SimTag(text: 'Dữ liệu mô phỏng'),
+              ),
+              const SizedBox(height: 8),
+            ],
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) SizedBox(height: gap),
+              children[i],
+            ],
           ],
         ),
       ),

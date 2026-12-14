@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 
 /// Nút chính / viền / chữ dùng chung toàn app.
-enum AppButtonKind { primary, outline, soft, ghost, danger }
+enum AppButtonKind { primary, outline, soft, ghost, danger, dangerText }
 
 class AppButton extends StatelessWidget {
   const AppButton({
@@ -47,6 +47,7 @@ class AppButton extends StatelessWidget {
         AppColors.red,
         const BorderSide(color: AppColors.red, width: 1.5),
       ),
+      AppButtonKind.dangerText => (Colors.transparent, AppColors.red, null),
     };
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -603,6 +604,7 @@ class CircleIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       button: true,
       label: tooltip,
       child: Material(
@@ -953,6 +955,50 @@ class SimpleTable extends StatelessWidget {
       ],
     );
   }
+}
+
+class WideTable extends StatefulWidget {
+  const WideTable({super.key, required this.width, required this.child});
+
+  final double width;
+  final Widget child;
+
+  @override
+  State<WideTable> createState() => _WideTableState();
+}
+
+class _WideTableState extends State<WideTable> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth >= widget.width) return widget.child;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const MutedText('Kéo ngang để xem đủ các cột →', size: 12),
+          const Gap(6),
+          Scrollbar(
+            controller: _scroll,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: _scroll,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SizedBox(width: widget.width, child: widget.child),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// Ô chữ bảng.

@@ -95,6 +95,8 @@ class ApiClient extends ChangeNotifier {
       _baseUrl = (baseUrl ?? apiBase).replaceFirst(RegExp(r'/+$'), '');
 
   static const _tokenKey = 'access_token';
+  static const _introKey = 'intro_seen';
+  bool introSeen = false;
   final http.Client _client;
   final String _baseUrl;
   String? _accessToken;
@@ -180,9 +182,17 @@ class ApiClient extends ChangeNotifier {
     }
   }
 
+  Future<void> markIntroSeen() async {
+    if (introSeen) return;
+    introSeen = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_introKey, true);
+  }
+
   Future<void> restoreSession() async {
     final version = _sessionVersion;
     final prefs = await SharedPreferences.getInstance();
+    introSeen = prefs.getBool(_introKey) ?? introSeen;
     if (version != _sessionVersion) return;
     final token = prefs.getString(_tokenKey);
     if (token == null) return;

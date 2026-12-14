@@ -437,11 +437,8 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     required List<String> columns,
     required List<int> flex,
     required List<List<Widget>> rows,
-  }) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: SizedBox(
-      width: width,
-      child: SimpleTable(columns: columns, flex: flex, rows: rows),
-    ),
+  }) => WideTable(
+    width: width,
+    child: SimpleTable(columns: columns, flex: flex, rows: rows),
   );
 }

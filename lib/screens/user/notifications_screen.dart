@@ -103,11 +103,45 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final requestId = (item['request_id'] as num?)?.toInt();
     final timestamp = DateTime.tryParse(item['created_at']?.toString() ?? '');
     final payload = item['payload'];
+    final unread = item['read_at'] == null;
+    final title = item['title']?.toString() ?? 'Thông báo';
     return AppCard(
+      key: ValueKey('notification-${id ?? title}'),
+      color: unread ? AppColors.sky100 : Colors.white,
+      borderColor: unread ? AppColors.sky200 : AppColors.border,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          BoldText(item['title']?.toString() ?? 'Thông báo'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (unread) ...[
+                Semantics(
+                  label: 'Chưa đọc',
+                  child: Container(
+                    key: const ValueKey('unread-dot'),
+                    width: 9,
+                    height: 9,
+                    margin: const EdgeInsets.only(top: 6, right: 8),
+                    decoration: const BoxDecoration(
+                      color: AppColors.blue,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ],
+              Expanded(
+                child: Text(
+                  title,
+                  style: AppFonts.body(
+                    size: 15,
+                    weight: unread ? FontWeight.w800 : FontWeight.w500,
+                    color: unread ? AppColors.ink : AppColors.body,
+                  ),
+                ),
+              ),
+            ],
+          ),
           if (timestamp != null)
             MutedText(
               '${formatChargingDate(vietnamWallTime(timestamp))} · ${formatVietnamTime(timestamp)}',

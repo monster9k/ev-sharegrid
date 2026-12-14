@@ -13,6 +13,7 @@ from backend import audit, host_report, schedule_scope, tariff_book
 from backend.clock import SLOT, vn_iso
 from backend.errors import api_error
 from backend.jobs import enqueue_optimization, queued_fields
+from backend.port_order import port_code_order
 from backend.auth import AuthUser, require_roles
 from backend.db import connect, dict_cursor, transaction
 from backend.station_lifecycle import MAX_STATION_POWER_KW, StationEdit, edit_station, set_station_status
@@ -108,7 +109,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
     try:
         with dict_cursor(connection) as cursor:
             cursor.execute(
-                """
+                f"""
                 SELECT s.station_id, s.cluster_id, s.name, s.address, s.province, s.area_label,
                        s.status, s.verified, s.lat, s.lng, s.station_power_kw,
                        s.supported_vehicle_type, s.is_24h,
@@ -131,7 +132,7 @@ def get_host_stations(user: AuthUser = Depends(require_roles("HOST"))):
                             expected_back_at AT TIME ZONE 'Asia/Ho_Chi_Minh',
                             'YYYY-MM-DD"T"HH24:MI:SS"+07:00"'
                         )
-                    ) ORDER BY port_id) AS ports
+                    ) ORDER BY {port_code_order()}, port_id) AS ports
                     FROM port
                     WHERE station_id = s.station_id
                 ) p ON TRUE
@@ -381,7 +382,7 @@ def get_host_station_schedule(
                 JOIN charging_request cr ON cr.request_id = sc.request_id
                 WHERE p.station_id = %s AND sc.is_active = TRUE
                   AND {schedule_scope.effective_slot("sc", "cr")}
-                ORDER BY sc.slot_start, p.port_code, sc.request_id
+                ORDER BY sc.slot_start, {port_code_order("p.port_code")}, sc.request_id
                 """,
                 (station_id,),
             )

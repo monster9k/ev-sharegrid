@@ -112,6 +112,21 @@ ThemeData buildAppTheme() {
       bodyColor: AppColors.ink,
       displayColor: AppColors.ink,
     ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+    ),
+    datePickerTheme: const DatePickerThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+    ),
+    timePickerTheme: const TimePickerThemeData(backgroundColor: Colors.white),
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
     sliderTheme: const SliderThemeData(
       activeTrackColor: AppColors.blue,
       thumbColor: AppColors.blue,

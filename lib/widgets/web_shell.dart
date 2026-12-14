@@ -134,13 +134,33 @@ class WebShell extends StatelessWidget {
   }
 }
 
-class _Sidebar extends StatelessWidget {
+class _Sidebar extends StatefulWidget {
   const _Sidebar({required this.portal, required this.route});
   final Portal portal;
   final String route;
 
   @override
+  State<_Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<_Sidebar> {
+  static final _offsets = <Portal, double>{};
+  late final _scroll = ScrollController(
+    initialScrollOffset: _offsets[widget.portal] ?? 0,
+  )..addListener(_remember);
+
+  void _remember() => _offsets[widget.portal] = _scroll.offset;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final portal = widget.portal;
+    final route = widget.route;
     final session = PortalSession.of(context);
     final items = portal == Portal.host ? _hostItems : _adminItems;
     return ClipRect(
@@ -153,97 +173,105 @@ class _Sidebar extends StatelessWidget {
           ),
           padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
           child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 20),
-                  child: Row(
+            child: CustomScrollView(
+              key: const ValueKey('portal-sidebar-scroll'),
+              controller: _scroll,
+              slivers: [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const BrandMark(size: 38),
-                      const Gap(10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 20),
+                        child: Row(
                           children: [
-                            Text(
-                              'EV ShareGrid',
-                              style: AppFonts.display(size: 17),
-                            ),
-                            MutedText(
-                              portal == Portal.host
-                                  ? 'Cổng chủ trạm (HOST)'
-                                  : 'Bảng quản trị (ADMIN)',
-                              size: 11,
-                              weight: FontWeight.w600,
+                            const BrandMark(size: 38),
+                            const Gap(10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'EV ShareGrid',
+                                    style: AppFonts.display(size: 17),
+                                  ),
+                                  MutedText(
+                                    portal == Portal.host
+                                        ? 'Cổng chủ trạm (HOST)'
+                                        : 'Bảng quản trị (ADMIN)',
+                                    size: 11,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.zero,
-                    children: [
                       for (final it in items) ...[
                         _SideLink(item: it, selected: it.route == route),
                         const Gap(6),
                       ],
-                    ],
-                  ),
-                ),
-                const Divider(color: AppColors.border, height: 1),
-                const Gap(14),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 17,
-                        backgroundColor: AppColors.blue,
-                        child: Text(
-                          portal == Portal.host ? 'CT' : 'QT',
-                          style: AppFonts.body(
-                            size: 12,
-                            weight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const Gap(10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      const Spacer(),
+                      const Gap(8),
+                      const Divider(color: AppColors.border, height: 1),
+                      const Gap(14),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
                           children: [
-                            BoldText(
-                              session.currentUser?['full_name']?.toString() ??
-                                  (portal == Portal.host
-                                      ? 'Chủ trạm'
-                                      : 'Quản trị viên'),
-                              size: 13,
+                            CircleAvatar(
+                              radius: 17,
+                              backgroundColor: AppColors.blue,
+                              child: Text(
+                                portal == Portal.host ? 'CT' : 'QT',
+                                style: AppFonts.body(
+                                  size: 12,
+                                  weight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
-                            MutedText(
-                              session.currentUser?['email']?.toString() ?? '',
-                              size: 11,
+                            const Gap(10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  BoldText(
+                                    session.currentUser?['full_name']
+                                            ?.toString() ??
+                                        (portal == Portal.host
+                                            ? 'Chủ trạm'
+                                            : 'Quản trị viên'),
+                                    size: 13,
+                                    maxLines: 1,
+                                  ),
+                                  MutedText(
+                                    session.currentUser?['email']?.toString() ??
+                                        '',
+                                    size: 11,
+                                    maxLines: 1,
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ),
+                      const Gap(10),
+                      TextButton.icon(
+                        onPressed: () => context.go('/home'),
+                        icon: const Icon(Icons.phone_iphone_rounded, size: 18),
+                        label: const Text('Mở app người dùng'),
+                      ),
+                      TextButton.icon(
+                        onPressed: session.logout,
+                        icon: const Icon(Icons.logout, size: 18),
+                        label: const Text('Đăng xuất'),
+                      ),
                     ],
                   ),
-                ),
-                const Gap(10),
-                TextButton.icon(
-                  onPressed: () => context.go('/home'),
-                  icon: const Icon(Icons.phone_iphone_rounded, size: 18),
-                  label: const Text('Mở app người dùng'),
-                ),
-                TextButton.icon(
-                  onPressed: session.logout,
-                  icon: const Icon(Icons.logout, size: 18),
-                  label: const Text('Đăng xuất'),
                 ),
               ],
             ),
@@ -273,10 +301,10 @@ class _SideLink extends StatelessWidget {
           }
           context.go(item.route);
         },
-        child: SizedBox(
-          height: 44,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
                 Icon(item.icon, size: 20, color: fg),
@@ -284,6 +312,8 @@ class _SideLink extends StatelessWidget {
                 Expanded(
                   child: Text(
                     item.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: AppFonts.body(
                       size: 14,
                       weight: FontWeight.w600,

@@ -346,19 +346,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           if (_api.accessToken != null) ...[
-            AppCard(
+            _NavRow(
+              icon: Icons.directions_car_outlined,
+              label: 'Quản lý xe',
               onTap: () => context.go('/garage'),
-              child: const BoldText('Quản lý xe'),
             ),
-            AppCard(
+            _NavRow(
+              icon: Icons.notifications_none_rounded,
+              label: 'Thông báo',
               onTap: () => context.go('/notifications'),
-              child: const BoldText('Thông báo'),
             ),
             if (_api.role case 'HOST' || 'ADMIN')
-              AppCard(
+              _NavRow(
+                icon: Icons.dashboard_outlined,
+                label: _api.role == 'HOST' ? 'Cổng chủ trạm' : 'Quản trị',
                 onTap: () =>
                     context.go(_api.role == 'HOST' ? '/host' : '/admin'),
-                child: Text(_api.role == 'HOST' ? 'Cổng chủ trạm' : 'Quản trị'),
               ),
             AppButton(
               label: 'Đăng xuất',
@@ -372,5 +375,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ],
       );
     },
+  );
+}
+
+class _NavRow extends StatelessWidget {
+  const _NavRow({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    excludeSemantics: true,
+    child: AppCard(
+      onTap: onTap,
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: AppColors.blue),
+          const Gap(10),
+          Expanded(child: BoldText(label)),
+          const Icon(
+            Icons.chevron_right_rounded,
+            size: 22,
+            color: AppColors.muted,
+          ),
+        ],
+      ),
+    ),
   );
 }

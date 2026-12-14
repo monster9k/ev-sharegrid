@@ -170,6 +170,7 @@ class _AdminReviewScreenState extends PortalRowsState<AdminReviewScreen> {
       ...operationFeedback,
       dataPane(
         (rows) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (rows.isEmpty)
               const AppCard(child: MutedText('Chưa có trạm ở trạng thái này.')),

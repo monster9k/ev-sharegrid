@@ -588,8 +588,8 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
                   child: const Text('Xem mọi kịch bản'),
                 ),
           children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            WideTable(
+              width: 1710,
               child: SizedBox(
                 width: 1710,
                 child: SimpleTable(

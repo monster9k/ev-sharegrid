@@ -164,8 +164,13 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
     redirect: (context, state) {
       final path = state.uri.path;
       final role = client.role;
+      final intro =
+          path == '/' ||
+          path == '/onboarding' ||
+          path.startsWith('/onboarding/');
       if (client.accessToken == null || role == null) {
         if (client.sessionExpired && path != '/login') return '/login';
+        if (path == '/' && client.introSeen) return '/login';
         final isPublic =
             path == '/' ||
             path == '/login' ||
@@ -176,6 +181,7 @@ GoRouter buildRouter({String? initialLocation, ApiClient? api}) {
       final host = path == '/host' || path.startsWith('/host/');
       final admin = path == '/admin' || path.startsWith('/admin/');
       if (path == '/login' ||
+          intro ||
           (host && role != 'HOST') ||
           (admin && role != 'ADMIN')) {
         return switch (role) {

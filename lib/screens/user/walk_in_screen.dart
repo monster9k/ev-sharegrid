@@ -222,7 +222,9 @@ class _WalkInScreenState extends State<WalkInScreen> {
     children: [
       MobileHeader(
         title: 'Sạc không đặt trước',
-        onBack: () => context.go('/map'),
+        onBack: () => context.go(
+          widget.stationId == null ? '/map' : '/station/${widget.stationId}',
+        ),
       ),
       if (_error != null) ErrorBanner(_error!),
       if (_requestId == null) ..._form() else ..._queue(),
