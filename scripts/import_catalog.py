@@ -614,9 +614,18 @@ def seed_postgres_database(df_models, df_stations, df_ports, df_tariff):
                     source_type, source_ref, battery_kwh, max_kw, max_ac_kw, max_dc_kw, standard_charger_kw, data_note
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (model_id) DO UPDATE SET
+                    brand = EXCLUDED.brand,
+                    model_name = EXCLUDED.model_name,
+                    vehicle_type = EXCLUDED.vehicle_type,
+                    connector_type = EXCLUDED.connector_type,
+                    source_type = EXCLUDED.source_type,
+                    source_ref = EXCLUDED.source_ref,
                     battery_kwh = EXCLUDED.battery_kwh,
                     max_kw = EXCLUDED.max_kw,
-                    connector_type = EXCLUDED.connector_type;
+                    max_ac_kw = EXCLUDED.max_ac_kw,
+                    max_dc_kw = EXCLUDED.max_dc_kw,
+                    standard_charger_kw = EXCLUDED.standard_charger_kw,
+                    data_note = EXCLUDED.data_note;
             """, (int(m["model_id"]), m["brand"], m["model_name"], m["vehicle_type"], m["connector_type"],
                   m["source_type"], m["source_ref"], float(m["battery_kwh"]), float(m["max_kw"]),
                   m["max_ac_kw"] if pd.notnull(m["max_ac_kw"]) else None,
