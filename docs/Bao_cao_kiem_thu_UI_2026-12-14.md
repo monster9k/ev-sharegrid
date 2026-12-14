@@ -1,6 +1,6 @@
 # Báo cáo kiểm thử toàn diện – 14/12/2026
 
-Phạm vi: code `develop` sau GĐ10 (`aa5fdb9`, cây trùng `main` `44886ed`). Báo cáo gồm: test tự động, benchmark trước/sau, đo lặp 5 lần để chọn đường mặc định, và kiểm thử UI bằng `flutter run` cho 3 vai trò USER/HOST/ADMIN trên stack Docker dựng lại từ code mới (volume DB cũ).
+Phạm vi: code `develop` sau GĐ10 (`aa5fdb9`, cây trùng `main` `44886ed`). Báo cáo gồm: test tự động, benchmark trước/sau, đo lặp 5 lần để chọn đường mặc định, và kiểm thử UI bằng `flutter run` cho 3 vai trò USER/HOST/ADMIN trên stack Docker dựng lại từ code mới (volume DB cũ). Kiểm thử UI chạy hai vòng: bản web (trình duyệt, khung mobile và desktop) và bản Android (máy ảo Android 15, API 35).
 
 Mọi số liệu dưới đây đều đo thật trên máy phát triển (Intel i5‑13420H, Docker Desktop). Benchmark là **dữ liệu mô phỏng** (seed 42), không phải số vận hành thật. Phần chịu tải 10.000 người dùng đã bỏ khỏi phạm vi nên **chưa có số đo nào chứng minh đạt 10k**.
 
@@ -15,8 +15,10 @@ Mọi số liệu dưới đây đều đo thật trên máy phát triển (Inte
 | Ca tính tay trang 20 (§16.5) | 5.500 đ, shortfall 0, đỉnh 3 kW, lặp 3 lần cho lịch giống nhau |
 | Vi phạm trần (benchmark) | 0 với mọi thuật toán trừ ASAP (mốc đối chiếu, 419) |
 | Đường mặc định | Giữ **MASTER_LP** (đo lặp 5 lần, xem §3) |
-| Kiểm thử UI 3 vai trò | Mọi luồng chính chạy được end‑to‑end; 1 lỗi lớn về dữ liệu, 3 lỗi vừa, khoảng 15 điểm nhỏ về UI (§5) |
-| CI | PR #106 đỏ 1 lần do test chập chờn `test_new_joins_old`; đã sửa test ở PR #107 |
+| Kiểm thử UI 3 vai trò (web) | Mọi luồng chính chạy được end‑to‑end (§5.1–5.3) |
+| Kiểm thử UI 3 vai trò (Android) | Mọi luồng chính chạy được end‑to‑end, kể cả check‑in và dừng sạc; không có exception hay lỗi tràn layout trong log (§5.4) |
+| Phát hiện | 1 lớn (dữ liệu mẫu xe), 4 vừa, 19 nhỏ (§6) |
+| CI | PR #106 đỏ 1 lần do test chập chờn `test_new_joins_old`; đã sửa test ở PR #107 (đã merge) |
 
 ## 2. Test tự động
 
@@ -63,7 +65,11 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
   - Backend chạy 8 tiến trình, pool DB 8 kết nối/tiến trình.
 - `scripts/demo.ps1` bị Execution Policy của PowerShell chặn (script chưa ký). Không vượt chính sách; chạy compose trực tiếp. Hệ quả: `CODE_VERSION` không được đặt, nên Benchmark Lab ghi `code_version = unknown`.
 - `flutter run -d chrome` báo không có thiết bị `chrome`. Dùng `flutter run -d web-server --web-port 7357 --no-web-resources-cdn --dart-define=API_BASE_URL=http://localhost:8000` rồi mở bằng trình duyệt tích hợp (khung mobile 375×812 và desktop 1280×800).
-- Tài khoản thử tạm: `qa-user`, `qa-host`, `qa-admin` (@sharegrid.test). Toàn bộ dữ liệu QA (3 tài khoản, xe, 2 request, trạm #912, cổng, 8 run/job, 8 outbox event, 1 thông báo, 1 benchmark, 1 dự báo) **đã xóa sau khi test**. Riêng **audit log được giữ nguyên** (5 dòng của tài khoản QA).
+- Android: `flutter run -d emulator-5554` (máy ảo `sdk gphone64 x86 64`, Android 15 API 35, 1080×2400). App gọi backend qua `http://10.0.2.2:8000` (mặc định cho Android trong `lib/data/api.dart`). Thao tác bằng `adb shell input`, chụp bằng `adb exec-out screencap`. Trước khi test đã xóa dữ liệu app (`pm clear`) để chạy lại luồng người dùng lần đầu.
+- Tài khoản thử tạm: `qa-user`, `qa-host`, `qa-admin` (@sharegrid.test), tạo riêng cho từng vòng. Toàn bộ dữ liệu QA của cả hai vòng **đã xóa sau khi test**, gồm:
+  - vòng web: 3 tài khoản, xe, 2 request, trạm #912 và cổng, 8 run/job, 8 outbox event, 1 thông báo, 1 benchmark, 1 dự báo;
+  - vòng Android: 3 tài khoản, xe, request #22301 và phiên sạc, trạm #913 và cổng, 6 run/job, 6 outbox event, 1 thông báo.
+- Riêng **audit log được giữ nguyên** (8 dòng của các tài khoản QA).
 
 ## 5. Kết quả kiểm thử UI theo luồng
 
@@ -87,7 +93,7 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
 | Thông báo khi tự đổi lịch | Không gửi, đúng thiết kế | `ai_contract.py` bỏ qua request vừa gây ra thay đổi |
 | Lịch có shortfall 100% | Đạt | Giải thích: "không có cổng hoạt động tương thích tại trạm". Xem V3 |
 | Hồ sơ, đăng xuất | Đạt | |
-| Check‑in / dừng sạc | Chưa test lần này | Giờ đến 15:00 chưa tới khi test; các case "Old charging" đã có trong 9 case tự động |
+| Check‑in / dừng sạc | Chưa test trên web | Giờ đến 15:00 chưa tới khi test. Đã test trên Android (§5.4) |
 
 ### 5.2 HOST
 
@@ -113,6 +119,36 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
 | Dự báo nhu cầu | Đạt | Không có lịch sử thì báo rõ và gợi ý bật mô phỏng. Bật mô phỏng thì Hourly Mean, MAE 1,97, RMSE 5,58 lượt/giờ, gắn nhãn Mô phỏng |
 | Audit log | Đạt | Đủ các thao tác đăng ký trạm, thêm cổng, duyệt trạm, chạy benchmark, kèm giá trị cũ → mới |
 
+### 5.4 Android (máy ảo, Android 15)
+
+Lúc test là 17:38–17:53, nằm trong khung cao điểm, nên các giá hiển thị là 4.212 đ/kWh. Đúng với biểu giá D‑02.
+
+| Vai trò | Luồng | Kết quả | Ghi chú |
+|---|---|---|---|
+| USER | Mở app lần đầu, onboarding 3 trang | Đạt | Màn khởi động (splash) vẫn là logo Flutter mặc định (N19). N7–N9 tái hiện y như web |
+| USER | Đăng ký email | Đạt | Vào thẳng Garage bắt buộc |
+| USER | Thêm xe | Đạt | BYD Dolphin (VN 2026): 50,25 kWh / 60 kW. Xe đầu tiên tự thành "Mặc định" dù công tắc để tắt. Danh sách mẫu xe cho thấy rõ L1 |
+| USER | Bản đồ OSM, danh sách trạm | Đạt | 35 trạm; giá hiện tại 4.212 đ (cao điểm). Chip "Mọi khoảng…" bị cắt (N1) |
+| USER | Chi tiết trạm, "Chỉ đường" | Đạt | Mở đúng Google Maps (không đăng nhập Maps). V2 tái hiện |
+| USER | Đặt chi tiết: chọn ngày/giờ bằng bộ chọn Android | Đạt | Chọn "Ngày mai 07:00", năng lượng 27,92 kWh = 50% × 50,25 ÷ 0,90 |
+| USER | Kiểm tra độ dài phiên | Đạt | Báo "tối đa 360 phút; yêu cầu dài 795 phút" và gợi ý khung 17:45–23:45 |
+| USER | Kết quả lịch | Đạt | FEASIBLE · MASTER_LP · v30 · P1 22:30–23:00 · 55,8 kW · 75.375 đ (= 27,92 × 2.700). Tiết kiệm 42.210 đ so với sạc ngay (117.585 đ = 27,92 × 4.212): solver dời sạc qua khung cao điểm |
+| USER | Xác nhận lịch | Đạt | Cam kết 27,92 kWh trước 23:45 |
+| USER | Check‑in | Đạt (có lỗi phụ) | Trước 17:45 nút khóa đúng. Sau 17:45 nút **không tự mở**, phải rời tab rồi quay lại (N16). Check‑in tạo phiên #20538, trạng thái "Đang sạc", nhãn Mô phỏng, lịch giữ nguyên v30. Xem V4 |
+| USER | Dừng sạc | Đạt | Hộp thoại cảnh báo không hoàn tác; phiên kết thúc, báo "đã nạp 0,0 kWh (Mô phỏng)". Request hiện "Hoàn tất" màu xanh (N17) |
+| USER | Thông báo, đánh dấu đã đọc | Đạt | "Phiên sạc đã kết thúc… còn thiếu 27,92 kWh"; SSE "Cập nhật trực tiếp" |
+| USER | Tắt hẳn app rồi mở lại | Đạt | Phiên đăng nhập được giữ |
+| HOST | Đăng nhập, menu ☰ | Đạt | Bố cục điện thoại dùng menu kéo ra thay cho thanh bên |
+| HOST | Đăng ký trạm (chọn vị trí trên bản đồ) | Đạt | Trạm #913 "Chờ duyệt", nhãn "Chủ trạm khai" |
+| HOST | Thêm cổng P1 | Đạt | V1 tái hiện (nhãn "Xác nhận") |
+| HOST | Báo cáo tháng, Tải CSV | Đạt (có giới hạn) | Thẻ xếp một cột. "Tải CSV" không lưu được tệp, chỉ chép vào clipboard và có báo cho người dùng (N18) |
+| ADMIN | Đăng nhập, Cụm điều phối | Đạt | |
+| ADMIN | Duyệt trạm #913 | Đạt | Phải vuốt khoảng 40 lần mới tới cuối danh sách (N10 nặng hơn trên điện thoại). Sau duyệt cụm được tối ưu lại |
+| ADMIN | Biểu giá, Giám sát solver, Benchmark Lab, Audit log | Đạt | Bảng rộng có gợi ý "Kéo ngang để xem đủ các cột". Audit ghi đủ đăng ký trạm, thêm cổng, duyệt |
+| ADMIN → USER | "Mở app người dùng", tìm "QA" | Đạt | Trạm #913 vừa duyệt hiện trên bản đồ USER với giá 4.212 đ |
+
+Log `flutter run` và `logcat` của Flutter không có exception, lỗi tràn layout (overflow) hay lỗi mạng trong suốt phiên test.
+
 ## 6. Danh sách phát hiện
 
 ### Lớn
@@ -121,6 +157,7 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
   - `scripts/import_catalog.py` (khoảng dòng 610–625) upsert `vehicle_model` với `ON CONFLICT (model_id) DO UPDATE` nhưng chỉ cập nhật `battery_kwh`, `max_kw`, `connector_type`. Các cột `brand`, `model_name`, `vehicle_type`, `source_*`, `max_ac_kw`, `max_dc_kw`, `standard_charger_kw`, `data_note` không được cập nhật.
   - Trên DB lâu năm, các mẫu xe bị lệch so với `data/vehicle_model_cleaned.csv`. Ví dụ: model 1 tên "VF 5 Plus" nhưng pin 18,6 kWh / 24 kW (thông số VF 3); model 4 "Feliz S" là MOTORBIKE mà đầu nối CCS2 59,6 kWh.
   - Hệ quả: ước tính kWh và chi phí khi đặt lịch sai với xe thuộc các model này. DB mới thì đúng.
+  - Trên Android, danh sách chọn mẫu xe hiện cả "VinFast Feliz S (CCS2)" (xe máy mà ghi đầu nối CCS2), và "VinFast VF e34 (CCS2)" xuất hiện hai lần. Người dùng thấy ngay lỗi này.
   - Hướng sửa: upsert đủ cột và kiểm tra lại các xe đang dùng model 1–6. Việc này đổi tên/loại xe đang hiển thị trên volume hiện có nên **cần anh/chị đồng ý trước**.
 
 ### Vừa
@@ -131,6 +168,10 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
   - mất chip version, vì `_version` chỉ lấy từ slot và backend không trả `version` cấp trên;
   - chip trạng thái vẫn "Đã xếp lịch";
   - nút "Xác nhận lịch" vẫn bấm được.
+- **V4 – Check‑in đúng giờ vẫn bị tính là đến trễ.**
+  - `backend/routes/request_actions.py` (dòng 216) dùng `is_late = checked_at > arrival_time`, không có khoảng ân hạn. App lại khóa nút trước giờ đến, nên gần như mọi lần check‑in đều sinh run `LATE_CHECKIN`. Trên Android, check‑in trễ vài giây sau 17:45 cũng ra như vậy.
+  - Hệ quả: cụm bị tối ưu lại không cần thiết. Nếu lịch người khác thay đổi, họ nhận lý do "có xe báo đến trễ".
+  - Hướng sửa: so với `arrival_time` cộng một khoảng ân hạn (ví dụ hết slot 15 phút đầu), hoặc so theo slot.
 
 ### Nhỏ (UI/nội dung)
 
@@ -145,10 +186,14 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
 - N9. Nút "Bắt đầu" dẫn vào tab Đăng nhập thay vì Đăng ký.
 - N10. Danh sách "Chờ duyệt" dài (khoảng 100 trạm OSM) sắp theo id; trạm mới đăng ký nằm cuối, phải cuộn rất xa. Nên sắp trạm mới lên đầu hoặc có ô tìm.
 - N11. Ô "Nhập lại mật khẩu" thiếu icon khóa/mắt.
-- N12. Hộp thoại thêm xe dùng font/kiểu Material mặc định; "Đặt làm xe mặc định" tắt sẵn cho xe đầu tiên.
+- N12. Hộp thoại thêm xe dùng font/kiểu Material mặc định; công tắc "Đặt làm xe mặc định" để tắt cho xe đầu tiên, dù xe vẫn tự thành mặc định (Android).
 - N13. Hộp thoại báo đến trễ không có nút hủy.
 - N14. Tìm trạm không dấu ("QA Tram") không ra kết quả. Đây là V2‑55, đã bỏ khỏi phạm vi.
 - N15. Benchmark Lab ghi `code_version = unknown` khi stack không chạy qua `demo.ps1`.
+- N16. Nút Check‑in không tự mở khi tới giờ đến. `tooEarly` chỉ tính lúc dựng màn (`lib/screens/user/sessions_screen.dart:373`), kéo xuống làm mới cũng không giúp; phải rời tab rồi quay lại.
+- N17. Request dừng sạc khi mới nạp 0 kWh vẫn hiện nhãn xanh "Hoàn tất". Nên phân biệt "Dừng sớm" hoặc hiện phần còn thiếu.
+- N18. Trên Android, "Tải CSV" ở báo cáo tháng chỉ chép nội dung vào clipboard. Nên mở share sheet hoặc lưu vào thư mục Tải xuống.
+- N19. Màn khởi động Android (splash) vẫn là logo Flutter mặc định, chưa có nhận diện EV ShareGrid.
 
 ### Ghi nhận khác
 
@@ -157,6 +202,6 @@ File: `docs/benchmark/lap_44886ed/lap1..5.json`.
 ## 7. Đề xuất việc tiếp theo
 
 1. Sửa L1 (upsert đủ cột `vehicle_model`) kèm test, sau khi được duyệt việc đổi dữ liệu volume cũ.
-2. Sửa V1–V3: nhãn nguồn cho cổng, nhãn "Giả định" cho trần trạm, trạng thái lịch 0 slot.
-3. Gom các điểm nhỏ N1–N13 vào một PR UI.
+2. Sửa V1–V4: nhãn nguồn cho cổng, nhãn "Giả định" cho trần trạm, trạng thái lịch 0 slot, ân hạn khi check‑in.
+3. Gom các điểm nhỏ N1–N13 và N16–N19 vào một PR UI.
 4. Cân nhắc chế độ "tốt nhất của hai" (MASTER_LP + LP_MPC theo cụm) nếu chấp nhận thời gian giải gấp đôi.
