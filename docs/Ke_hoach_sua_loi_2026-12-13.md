@@ -4,7 +4,8 @@
   - `docs/Danh_gia_luong_app_2026-12-13.pdf` (Tài xế) và `docs/Danh_gia_toan_dien_app_2026-12-13.pdf` (3 vai trò) – mã **N / T / G**.
   - Sổ phát hiện đánh giá lần 2 của bạn (`PHAT_HIEN.md`) – mã **V2-xx** giữ nguyên để dễ đối chiếu. Kết quả kiểm chứng từng mục ở **Phụ lục B**.
 - **Phiên bản:** v3 (13/12/2026). Ưu tiên **hoàn thiện sản phẩm và chất lượng tốt nhất**, không bám hạn nộp.
-- **Trạng thái:** bản đề xuất, **chưa sửa gì** trong code hay dữ liệu. Bạn duyệt mục 2; sau khi bạn đồng ý tôi mới bắt đầu, lần lượt từng giai đoạn.
+- **Trạng thái:** người dùng duyệt toàn bộ Q1–Q13 theo đề xuất ngày 13/12/2026; đã triển khai, trạng thái từng giai đoạn và từng mã ở `docs/Tien_do_trien_khai.md` và `docs/tien_do/*.md`.
+- **Thay đổi phạm vi 14/12/2026 (quyết định người dùng):** bỏ phần chịu tải 10.000 người dùng khỏi kế hoạch. Giữ 5 bản sửa Giai đoạn 7 đã làm (V2-39, V2-40, V2-52, V2-57, V2-50, V2-53); **bỏ khỏi phạm vi** V2-49, V2-13, V2-51, V2-56, V2-55 và việc đo lại E2/E3/E2-02/SOAK. Q8 vì vậy chỉ áp cho phần đã giữ.
 - **Đơn vị thời gian:** "phiên" = khoảng 1 giờ làm việc.
 
 ---
@@ -234,6 +235,8 @@ Mỗi mục kiểm trên 3 khổ: điện thoại 360 dp, cổng quản lý hẹ
 ---
 
 ## Phụ lục A – Bảng theo dõi
+
+Cột "Trạng thái" ghi lúc lập kế hoạch (13/12/2026). Trạng thái thực hiện: `docs/Tien_do_trien_khai.md`.
 
 | Mã | Mức | Giai đoạn | Tóm tắt | Trạng thái |
 |---|---|---|---|---|
