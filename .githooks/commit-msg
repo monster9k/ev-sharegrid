@@ -1,6 +1,5 @@
 #!/bin/sh
-# Kiểm tra commit message theo Conventional Commits và chặn ghi công cho AI.
-# Xem quy ước đầy đủ trong git.md.
+# Kiểm tra commit message theo Conventional Commits.
 
 msg_file="$1"
 first_line=$(grep -v '^#' "$msg_file" | sed -n '/[^[:space:]]/{p;q;}' | tr -d '\r')
@@ -23,11 +22,5 @@ Ví dụ:
   feat(map): tự xin quyền vị trí khi mở bản đồ
   fix(qr): sửa lỗi crash khi quét QR trên web
 EOF
-  exit 1
-fi
-
-ai_re='claude|anthropic|copilot|cursor|chatgpt|openai|codex|gemini|devin'
-if grep -v '^#' "$msg_file" | grep -qiE "^co-authored-by:.*($ai_re)|generated (with|by) .*($ai_re)"; then
-  echo "✗ Commit message có dòng ghi công cho AI (Co-Authored-By / Generated with ...). Xóa dòng đó rồi commit lại." >&2
   exit 1
 fi

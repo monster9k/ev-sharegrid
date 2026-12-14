@@ -202,7 +202,7 @@ Chạy toàn bộ test backend + AI Engine trong container, kèm PostgreSQL/Post
 
 - Chạy riêng một phần: `sh scripts/test.sh backend backend/tests -q` hoặc `sh scripts/test.sh ai`. Tham số pytest đặt sau tên phần, ví dụ `sh scripts/test.sh backend backend/tests/test_db_harness.py -q`. Khi chỉ truyền `-q` sau `backend`, pytest gom cả `ai_engine/tests`, nên luôn ghi rõ `backend/tests`.
 - Harness dùng [docker-compose.test.yml](docker-compose.test.yml): không publish cổng ra host, tên project compose suy từ tên thư mục (`evsg-test-<thư mục>`, ghi đè bằng `EVSG_TEST_PROJECT`), nên nhiều worktree chạy song song được. Dữ liệu DB nằm trên tmpfs và bị xóa khi lệnh kết thúc.
-- 9 case kiểm chứng (CLAUDE.md §9) trong [test_verification_cases.py](backend/tests/test_verification_cases.py) gọi AI Engine thật qua service `ai-engine` của harness.
+- 9 case kiểm chứng (Dac_ta_he_thong.md §9) trong [test_verification_cases.py](backend/tests/test_verification_cases.py) gọi AI Engine thật qua service `ai-engine` của harness.
 - Test tích hợp DB dùng fixture `pg_database_url` hoặc `db_conn` trong [backend/tests/conftest.py](backend/tests/conftest.py): mỗi test nhận một database sạch clone từ schema, `backend.db.connect()` trỏ vào database đó. Ngoài harness (không có `TEST_DATABASE_URL`), các test này được bỏ qua.
 - CI: job `python` trong [pr-check.yml](.github/workflows/pr-check.yml) chạy cùng lệnh `sh scripts/test.sh`.
 
@@ -237,7 +237,7 @@ Chạy trên Windows 11, Docker Desktop, cây mã `develop` 58c4db8. Chi tiết 
 | AI Engine | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `ai-tests`) | 496 đạt |
 | Flutter | `flutter test` | 323 đạt |
 
-9 case kiểm chứng (CLAUDE.md §9) đạt 9/9, kể cả `test_solver_timeout` (đỏ ở lần chạy 11/12/2026). `dart format` không đổi file nào và `flutter analyze` báo `No issues found!` (hook pre-commit).
+9 case kiểm chứng (Dac_ta_he_thong.md §9) đạt 9/9, kể cả `test_solver_timeout` (đỏ ở lần chạy 11/12/2026). `dart format` không đổi file nào và `flutter analyze` báo `No issues found!` (hook pre-commit).
 
 ### Lệnh trong README đã chạy thử (11/12/2026)
 
@@ -293,7 +293,6 @@ Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần c�
 
 ## Tài liệu và quy trình
 
-- [CLAUDE.md](CLAUDE.md) mô tả nghiệp vụ và phạm vi hệ thống.
-- [AGENTS.md](AGENTS.md) và [git.md](git.md) mô tả cấu trúc repo và quy ước Git.
+- [Đặc tả hệ thống](docs/Dac_ta_he_thong.md) mô tả nghiệp vụ và phạm vi hệ thống.
 - [README của AI Engine](ai_engine/README.md) có hướng dẫn chạy riêng và phân tích benchmark theo cụm.
 - [Workflow kiểm tra PR](.github/workflows/pr-check.yml) mô tả các bước kiểm tra tự động.

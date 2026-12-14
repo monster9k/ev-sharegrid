@@ -1,4 +1,4 @@
--- Review 11/12 (CLAUDE.md §8 "0 kết quả stale được commit"): bộ đếm thay đổi input của cụm.
+-- Review 11/12 (Dac_ta_he_thong.md §8 "0 kết quả stale được commit"): bộ đếm thay đổi input của cụm.
 -- backend.jobs.enqueue_optimization tăng input_seq trong cùng transaction với thay đổi của route
 -- (đặt lịch, hủy, cổng/trạm đổi trạng thái, sửa trạm, đổi trần cụm, biểu giá...).
 -- backend.reoptimize đọc input_seq trước khi dựng snapshot và đọc lại (FOR UPDATE) dưới khóa cụm

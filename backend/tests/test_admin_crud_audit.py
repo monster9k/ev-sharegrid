@@ -401,7 +401,7 @@ def test_host_edits_own_active_station_and_scheduling_fields_reoptimize_the_clus
 
 
 def test_raising_the_power_of_an_approved_station_needs_the_admin(db_conn):
-    """CLAUDE.md §4.3.2: HOST hạ trần trạm đã duyệt được; tăng thì ADMIN duyệt lại (409)."""
+    """Dac_ta_he_thong.md §4.3.2: HOST hạ trần trạm đã duyệt được; tăng thì ADMIN duyệt lại (409)."""
     with db_conn.cursor() as cursor:
         cluster_id = add_cluster(cursor)
         add_tariffs(cursor, cluster_id)
