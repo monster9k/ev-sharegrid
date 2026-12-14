@@ -470,7 +470,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Pin dự kiến'), findsNothing);
-      expect(find.text('4.8%'), findsOneWidget);
+      expect(find.text('4,8%'), findsOneWidget);
       expect(find.text('Slot đã sạc'), findsOneWidget);
       expect(find.textContaining('Đủ nhu cầu'), findsNothing);
     });
