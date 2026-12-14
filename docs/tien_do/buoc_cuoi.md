@@ -65,6 +65,49 @@ Nhận xét:
   - Lượt đo này LP_MPC thiếu ít hơn MASTER_LP 701 kWh tổng (3,4 %), nhưng chi phí cao hơn và giải chậm hơn.
   - Trên 58 lượt cụm ≤ 250 request: MASTER_LP thiếu ít hơn 24 lượt, LP_MPC 23 lượt, chênh < 1 kWh 11 lượt. Tổng thiếu 26.461 so với 26.059 kWh; solve_ms 244 so với 443 s.
   - Ở T15 (38cafb0) MASTER_LP còn hơn rõ (27.873 so với 30.598 kWh). Hai bộ giải đều chạy theo ngân sách thời gian, nên kết quả từng lượt dao động giữa các lần đo.
-  - Đường mặc định giữ MASTER_LP, vì nó giải nhanh hơn khoảng 45 % mà thiếu điện tương đương. Nếu muốn đổi đường mặc định, cần đo lặp nhiều lần để tách phần dao động.
+  - Đo lặp 5 lần ở mục dưới để chốt đường mặc định.
 - **MILP_MPC** vẫn rơi về LLF ở phần lớn cụm thật (28/34), đúng giới hạn đã ghi ở T15 (Q5 = A). Nó chỉ dùng trong Benchmark Lab và bài nhỏ.
 - **Chưa có số đo nào cho 10.000 người dùng đồng thời.** Phần chịu tải 10k đã bỏ khỏi phạm vi theo quyết định người dùng 14/12/2026.
+
+## Đo lặp MASTER_LP và LP_MPC – chốt đường mặc định
+
+- **Cách đo:**
+  - Chạy cùng lệnh 5 lần liên tiếp, mỗi lượt khoảng 385 s.
+  - `--algorithms MASTER_LP,LP_MPC --tariffs TOU`, `code_version` 44886ed (`main`, cùng cây mã với `develop` aa5fdb9; mã AI giống hệt 0ffd392), seed 42, cùng máy.
+  - Stack demo Docker vẫn chạy nền như các lượt trước.
+- **Kết quả:** `docs/benchmark/lap_44886ed/lap1.json` … `lap5.json`.
+- **Vì sao chạy riêng hai thuật toán:** đường mặc định là thứ duy nhất chạy cho mỗi cụm trong vận hành thật.
+  - Backend không gửi `time_budget_ms`, nên ngân sách giống benchmark: 10 s dưới 300 request, 2 s từ 300 request.
+
+Tổng 22 kịch bản, TOU, 34 lượt cụm mỗi lần (trung bình ± độ lệch chuẩn qua 5 lần, [min; max]):
+
+| | MASTER_LP | LP_MPC |
+|---|---|---|
+| Thiếu (kWh) | 19.834,8 ± 92,3 [19.691,4; 19.942,6] | 19.879,5 ± 25,7 [19.839,4; 19.907,1] |
+| Giá bình quân (đ/kWh) | 2.821 | 2.873 |
+| Tổng thời gian giải (s) | 143,8 ± 1,2 | 238,0 ± 0,5 |
+| Cụm chậm nhất (s, ngân sách 10 s) | 7,9 | 9,2 |
+| Số cụm FALLBACK | 2–3 | 5–6 |
+| Vượt trần | 0 | 0 |
+
+- **Tổng thiếu điện của hai bộ giải ngang nhau.**
+  - Chênh trung bình 45 kWh (0,2 %), nhỏ hơn độ dao động của MASTER_LP giữa các lần.
+  - MASTER_LP thiếu ít hơn ở 3/5 lần.
+- **Theo từng cụm** (trung bình 5 lần): MASTER_LP thiếu ít hơn ở 13 cụm, LP_MPC ở 11 cụm, chênh dưới 1 kWh ở 10 cụm.
+  - Theo quy mô cụm:
+    - ≤ 100 request: 508,7 so với 377,8 kWh;
+    - 101–250 request: 12.487,2 so với 12.650,8 kWh;
+    - > 250 request: 6.838,9 so với 6.850,9 kWh.
+  - Ở từng cụm, hai bộ giải có thể chênh vài trăm kWh theo cả hai chiều, ví dụ:
+    - overnight_r080 cụm 1: MASTER_LP 125 so với 660 kWh;
+    - overnight_r120 cụm 2: 1.833 so với 1.374 kWh.
+- **Độ tất định:**
+  - LP_MPC gần như cho cùng kết quả mỗi lần.
+  - MASTER_LP dao động ở vài cụm Overnight lớn, độ lệch chuẩn tới 97,5 kWh/cụm, do giải song song các trạm trong ngân sách thời gian.
+- **Ảnh hưởng của việc chạy chung 8 thuật toán:** trong lượt đo đủ 8 thuật toán (0ffd392, cùng mã AI), MASTER_LP thiếu 20.809,4 kWh với 5 FALLBACK, nhiều hơn mọi lần chạy riêng; LP_MPC là 20.108,2 kWh. Vậy kết luận "LP_MPC thiếu ít hơn 3,4 %" ở mục trên đến từ điều kiện đo, không lặp lại khi chạy riêng. Nguyên nhân chưa kiểm chứng; giả thuyết là MILP_MPC chạy trước để lại tiến trình giải đang bận.
+- **Quyết định:** giữ **MASTER_LP** làm đường mặc định, không đổi mã. Thiếu điện ngang LP_MPC, nhưng MASTER_LP:
+  - giải nhanh hơn 40 %;
+  - rẻ hơn 1,8 % mỗi kWh;
+  - ít FALLBACK hơn;
+  - cụm chậm nhất còn cách ngân sách 10 s xa hơn (7,9 so với 9,2 s).
+- **Hướng cải thiện (chưa làm):** mỗi cụm chọn lịch tốt hơn của hai bộ giải. Trên số liệu trên, tổng thiếu điện sẽ còn 17.949,5 kWh (−9,5 % so với MASTER_LP), đổi lại tốn thêm CPU cho mỗi lượt tối ưu.

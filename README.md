@@ -173,7 +173,7 @@ Tổng 22 kịch bản, TOU:
 | FCFS | 43.031,4 | 43.031,4 | 3.157 | 0 |
 | ASAP (mốc, không điều phối) | 39.110,8 | 39.110,8 | 3.411 | 419 |
 
-- MASTER_LP giải trong 149 s tổng cho 34 lượt cụm, LP_MPC 240 s. Lượt này LP_MPC thiếu ít hơn 3,4 % nhưng chi phí cao hơn; ở lượt T15 thì MASTER_LP thiếu ít hơn. Đường mặc định giữ MASTER_LP.
+- Bảng trên là lượt chạy chung 8 thuật toán. Đo lặp 5 lần riêng MASTER_LP và LP_MPC (điều kiện như vận hành thật): thiếu 19.835 ± 92 so với 19.880 ± 26 kWh, tức ngang nhau. MASTER_LP giải nhanh hơn 40 % (144 so với 238 s), rẻ hơn (2.821 so với 2.873 đ/kWh) và ít FALLBACK hơn, nên vẫn là đường mặc định. Chi tiết: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md#đo-lặp-master_lp-và-lp_mpc--chốt-đường-mặc-định).
 - MASTER_LP trả `FALLBACK` ở 5/34 lượt cụm, ở những cụm không vượt được nghiệm LLF; trước đợt sửa các cụm này vẫn mang nhãn FEASIBLE. MILP_MPC rơi về LLF ở 28/34 lượt cụm.
 
 ## Liên hệ chủ đề WEFE (Smart Campus 2026)
