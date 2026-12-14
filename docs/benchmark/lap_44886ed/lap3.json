@@ -1,0 +1,3495 @@
+{
+  "title": "EV ShareGrid AI Engine – benchmark EV-N07 trên kịch bản tỷ lệ cầu/cung R (dữ liệu MÔ PHỎNG)",
+  "label": "lap3",
+  "measured_on": "2026-12-14",
+  "measured_at": "2026-12-14T14:19:31+07:00",
+  "seed": 42,
+  "code_version": "44886ed",
+  "machine": "Intel Core i5-13420H (8 nhan/12 luong), RAM 15,7 GB, Windows 11; Docker Desktop (container python:3.13-slim + OR-Tools)",
+  "data_label": "SIMULATED",
+  "settings": {
+    "DEFAULT_TIME_BUDGET_MS": 10000,
+    "LARGE_SCENARIO_TIME_BUDGET_MS": 2000,
+    "SMALL_SCENARIO_REQUEST_LIMIT": 300,
+    "DECOMPOSE_THRESHOLD": 250,
+    "MPC_BLOCK_MINUTES": 30,
+    "MPC_FINE_HOURS": 2.0,
+    "STATION_MILP_LIMIT": 80,
+    "MASTER_LP_THREADS": 4,
+    "SOLVER_PROCESSES": 2
+  },
+  "source": {
+    "manifest": "data/benchmark/manifest.json",
+    "manifest_sha256": "2a8da60704f8ed7604d159dcaf547dd60abf93ab4a88c3bd85a4d623cc3eac70",
+    "manifest_code_version": "921ae3e954861cf7a8de139977a8dcd16e791750",
+    "catalog_sha256": {
+      "data/port_cleaned.csv": "11f21ddd676621cccd3090b23a039cac14c52370cd561f7054f94691448a5d5a",
+      "data/charging_station_cleaned.csv": "11972a3d956d86e6fe2b535d7d34a4534eb778cc3922dfcfd42d8c509b415363",
+      "data/tariff_window_cleaned.csv": "b2fe842b217f6703f92456998e921da007b1aa80d1919222584e5e3d81fd15f2",
+      "data/grid_cluster.csv": "a156f2dca20ad7dda82547275d417123f8eef7346561adc25ac621757f5056db",
+      "data/vehicle_model_cleaned.csv": "99f72372bbcad8fd5d057f4bbb7a74490f4a3d6d28db095b99a1b06bd8af2fd2",
+      "data/vehicle_100k.csv": "04780f46dfd779db7a864c3bcedf5a833154b90e3d25275d49a08cfb43ad2686"
+    },
+    "endpoint_client": "FastAPI TestClient POST /ai/benchmark, mỗi cụm một lượt gọi, không gửi time_budget_ms",
+    "legacy_llf": null,
+    "assumptions": {
+      "energy_delivered_kwh": 0.0,
+      "priority_weight": 1.0,
+      "station_hours": "Trạm 24h gửi open_time/close_time; trạm khác gửi open_intervals hằng ngày.",
+      "lot_scenarios": "Kịch bản bãi Hướng B chỉ gửi trạm bãi; ô tô CCS2 sạc AC qua Type2 (max_ac_kw).",
+      "cluster_execution": "Cộng chi phí, thiếu hụt, solve_ms và vi phạm theo cụm; on-time theo số request; đỉnh từ lịch gộp theo slot; solve_ms_max_cluster là cụm chậm nhất."
+    }
+  },
+  "tariffs": {
+    "TOU": {
+      "source": "data/tariff_window_cleaned.csv",
+      "rates_vnd_kwh": [
+        1620.0,
+        2700.0,
+        4212.0
+      ],
+      "label": "Biểu giá TOU EVN (giờ theo QĐ 963 bản gốc, giá theo QĐ 2892 qua báo chí)"
+    },
+    "FLAT": {
+      "source": "data/benchmark/tariff_flat_2700.csv",
+      "price_vnd_kwh": 2700,
+      "label": "GIẢ ĐỊNH: giá phẳng cho bãi có công tơ một giá"
+    }
+  },
+  "algorithms": [
+    "MASTER_LP",
+    "LP_MPC"
+  ],
+  "milestones": [
+    {
+      "name": "overnight_r050_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 42,
+      "target_ratio": 0.5,
+      "request_count": 246,
+      "file": "data/benchmark/overnight_r050_s42.csv",
+      "sha256": "ce451d4754dc09347edb46a0b4d943da10e3871edf827e1af1b23a3b7849755a",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 142,
+          "demand_kwh": 3499.9944,
+          "capacity_kwh": 7000.0,
+          "actual_ratio": 0.499999
+        },
+        "2": {
+          "requests": 104,
+          "demand_kwh": 2449.9963,
+          "capacity_kwh": 4900.0,
+          "actual_ratio": 0.499999
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 142,
+        "2": 104
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 10071.64726100018,
+              "solve_ms_max_cluster": 6068.858759001159,
+              "kpi": {
+                "on_time_rate": 0.8130081300813008,
+                "total_shortfall_kwh": 59.082124226882485,
+                "total_cost_vnd": 11907950.316700142,
+                "peak_power_kw": 850.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 5890.908575773118
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4002.788501999021,
+                  "request_count": 142,
+                  "kpi": {
+                    "total_shortfall_kwh": 18.32050106661641,
+                    "total_cost_vnd": 6740339.290931772,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.8380281690140845,
+                    "fairness": 0.9892877832588525,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 6068.858759001159,
+                  "request_count": 104,
+                  "kpi": {
+                    "total_shortfall_kwh": 40.761623160266076,
+                    "total_cost_vnd": 5167611.025768369,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.7788461538461539,
+                    "fairness": 0.9869739609690643,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9892877832588525,
+                "2": 0.9869739609690643
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 18079.13727599953,
+              "solve_ms_max_cluster": 9059.51241799994,
+              "kpi": {
+                "on_time_rate": 0.7723577235772358,
+                "total_shortfall_kwh": 170.07191410822998,
+                "total_cost_vnd": 15579102.496158436,
+                "peak_power_kw": 762.4488,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 5779.91878589177
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9059.51241799994,
+                  "request_count": 142,
+                  "kpi": {
+                    "total_shortfall_kwh": 29.9896,
+                    "total_cost_vnd": 9104403.562944297,
+                    "peak_power_kw": 500.0,
+                    "on_time_rate": 0.8380281690140845,
+                    "fairness": 0.9965545037008919,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9019.624857999588,
+                  "request_count": 104,
+                  "kpi": {
+                    "total_shortfall_kwh": 140.08231410822998,
+                    "total_cost_vnd": 6474698.93321414,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.6826923076923077,
+                    "fairness": 0.9819384872840751,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9965545037008919,
+                "2": 0.9819384872840751
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overnight_r080_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 42,
+      "target_ratio": 0.8,
+      "request_count": 399,
+      "file": "data/benchmark/overnight_r080_s42.csv",
+      "sha256": "ce0b6101c2101a1a1f5111a413e7026dde206340eb90ed564adc78ea4aaec557",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 229,
+          "demand_kwh": 5599.9965,
+          "capacity_kwh": 7000.0,
+          "actual_ratio": 0.799999
+        },
+        "2": {
+          "requests": 170,
+          "demand_kwh": 3919.9968,
+          "capacity_kwh": 4900.0,
+          "actual_ratio": 0.799999
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 229,
+        "2": 170
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 12634.138491001067,
+              "solve_ms_max_cluster": 7683.762944998307,
+              "kpi": {
+                "on_time_rate": 0.6967418546365914,
+                "total_shortfall_kwh": 662.3842967978603,
+                "total_cost_vnd": 23304361.08711385,
+                "peak_power_kw": 848.6593585672445,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8857.60900320214
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4950.3755460027605,
+                  "request_count": 229,
+                  "kpi": {
+                    "total_shortfall_kwh": 124.39422780468884,
+                    "total_cost_vnd": 15169520.208996112,
+                    "peak_power_kw": 500.0,
+                    "on_time_rate": 0.759825327510917,
+                    "fairness": 0.9823355132595475,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7683.762944998307,
+                  "request_count": 170,
+                  "kpi": {
+                    "total_shortfall_kwh": 537.9900689931715,
+                    "total_cost_vnd": 8134840.878117737,
+                    "peak_power_kw": 349.99999990153054,
+                    "on_time_rate": 0.611764705882353,
+                    "fairness": 0.9263571563997581,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9823355132595475,
+                "2": 0.9263571563997581
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LLF",
+                "LP_MPC"
+              ],
+              "status": "MIXED",
+              "status_by_cluster": {
+                "1": "FALLBACK",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "MIXED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED",
+                "2": "NONE"
+              },
+              "solve_ms": 14871.518095998908,
+              "solve_ms_max_cluster": 9059.439191998536,
+              "kpi": {
+                "on_time_rate": 0.681704260651629,
+                "total_shortfall_kwh": 1087.9651,
+                "total_cost_vnd": 23283423.236987107,
+                "peak_power_kw": 850.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8432.0282
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 5812.078904000373,
+                  "request_count": 229,
+                  "kpi": {
+                    "total_shortfall_kwh": 659.8932,
+                    "total_cost_vnd": 14070603.042000005,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.6855895196506551,
+                    "fairness": 0.8767407307703842,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9059.439191998536,
+                  "request_count": 170,
+                  "kpi": {
+                    "total_shortfall_kwh": 428.0719,
+                    "total_cost_vnd": 9212820.194987103,
+                    "peak_power_kw": 350.00000000000006,
+                    "on_time_rate": 0.6764705882352942,
+                    "fairness": 0.8976313466603719,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8767407307703842,
+                "2": 0.8976313466603719
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overnight_r100_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 42,
+      "target_ratio": 1.0,
+      "request_count": 492,
+      "file": "data/benchmark/overnight_r100_s42.csv",
+      "sha256": "4c8e1e3c0fbb5e139e132d4a3995420b75af6717e127c6f514a9aa3402f3eac4",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 286,
+          "demand_kwh": 6999.9971,
+          "capacity_kwh": 7000.0,
+          "actual_ratio": 1.0
+        },
+        "2": {
+          "requests": 206,
+          "demand_kwh": 4899.9964,
+          "capacity_kwh": 4900.0,
+          "actual_ratio": 0.999999
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 286,
+        "2": 206
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 12578.685304997634,
+              "solve_ms_max_cluster": 7644.552458998078,
+              "kpi": {
+                "on_time_rate": 0.5386178861788617,
+                "total_shortfall_kwh": 1717.727316627436,
+                "total_cost_vnd": 27584221.011124343,
+                "peak_power_kw": 849.9690009972645,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 10182.266183372565
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4934.132845999557,
+                  "request_count": 286,
+                  "kpi": {
+                    "total_shortfall_kwh": 763.5405913804062,
+                    "total_cost_vnd": 17050737.90603139,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.6048951048951049,
+                    "fairness": 0.879325746611471,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7644.552458998078,
+                  "request_count": 206,
+                  "kpi": {
+                    "total_shortfall_kwh": 954.1867252470298,
+                    "total_cost_vnd": 10533483.105092952,
+                    "peak_power_kw": 349.96900099726463,
+                    "on_time_rate": 0.44660194174757284,
+                    "fairness": 0.8204507146771897,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.879325746611471,
+                "2": 0.8204507146771897
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC",
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 14028.722072001983,
+              "solve_ms_max_cluster": 9086.489968001842,
+              "kpi": {
+                "on_time_rate": 0.6158536585365854,
+                "total_shortfall_kwh": 1717.907491380406,
+                "total_cost_vnd": 27568380.361964293,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 10182.086008619593
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4942.232104000141,
+                  "request_count": 286,
+                  "kpi": {
+                    "total_shortfall_kwh": 763.5405913804062,
+                    "total_cost_vnd": 17050737.90603139,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.6048951048951049,
+                    "fairness": 0.879325746611471,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9086.489968001842,
+                  "request_count": 206,
+                  "kpi": {
+                    "total_shortfall_kwh": 954.3669,
+                    "total_cost_vnd": 10517642.455932902,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.6310679611650486,
+                    "fairness": 0.8391491323602516,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.879325746611471,
+                "2": 0.8391491323602516
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overnight_r120_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 42,
+      "target_ratio": 1.2,
+      "request_count": 583,
+      "file": "data/benchmark/overnight_r120_s42.csv",
+      "sha256": "71b52944cc26a5c08e699f9eb3da05c970c93127b7a62a9a6aa56f0782c22c0a",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 344,
+          "demand_kwh": 8399.9938,
+          "capacity_kwh": 7000.0,
+          "actual_ratio": 1.199999
+        },
+        "2": {
+          "requests": 239,
+          "demand_kwh": 5879.9982,
+          "capacity_kwh": 4900.0,
+          "actual_ratio": 1.2
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 344,
+        "2": 239
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 9450.06791799824,
+              "solve_ms_max_cluster": 7729.598937999981,
+              "kpi": {
+                "on_time_rate": 0.483704974271012,
+                "total_shortfall_kwh": 4220.394135492132,
+                "total_cost_vnd": 25764918.556041192,
+                "peak_power_kw": 849.9999999999999,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 10059.597864507869
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 1720.4689799982589,
+                  "request_count": 344,
+                  "kpi": {
+                    "total_shortfall_kwh": 2425.67936432472,
+                    "total_cost_vnd": 14908618.359758977,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.5377906976744186,
+                    "fairness": 0.7289895895660069,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7729.598937999981,
+                  "request_count": 239,
+                  "kpi": {
+                    "total_shortfall_kwh": 1794.7147711674115,
+                    "total_cost_vnd": 10856300.196282215,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.40585774058577406,
+                    "fairness": 0.7212402488827137,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.7289895895660069,
+                "2": 0.7212402488827137
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC",
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 10886.595329000556,
+              "solve_ms_max_cluster": 9100.891520000005,
+              "kpi": {
+                "on_time_rate": 0.5591766723842195,
+                "total_shortfall_kwh": 3799.27006432472,
+                "total_cost_vnd": 26913793.65307858,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 10480.72193567528
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 1785.7038090005517,
+                  "request_count": 344,
+                  "kpi": {
+                    "total_shortfall_kwh": 2425.67936432472,
+                    "total_cost_vnd": 14908618.359864276,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.5377906976744186,
+                    "fairness": 0.7289895895659266,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9100.891520000005,
+                  "request_count": 239,
+                  "kpi": {
+                    "total_shortfall_kwh": 1373.5907,
+                    "total_cost_vnd": 12005175.2932143,
+                    "peak_power_kw": 350.00000000000006,
+                    "on_time_rate": 0.5899581589958159,
+                    "fairness": 0.7757724930038528,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.7289895895659266,
+                "2": 0.7757724930038528
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workplace_r050_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 42,
+      "target_ratio": 0.5,
+      "request_count": 180,
+      "file": "data/benchmark/workplace_r050_s42.csv",
+      "sha256": "f1a6f74f525288613a04642c1a777ebdcfbe3c74c5a93a5adc12782b5d076e12",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 109,
+          "demand_kwh": 2749.9948,
+          "capacity_kwh": 5500.0,
+          "actual_ratio": 0.499999
+        },
+        "2": {
+          "requests": 71,
+          "demand_kwh": 1924.994,
+          "capacity_kwh": 3850.0,
+          "actual_ratio": 0.499998
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 109,
+        "2": 71
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 4426.8872660031775,
+              "solve_ms_max_cluster": 2297.7866870023718,
+              "kpi": {
+                "on_time_rate": 0.8555555555555555,
+                "total_shortfall_kwh": 17.538581379012754,
+                "total_cost_vnd": 12575115.58693558,
+                "peak_power_kw": 829.931014600632,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 4657.4502186209875
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 2129.1005790008057,
+                  "request_count": 109,
+                  "kpi": {
+                    "total_shortfall_kwh": 6.791980275307303,
+                    "total_cost_vnd": 7406647.610979788,
+                    "peak_power_kw": 499.8684384786509,
+                    "on_time_rate": 0.8532110091743119,
+                    "fairness": 0.9983640603977334,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 2297.7866870023718,
+                  "request_count": 71,
+                  "kpi": {
+                    "total_shortfall_kwh": 10.746601103705453,
+                    "total_cost_vnd": 5168467.975955792,
+                    "peak_power_kw": 348.247747,
+                    "on_time_rate": 0.8591549295774648,
+                    "fairness": 0.99856392300296,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9983640603977334,
+                "2": 0.99856392300296
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 18057.440816999588,
+              "solve_ms_max_cluster": 9031.71238700088,
+              "kpi": {
+                "on_time_rate": 0.7277777777777777,
+                "total_shortfall_kwh": 328.05002388000185,
+                "total_cost_vnd": 11985386.118001197,
+                "peak_power_kw": 849.9999652935126,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 4346.938776119998
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9031.71238700088,
+                  "request_count": 109,
+                  "kpi": {
+                    "total_shortfall_kwh": 151.03381520338,
+                    "total_cost_vnd": 7265846.081698075,
+                    "peak_power_kw": 500.0,
+                    "on_time_rate": 0.7706422018348624,
+                    "fairness": 0.9795950382791,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9025.728429998708,
+                  "request_count": 71,
+                  "kpi": {
+                    "total_shortfall_kwh": 177.01620867662186,
+                    "total_cost_vnd": 4719540.0363031225,
+                    "peak_power_kw": 349.9999652935126,
+                    "on_time_rate": 0.6619718309859155,
+                    "fairness": 0.9748897832574183,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9795950382791,
+                "2": 0.9748897832574183
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workplace_r080_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 42,
+      "target_ratio": 0.8,
+      "request_count": 303,
+      "file": "data/benchmark/workplace_r080_s42.csv",
+      "sha256": "952c71413b0bee45445db1361033e8202effea807f86d468777755c74f1738bb",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 178,
+          "demand_kwh": 4399.9937,
+          "capacity_kwh": 5500.0,
+          "actual_ratio": 0.799999
+        },
+        "2": {
+          "requests": 125,
+          "demand_kwh": 3079.9994,
+          "capacity_kwh": 3850.0,
+          "actual_ratio": 0.8
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 178,
+        "2": 125
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 7314.107784004591,
+              "solve_ms_max_cluster": 4116.4950340025825,
+              "kpi": {
+                "on_time_rate": 0.7326732673267327,
+                "total_shortfall_kwh": 272.1202499527772,
+                "total_cost_vnd": 19762517.07550361,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 7207.8728500472225
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 3197.6127500020084,
+                  "request_count": 178,
+                  "kpi": {
+                    "total_shortfall_kwh": 70.78319659602617,
+                    "total_cost_vnd": 11788926.01605949,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.7921348314606742,
+                    "fairness": 0.981462281773014,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4116.4950340025825,
+                  "request_count": 125,
+                  "kpi": {
+                    "total_shortfall_kwh": 201.33705335675103,
+                    "total_cost_vnd": 7973591.059444122,
+                    "peak_power_kw": 350.00000000000006,
+                    "on_time_rate": 0.648,
+                    "fairness": 0.9138954812760355,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.981462281773014,
+                "2": 0.9138954812760355
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 18102.14530400117,
+              "solve_ms_max_cluster": 9074.287166000431,
+              "kpi": {
+                "on_time_rate": 0.6996699669966997,
+                "total_shortfall_kwh": 654.7437,
+                "total_cost_vnd": 18811561.920149706,
+                "peak_power_kw": 843.4899998,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 6825.2494
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9074.287166000431,
+                  "request_count": 178,
+                  "kpi": {
+                    "total_shortfall_kwh": 351.0595,
+                    "total_cost_vnd": 11201117.647927506,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.7359550561797753,
+                    "fairness": 0.9076868641398201,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9027.858138000738,
+                  "request_count": 125,
+                  "kpi": {
+                    "total_shortfall_kwh": 303.6842,
+                    "total_cost_vnd": 7610444.272222202,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.648,
+                    "fairness": 0.9331197222059219,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9076868641398201,
+                "2": 0.9331197222059219
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workplace_r100_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 42,
+      "target_ratio": 1.0,
+      "request_count": 389,
+      "file": "data/benchmark/workplace_r100_s42.csv",
+      "sha256": "12ddceabbce98e24c75dd801ef161fb6ff586e9e0f8bbc03cd83f702734b7d72",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 225,
+          "demand_kwh": 5499.9991,
+          "capacity_kwh": 5500.0,
+          "actual_ratio": 1.0
+        },
+        "2": {
+          "requests": 164,
+          "demand_kwh": 3849.9956,
+          "capacity_kwh": 3850.0,
+          "actual_ratio": 0.999999
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 225,
+        "2": 164
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 7944.468526999117,
+              "solve_ms_max_cluster": 4604.650280998612,
+              "kpi": {
+                "on_time_rate": 0.6272493573264781,
+                "total_shortfall_kwh": 887.2505758591361,
+                "total_cost_vnd": 23348314.58159813,
+                "peak_power_kw": 850.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8462.744124140863
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 3339.8182460005046,
+                  "request_count": 225,
+                  "kpi": {
+                    "total_shortfall_kwh": 409.7874004950372,
+                    "total_cost_vnd": 14039003.8950389,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.6888888888888889,
+                    "fairness": 0.9377105840267993,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4604.650280998612,
+                  "request_count": 164,
+                  "kpi": {
+                    "total_shortfall_kwh": 477.4631753640989,
+                    "total_cost_vnd": 9309310.686559228,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.5426829268292683,
+                    "fairness": 0.8798202048135364,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9377105840267993,
+                "2": 0.8798202048135364
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 18155.749853995076,
+              "solve_ms_max_cluster": 9108.271539997077,
+              "kpi": {
+                "on_time_rate": 0.6529562982005142,
+                "total_shortfall_kwh": 1306.1116,
+                "total_cost_vnd": 22084751.853171907,
+                "peak_power_kw": 850.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8043.883099999999
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9108.271539997077,
+                  "request_count": 225,
+                  "kpi": {
+                    "total_shortfall_kwh": 587.0577,
+                    "total_cost_vnd": 13459233.778949704,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.7111111111111111,
+                    "fairness": 0.8614100268694337,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9047.478313997999,
+                  "request_count": 164,
+                  "kpi": {
+                    "total_shortfall_kwh": 719.0539,
+                    "total_cost_vnd": 8625518.074222203,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.573170731707317,
+                    "fairness": 0.8108428861944339,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8614100268694337,
+                "2": 0.8108428861944339
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workplace_r120_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 42,
+      "target_ratio": 1.2,
+      "request_count": 459,
+      "file": "data/benchmark/workplace_r120_s42.csv",
+      "sha256": "a2a3cce9552e6bd598f7429c2451415cd31e0ec747a9a7ba3d70f6197b9ef901",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 271,
+          "demand_kwh": 6599.9959,
+          "capacity_kwh": 5500.0,
+          "actual_ratio": 1.199999
+        },
+        "2": {
+          "requests": 188,
+          "demand_kwh": 4619.9996,
+          "capacity_kwh": 3850.0,
+          "actual_ratio": 1.2
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 271,
+        "2": 188
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 6901.651186999516,
+              "solve_ms_max_cluster": 4153.858720001153,
+              "kpi": {
+                "on_time_rate": 0.5381263616557734,
+                "total_shortfall_kwh": 2533.2628463609663,
+                "total_cost_vnd": 24030485.82697752,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8686.732653639036
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 2747.792466998362,
+                  "request_count": 271,
+                  "kpi": {
+                    "total_shortfall_kwh": 1313.6568802454858,
+                    "total_cost_vnd": 14592903.23037467,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.6125461254612546,
+                    "fairness": 0.8295519428340908,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4153.858720001153,
+                  "request_count": 188,
+                  "kpi": {
+                    "total_shortfall_kwh": 1219.6059661154802,
+                    "total_cost_vnd": 9437582.59660285,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.4308510638297872,
+                    "fairness": 0.7356835000858849,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8295519428340908,
+                "2": 0.7356835000858849
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC",
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 11672.225562997482,
+              "solve_ms_max_cluster": 9066.114123997977,
+              "kpi": {
+                "on_time_rate": 0.599128540305011,
+                "total_shortfall_kwh": 2188.927580245486,
+                "total_cost_vnd": 24851437.35656716,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 9031.067919754514
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 2606.1114389995055,
+                  "request_count": 271,
+                  "kpi": {
+                    "total_shortfall_kwh": 1313.6568802454858,
+                    "total_cost_vnd": 14592903.23037467,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.6125461254612546,
+                    "fairness": 0.8295519428340908,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9066.114123997977,
+                  "request_count": 188,
+                  "kpi": {
+                    "total_shortfall_kwh": 875.2707,
+                    "total_cost_vnd": 10258534.126192492,
+                    "peak_power_kw": 350.00000000000006,
+                    "on_time_rate": 0.5797872340425532,
+                    "fairness": 0.7678549599147716,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8295519428340908,
+                "2": 0.7678549599147716
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotspot_r050_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "HOTSPOT",
+      "seed": 42,
+      "target_ratio": 0.5,
+      "request_count": 59,
+      "file": "data/benchmark/hotspot_r050_s42.csv",
+      "sha256": "f2c8dca33fafab8169cfb68be753cb89ec24f611254f71dffc7f5c5da5db841d",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T17:00:00+07:00",
+      "window_end": "2026-11-18T23:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 59,
+          "demand_kwh": 1499.9999,
+          "capacity_kwh": 3000.0,
+          "actual_ratio": 0.5
+        }
+      },
+      "horizon_slots": 24,
+      "horizon_end": "2026-11-18T23:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 59
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 215.67629600031069,
+              "solve_ms_max_cluster": 215.67629600031069,
+              "kpi": {
+                "on_time_rate": 0.7796610169491526,
+                "total_shortfall_kwh": 46.89883224853594,
+                "total_cost_vnd": 5787821.696287089,
+                "peak_power_kw": 499.9999998999999,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 1453.1010677514641
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 215.67629600031069,
+                  "request_count": 59,
+                  "kpi": {
+                    "total_shortfall_kwh": 46.89883224853594,
+                    "total_cost_vnd": 5787821.696287089,
+                    "peak_power_kw": 499.9999998999999,
+                    "on_time_rate": 0.7796610169491526,
+                    "fairness": 0.975351786736576,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.975351786736576
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 1505.6329489998461,
+              "solve_ms_max_cluster": 1505.6329489998461,
+              "kpi": {
+                "on_time_rate": 0.8135593220338984,
+                "total_shortfall_kwh": 27.923602892359995,
+                "total_cost_vnd": 5867745.949184917,
+                "peak_power_kw": 499.9984489575751,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 1472.0762971076401
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 1505.6329489998461,
+                  "request_count": 59,
+                  "kpi": {
+                    "total_shortfall_kwh": 27.923602892359995,
+                    "total_cost_vnd": 5867745.949184917,
+                    "peak_power_kw": 499.9984489575751,
+                    "on_time_rate": 0.8135593220338984,
+                    "fairness": 0.9757700495355226,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9757700495355226
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotspot_r080_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "HOTSPOT",
+      "seed": 42,
+      "target_ratio": 0.8,
+      "request_count": 93,
+      "file": "data/benchmark/hotspot_r080_s42.csv",
+      "sha256": "48aefe78365917a1f5067e7e985e0c8b46f536711572d56632a70b2646e55851",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T17:00:00+07:00",
+      "window_end": "2026-11-18T23:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 93,
+          "demand_kwh": 2399.9965,
+          "capacity_kwh": 3000.0,
+          "actual_ratio": 0.799999
+        }
+      },
+      "horizon_slots": 24,
+      "horizon_end": "2026-11-18T23:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 93
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 274.872399000742,
+              "solve_ms_max_cluster": 274.872399000742,
+              "kpi": {
+                "on_time_rate": 0.7311827956989247,
+                "total_shortfall_kwh": 281.7854,
+                "total_cost_vnd": 8552221.152884101,
+                "peak_power_kw": 500.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2118.2111000000004
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 274.872399000742,
+                  "request_count": 93,
+                  "kpi": {
+                    "total_shortfall_kwh": 281.7854,
+                    "total_cost_vnd": 8552221.152884101,
+                    "peak_power_kw": 500.0,
+                    "on_time_rate": 0.7311827956989247,
+                    "fairness": 0.9119914190797219,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9119914190797219
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 8637.796243001503,
+              "solve_ms_max_cluster": 8637.796243001503,
+              "kpi": {
+                "on_time_rate": 0.8279569892473119,
+                "total_shortfall_kwh": 31.29557541846154,
+                "total_cost_vnd": 9607284.293743443,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2368.700924581539
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 8637.796243001503,
+                  "request_count": 93,
+                  "kpi": {
+                    "total_shortfall_kwh": 31.29557541846154,
+                    "total_cost_vnd": 9607284.293743443,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.8279569892473119,
+                    "fairness": 0.9900222469278103,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9900222469278103
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotspot_r100_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "HOTSPOT",
+      "seed": 42,
+      "target_ratio": 1.0,
+      "request_count": 119,
+      "file": "data/benchmark/hotspot_r100_s42.csv",
+      "sha256": "df1c7c7f544fe4b042264a24471562499ed3e3e26c71f9406f8d622065c40bca",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T17:00:00+07:00",
+      "window_end": "2026-11-18T23:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 119,
+          "demand_kwh": 2999.9943,
+          "capacity_kwh": 3000.0,
+          "actual_ratio": 0.999998
+        }
+      },
+      "horizon_slots": 24,
+      "horizon_end": "2026-11-18T23:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 119
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 376.62874499801546,
+              "solve_ms_max_cluster": 376.62874499801546,
+              "kpi": {
+                "on_time_rate": 0.5546218487394958,
+                "total_shortfall_kwh": 560.5309,
+                "total_cost_vnd": 9897019.840694705,
+                "peak_power_kw": 500.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2439.4633999999996
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 376.62874499801546,
+                  "request_count": 119,
+                  "kpi": {
+                    "total_shortfall_kwh": 560.5309,
+                    "total_cost_vnd": 9897019.840694705,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.5546218487394958,
+                    "fairness": 0.87824316587156,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.87824316587156
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LLF"
+              ],
+              "status": "FALLBACK",
+              "status_by_cluster": {
+                "1": "FALLBACK"
+              },
+              "fallback_reason": "SEED_NOT_IMPROVED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED"
+              },
+              "solve_ms": 1950.8803360004094,
+              "solve_ms_max_cluster": 1950.8803360004094,
+              "kpi": {
+                "on_time_rate": 0.5546218487394958,
+                "total_shortfall_kwh": 560.5309,
+                "total_cost_vnd": 9897019.8408,
+                "peak_power_kw": 500.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2439.4633999999996
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 1950.8803360004094,
+                  "request_count": 119,
+                  "kpi": {
+                    "total_shortfall_kwh": 560.5309,
+                    "total_cost_vnd": 9897019.8408,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.5546218487394958,
+                    "fairness": 0.8782431658693085,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8782431658693085
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotspot_r120_s42",
+      "kind": "RATIO_MATRIX",
+      "scenario_type": "RATIO_MATRIX",
+      "data_scenario_type": "RATIO_MATRIX",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "HOTSPOT",
+      "seed": 42,
+      "target_ratio": 1.2,
+      "request_count": 142,
+      "file": "data/benchmark/hotspot_r120_s42.csv",
+      "sha256": "c3600886013261b4fe93fefa23e54732f852d04e706a750008a0f62fcf22b856",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T17:00:00+07:00",
+      "window_end": "2026-11-18T23:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 142,
+          "demand_kwh": 3599.999,
+          "capacity_kwh": 3000.0,
+          "actual_ratio": 1.2
+        }
+      },
+      "horizon_slots": 24,
+      "horizon_end": "2026-11-18T23:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 142
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "LLF"
+              ],
+              "status": "FALLBACK",
+              "status_by_cluster": {
+                "1": "FALLBACK"
+              },
+              "fallback_reason": "SEED_NOT_IMPROVED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED"
+              },
+              "solve_ms": 423.76919600064866,
+              "solve_ms_max_cluster": 423.76919600064866,
+              "kpi": {
+                "on_time_rate": 0.39436619718309857,
+                "total_shortfall_kwh": 1047.8314,
+                "total_cost_vnd": 10371729.931200005,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2552.1675999999998
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 423.76919600064866,
+                  "request_count": 142,
+                  "kpi": {
+                    "total_shortfall_kwh": 1047.8314,
+                    "total_cost_vnd": 10371729.931200005,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.39436619718309857,
+                    "fairness": 0.8116909118167303,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8116909118167303
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LLF"
+              ],
+              "status": "FALLBACK",
+              "status_by_cluster": {
+                "1": "FALLBACK"
+              },
+              "fallback_reason": "SEED_NOT_IMPROVED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED"
+              },
+              "solve_ms": 1359.1550889977952,
+              "solve_ms_max_cluster": 1359.1550889977952,
+              "kpi": {
+                "on_time_rate": 0.39436619718309857,
+                "total_shortfall_kwh": 1047.8314,
+                "total_cost_vnd": 10371729.931200005,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2552.1675999999998
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 1359.1550889977952,
+                  "request_count": 142,
+                  "kpi": {
+                    "total_shortfall_kwh": 1047.8314,
+                    "total_cost_vnd": 10371729.931200005,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.39436619718309857,
+                    "fairness": 0.8116909118167303,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8116909118167303
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overnight_r100_s43",
+      "kind": "SEED_REPEAT",
+      "scenario_type": "SEED_REPEAT",
+      "data_scenario_type": "SEED_REPEAT",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 43,
+      "target_ratio": 1.0,
+      "request_count": 494,
+      "file": "data/benchmark/overnight_r100_s43.csv",
+      "sha256": "5817de5a726ba0206316620b373d93a632fa2f6622a3f8d4ec8f0f83c67a8dd3",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 303,
+          "demand_kwh": 6999.9965,
+          "capacity_kwh": 7000.0,
+          "actual_ratio": 1.0
+        },
+        "2": {
+          "requests": 191,
+          "demand_kwh": 4899.9995,
+          "capacity_kwh": 4900.0,
+          "actual_ratio": 1.0
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 303,
+        "2": 191
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 9552.7088250019,
+              "solve_ms_max_cluster": 7766.0440940017,
+              "kpi": {
+                "on_time_rate": 0.548582995951417,
+                "total_shortfall_kwh": 2351.6854097800765,
+                "total_cost_vnd": 25655566.15913345,
+                "peak_power_kw": 848.9563702778885,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 9548.310590219922
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 1786.6647310002008,
+                  "request_count": 303,
+                  "kpi": {
+                    "total_shortfall_kwh": 1479.4729632769288,
+                    "total_cost_vnd": 15177603.699276807,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.5577557755775577,
+                    "fairness": 0.8137087199108841,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7766.0440940017,
+                  "request_count": 191,
+                  "kpi": {
+                    "total_shortfall_kwh": 872.2124465031476,
+                    "total_cost_vnd": 10477962.45985664,
+                    "peak_power_kw": 349.96186931793414,
+                    "on_time_rate": 0.5340314136125655,
+                    "fairness": 0.9063532747498738,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8137087199108841,
+                "2": 0.9063532747498738
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC",
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 10820.712024000386,
+              "solve_ms_max_cluster": 9070.846759997949,
+              "kpi": {
+                "on_time_rate": 0.6133603238866396,
+                "total_shortfall_kwh": 2137.44532247163,
+                "total_cost_vnd": 26246976.936935376,
+                "peak_power_kw": 850.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 9762.550677528368
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 1749.8652640024375,
+                  "request_count": 303,
+                  "kpi": {
+                    "total_shortfall_kwh": 1482.98642247163,
+                    "total_cost_vnd": 15174442.76068618,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.5610561056105611,
+                    "fairness": 0.8124667926573717,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9070.846759997949,
+                  "request_count": 191,
+                  "kpi": {
+                    "total_shortfall_kwh": 654.4589,
+                    "total_cost_vnd": 11072534.176249197,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.6963350785340314,
+                    "fairness": 0.8590228113771623,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8124667926573717,
+                "2": 0.8590228113771623
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overnight_r100_s44",
+      "kind": "SEED_REPEAT",
+      "scenario_type": "SEED_REPEAT",
+      "data_scenario_type": "SEED_REPEAT",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 44,
+      "target_ratio": 1.0,
+      "request_count": 493,
+      "file": "data/benchmark/overnight_r100_s44.csv",
+      "sha256": "950853ca09820d264dd05d46fe63583d5024598b53ff06433408523f58864920",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 289,
+          "demand_kwh": 6999.9956,
+          "capacity_kwh": 7000.0,
+          "actual_ratio": 0.999999
+        },
+        "2": {
+          "requests": 204,
+          "demand_kwh": 4899.9941,
+          "capacity_kwh": 4900.0,
+          "actual_ratio": 0.999999
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 289,
+        "2": 204
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 13858.23767400143,
+              "solve_ms_max_cluster": 7565.669824001816,
+              "kpi": {
+                "on_time_rate": 0.537525354969574,
+                "total_shortfall_kwh": 1758.5615174255224,
+                "total_cost_vnd": 27168774.70305804,
+                "peak_power_kw": 849.9999998980002,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 10141.428182574478
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 6292.567849999614,
+                  "request_count": 289,
+                  "kpi": {
+                    "total_shortfall_kwh": 798.6863638774412,
+                    "total_cost_vnd": 16786430.07111082,
+                    "peak_power_kw": 499.99999989900004,
+                    "on_time_rate": 0.5709342560553633,
+                    "fairness": 0.9147348167487436,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7565.669824001816,
+                  "request_count": 204,
+                  "kpi": {
+                    "total_shortfall_kwh": 959.8751535480812,
+                    "total_cost_vnd": 10382344.631947223,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.49019607843137253,
+                    "fairness": 0.8034322045757035,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9147348167487436,
+                "2": 0.8034322045757035
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC",
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 15210.351370002172,
+              "solve_ms_max_cluster": 9084.321548001753,
+              "kpi": {
+                "on_time_rate": 0.6206896551724138,
+                "total_shortfall_kwh": 1623.275372321997,
+                "total_cost_vnd": 27645526.310537245,
+                "peak_power_kw": 849.0524746559461,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 10276.714327678003
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 6126.029822000419,
+                  "request_count": 289,
+                  "kpi": {
+                    "total_shortfall_kwh": 854.0934723219972,
+                    "total_cost_vnd": 16572296.873525832,
+                    "peak_power_kw": 500.0,
+                    "on_time_rate": 0.5951557093425606,
+                    "fairness": 0.8982898019590946,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9084.321548001753,
+                  "request_count": 204,
+                  "kpi": {
+                    "total_shortfall_kwh": 769.1819,
+                    "total_cost_vnd": 11073229.437011413,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.6568627450980392,
+                    "fairness": 0.8616666614695652,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8982898019590946,
+                "2": 0.8616666614695652
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workplace_r100_s43",
+      "kind": "SEED_REPEAT",
+      "scenario_type": "SEED_REPEAT",
+      "data_scenario_type": "SEED_REPEAT",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 43,
+      "target_ratio": 1.0,
+      "request_count": 403,
+      "file": "data/benchmark/workplace_r100_s43.csv",
+      "sha256": "e143334c9e45146de26fd6a35a2a3eef9206fca8f4081a6138baedfad26b3ea1",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 238,
+          "demand_kwh": 5499.9982,
+          "capacity_kwh": 5500.0,
+          "actual_ratio": 1.0
+        },
+        "2": {
+          "requests": 165,
+          "demand_kwh": 3849.9972,
+          "capacity_kwh": 3850.0,
+          "actual_ratio": 0.999999
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 238,
+        "2": 165
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 7968.289457996434,
+              "solve_ms_max_cluster": 4453.905262998887,
+              "kpi": {
+                "on_time_rate": 0.6104218362282878,
+                "total_shortfall_kwh": 1210.4283517670674,
+                "total_cost_vnd": 22322111.364865668,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8139.567048232932
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 3514.3841949975467,
+                  "request_count": 238,
+                  "kpi": {
+                    "total_shortfall_kwh": 612.1474259006757,
+                    "total_cost_vnd": 13352220.928242337,
+                    "peak_power_kw": 500.0000000000001,
+                    "on_time_rate": 0.6596638655462185,
+                    "fairness": 0.865957715986873,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4453.905262998887,
+                  "request_count": 165,
+                  "kpi": {
+                    "total_shortfall_kwh": 598.2809258663916,
+                    "total_cost_vnd": 8969890.43662333,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.5393939393939394,
+                    "fairness": 0.8028139605945889,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.865957715986873,
+                "2": 0.8028139605945889
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 18156.84767499988,
+              "solve_ms_max_cluster": 9109.015960999386,
+              "kpi": {
+                "on_time_rate": 0.6650124069478908,
+                "total_shortfall_kwh": 1182.7149,
+                "total_cost_vnd": 22281774.222712487,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8167.2805
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9109.015960999386,
+                  "request_count": 238,
+                  "kpi": {
+                    "total_shortfall_kwh": 542.631,
+                    "total_cost_vnd": 13450117.304452496,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.7100840336134454,
+                    "fairness": 0.8920497368839613,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9047.831714000495,
+                  "request_count": 165,
+                  "kpi": {
+                    "total_shortfall_kwh": 640.0839,
+                    "total_cost_vnd": 8831656.918259993,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.6,
+                    "fairness": 0.8257380116376911,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8920497368839613,
+                "2": 0.8257380116376911
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workplace_r100_s44",
+      "kind": "SEED_REPEAT",
+      "scenario_type": "SEED_REPEAT",
+      "data_scenario_type": "SEED_REPEAT",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 44,
+      "target_ratio": 1.0,
+      "request_count": 368,
+      "file": "data/benchmark/workplace_r100_s44.csv",
+      "sha256": "05f1b7419e9a918184932e00782d565d0850e2a7a2d49effbf22408efd8f7b4e",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 219,
+          "demand_kwh": 5499.9986,
+          "capacity_kwh": 5500.0,
+          "actual_ratio": 1.0
+        },
+        "2": {
+          "requests": 149,
+          "demand_kwh": 3849.9988,
+          "capacity_kwh": 3850.0,
+          "actual_ratio": 1.0
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 219,
+        "2": 149
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 8087.866796002345,
+              "solve_ms_max_cluster": 4476.827188002062,
+              "kpi": {
+                "on_time_rate": 0.6114130434782609,
+                "total_shortfall_kwh": 1092.7179540718735,
+                "total_cost_vnd": 22818814.586982742,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8257.279445928127
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 3611.039608000283,
+                  "request_count": 219,
+                  "kpi": {
+                    "total_shortfall_kwh": 524.0216378749232,
+                    "total_cost_vnd": 13758768.042125901,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.6438356164383562,
+                    "fairness": 0.8927642258957948,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 4476.827188002062,
+                  "request_count": 149,
+                  "kpi": {
+                    "total_shortfall_kwh": 568.6963161969504,
+                    "total_cost_vnd": 9060046.544856843,
+                    "peak_power_kw": 350.00000000000006,
+                    "on_time_rate": 0.5637583892617449,
+                    "fairness": 0.8295114598944634,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8927642258957948,
+                "2": 0.8295114598944634
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE",
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE",
+                "2": "NONE"
+              },
+              "solve_ms": 18137.426555000275,
+              "solve_ms_max_cluster": 9106.86021500078,
+              "kpi": {
+                "on_time_rate": 0.6657608695652174,
+                "total_shortfall_kwh": 1052.0211,
+                "total_cost_vnd": 22886295.193769388,
+                "peak_power_kw": 850.0000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 8297.9763
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9106.86021500078,
+                  "request_count": 219,
+                  "kpi": {
+                    "total_shortfall_kwh": 640.9561,
+                    "total_cost_vnd": 13386073.563682193,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.7031963470319634,
+                    "fairness": 0.8413010533016304,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                },
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9030.566339999496,
+                  "request_count": 149,
+                  "kpi": {
+                    "total_shortfall_kwh": 411.065,
+                    "total_cost_vnd": 9500221.630087195,
+                    "peak_power_kw": 350.0,
+                    "on_time_rate": 0.610738255033557,
+                    "fairness": 0.9556946996191776,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.8413010533016304,
+                "2": 0.9556946996191776
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotspot_r100_s43",
+      "kind": "SEED_REPEAT",
+      "scenario_type": "SEED_REPEAT",
+      "data_scenario_type": "SEED_REPEAT",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "HOTSPOT",
+      "seed": 43,
+      "target_ratio": 1.0,
+      "request_count": 132,
+      "file": "data/benchmark/hotspot_r100_s43.csv",
+      "sha256": "e0ea3e54dbdf6bf667a717fa27b79ef3a34fd058b27d92030e111aff4d7e6c0d",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T17:00:00+07:00",
+      "window_end": "2026-11-18T23:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 132,
+          "demand_kwh": 2999.998,
+          "capacity_kwh": 3000.0,
+          "actual_ratio": 0.999999
+        }
+      },
+      "horizon_slots": 24,
+      "horizon_end": "2026-11-18T23:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 132
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "LLF"
+              ],
+              "status": "FALLBACK",
+              "status_by_cluster": {
+                "1": "FALLBACK"
+              },
+              "fallback_reason": "SEED_NOT_IMPROVED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED"
+              },
+              "solve_ms": 430.9832339968125,
+              "solve_ms_max_cluster": 430.9832339968125,
+              "kpi": {
+                "on_time_rate": 0.4166666666666667,
+                "total_shortfall_kwh": 400.2579,
+                "total_cost_vnd": 10554499.724399997,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2599.7401
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 430.9832339968125,
+                  "request_count": 132,
+                  "kpi": {
+                    "total_shortfall_kwh": 400.2579,
+                    "total_cost_vnd": 10554499.724399997,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.4166666666666667,
+                    "fairness": 0.914864621687243,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.914864621687243
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LLF"
+              ],
+              "status": "FALLBACK",
+              "status_by_cluster": {
+                "1": "FALLBACK"
+              },
+              "fallback_reason": "SEED_NOT_IMPROVED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED"
+              },
+              "solve_ms": 1244.6109280026576,
+              "solve_ms_max_cluster": 1244.6109280026576,
+              "kpi": {
+                "on_time_rate": 0.4166666666666667,
+                "total_shortfall_kwh": 400.2579,
+                "total_cost_vnd": 10554499.724399997,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2599.7401
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 1244.6109280026576,
+                  "request_count": 132,
+                  "kpi": {
+                    "total_shortfall_kwh": 400.2579,
+                    "total_cost_vnd": 10554499.724399997,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.4166666666666667,
+                    "fairness": 0.914864621687243,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.914864621687243
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotspot_r100_s44",
+      "kind": "SEED_REPEAT",
+      "scenario_type": "SEED_REPEAT",
+      "data_scenario_type": "SEED_REPEAT",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "HOTSPOT",
+      "seed": 44,
+      "target_ratio": 1.0,
+      "request_count": 133,
+      "file": "data/benchmark/hotspot_r100_s44.csv",
+      "sha256": "1c3604b3e80421d2c4b8900f7103f61755e104c74ad2c902d060beab8bc97afa",
+      "lot_station_id": null,
+      "window_start": "2026-11-18T17:00:00+07:00",
+      "window_end": "2026-11-18T23:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 133,
+          "demand_kwh": 2999.9976,
+          "capacity_kwh": 3000.0,
+          "actual_ratio": 0.999999
+        }
+      },
+      "horizon_slots": 24,
+      "horizon_end": "2026-11-18T23:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 133
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 464.37745100047323,
+              "solve_ms_max_cluster": 464.37745100047323,
+              "kpi": {
+                "on_time_rate": 0.5112781954887218,
+                "total_shortfall_kwh": 401.6144,
+                "total_cost_vnd": 10566390.038399994,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2598.3832
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 464.37745100047323,
+                  "request_count": 133,
+                  "kpi": {
+                    "total_shortfall_kwh": 401.6144,
+                    "total_cost_vnd": 10566390.038399994,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.5112781954887218,
+                    "fairness": 0.9163250051372724,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9163250051372724
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LLF"
+              ],
+              "status": "FALLBACK",
+              "status_by_cluster": {
+                "1": "FALLBACK"
+              },
+              "fallback_reason": "SEED_NOT_IMPROVED",
+              "fallback_reason_by_cluster": {
+                "1": "SEED_NOT_IMPROVED"
+              },
+              "solve_ms": 872.1308459971624,
+              "solve_ms_max_cluster": 872.1308459971624,
+              "kpi": {
+                "on_time_rate": 0.5112781954887218,
+                "total_shortfall_kwh": 401.6144,
+                "total_cost_vnd": 10566390.0384,
+                "peak_power_kw": 500.00000000000006,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 2598.3832
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FALLBACK",
+                  "actual_algorithm": "LLF",
+                  "fallback_reason": "SEED_NOT_IMPROVED",
+                  "solve_ms": 872.1308459971624,
+                  "request_count": 133,
+                  "kpi": {
+                    "total_shortfall_kwh": 401.6144,
+                    "total_cost_vnd": 10566390.0384,
+                    "peak_power_kw": 500.00000000000006,
+                    "on_time_rate": 0.5112781954887218,
+                    "fairness": 0.9163250051372724,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9163250051372724
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lot901_workplace_r080_s42",
+      "kind": "LOT_HUONG_B",
+      "scenario_type": "LOT_HUONG_B",
+      "data_scenario_type": "LOT_HUONG_B",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 42,
+      "target_ratio": 0.8,
+      "request_count": 62,
+      "file": "data/benchmark/lot901_workplace_r080_s42.csv",
+      "sha256": "7727e186956a623dc86658198954f7e87031e1ff27bc539e4bb18f5261ca3558",
+      "lot_station_id": 901,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 62,
+          "demand_kwh": 703.9962,
+          "capacity_kwh": 880.0,
+          "actual_ratio": 0.799996
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 62
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 7362.851457000943,
+              "solve_ms_max_cluster": 7362.851457000943,
+              "kpi": {
+                "on_time_rate": 0.25806451612903225,
+                "total_shortfall_kwh": 8.3696,
+                "total_cost_vnd": 1879325.8178906264,
+                "peak_power_kw": 79.99999989900002,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 695.6266
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7362.851457000943,
+                  "request_count": 62,
+                  "kpi": {
+                    "total_shortfall_kwh": 8.3696,
+                    "total_cost_vnd": 1879325.8178906264,
+                    "peak_power_kw": 79.99999989900002,
+                    "on_time_rate": 0.25806451612903225,
+                    "fairness": 0.9947885339137041,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9947885339137041
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 9008.942630000092,
+              "solve_ms_max_cluster": 9008.942630000092,
+              "kpi": {
+                "on_time_rate": 0.25806451612903225,
+                "total_shortfall_kwh": 7.8696,
+                "total_cost_vnd": 1879541.8195949995,
+                "peak_power_kw": 80.00000000000003,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 696.1266
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9008.942630000092,
+                  "request_count": 62,
+                  "kpi": {
+                    "total_shortfall_kwh": 7.8696,
+                    "total_cost_vnd": 1879541.8195949995,
+                    "peak_power_kw": 80.00000000000003,
+                    "on_time_rate": 0.25806451612903225,
+                    "fairness": 0.9950620510271292,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9950620510271292
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lot901_workplace_r100_s42",
+      "kind": "LOT_HUONG_B",
+      "scenario_type": "LOT_HUONG_B",
+      "data_scenario_type": "LOT_HUONG_B",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "WORKPLACE",
+      "seed": 42,
+      "target_ratio": 1.0,
+      "request_count": 79,
+      "file": "data/benchmark/lot901_workplace_r100_s42.csv",
+      "sha256": "5874e5e0340d9d8acabc90bec71ced0734960b81650bd0fb1ee30577d4991f84",
+      "lot_station_id": 901,
+      "window_start": "2026-11-18T07:00:00+07:00",
+      "window_end": "2026-11-18T18:00:00+07:00",
+      "clusters": {
+        "1": {
+          "requests": 79,
+          "demand_kwh": 879.9826,
+          "capacity_kwh": 880.0,
+          "actual_ratio": 0.99998
+        }
+      },
+      "horizon_slots": 44,
+      "horizon_end": "2026-11-18T18:00:00+07:00",
+      "requests_by_cluster": {
+        "1": 79
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 7398.376437999104,
+              "solve_ms_max_cluster": 7398.376437999104,
+              "kpi": {
+                "on_time_rate": 0.20253164556962025,
+                "total_shortfall_kwh": 56.93260026199998,
+                "total_cost_vnd": 2244914.997187951,
+                "peak_power_kw": 79.99999999899998,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 823.0499997380001
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7398.376437999104,
+                  "request_count": 79,
+                  "kpi": {
+                    "total_shortfall_kwh": 56.93260026199998,
+                    "total_cost_vnd": 2244914.997187951,
+                    "peak_power_kw": 79.99999999899998,
+                    "on_time_rate": 0.20253164556962025,
+                    "fairness": 0.9378331536976942,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.9378331536976942
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "1": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "1": "NONE"
+              },
+              "solve_ms": 9021.556097999564,
+              "solve_ms_max_cluster": 9021.556097999564,
+              "kpi": {
+                "on_time_rate": 0.20253164556962025,
+                "total_shortfall_kwh": 56.93259999999998,
+                "total_cost_vnd": 2244914.9993169,
+                "peak_power_kw": 80.00000000000003,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 823.0500000000001
+              },
+              "cluster_results": {
+                "1": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9021.556097999564,
+                  "request_count": 79,
+                  "kpi": {
+                    "total_shortfall_kwh": 56.93259999999998,
+                    "total_cost_vnd": 2244914.9993169,
+                    "peak_power_kw": 80.00000000000003,
+                    "on_time_rate": 0.20253164556962025,
+                    "fairness": 0.927845465862066,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "1": 0.927845465862066
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lot904_overnight_r080_s42",
+      "kind": "LOT_HUONG_B",
+      "scenario_type": "LOT_HUONG_B",
+      "data_scenario_type": "LOT_HUONG_B",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 42,
+      "target_ratio": 0.8,
+      "request_count": 47,
+      "file": "data/benchmark/lot904_overnight_r080_s42.csv",
+      "sha256": "801bfa4cc4a3880ceb58bb7a32b36f939985f8c3c0fdbbc243b2fe3b7268d595",
+      "lot_station_id": 904,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "2": {
+          "requests": 47,
+          "demand_kwh": 559.9905,
+          "capacity_kwh": 700.0,
+          "actual_ratio": 0.799986
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "2": 47
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "2": "NONE"
+              },
+              "solve_ms": 7880.955046999588,
+              "solve_ms_max_cluster": 7880.955046999588,
+              "kpi": {
+                "on_time_rate": 0.23404255319148937,
+                "total_shortfall_kwh": 5.906501296649984,
+                "total_cost_vnd": 1353367.0029237985,
+                "peak_power_kw": 49.99999989900001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 554.0839987033501
+              },
+              "cluster_results": {
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7880.955046999588,
+                  "request_count": 47,
+                  "kpi": {
+                    "total_shortfall_kwh": 5.906501296649984,
+                    "total_cost_vnd": 1353367.0029237985,
+                    "peak_power_kw": 49.99999989900001,
+                    "on_time_rate": 0.23404255319148937,
+                    "fairness": 0.9939266194685035,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "2": 0.9939266194685035
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "2": "NONE"
+              },
+              "solve_ms": 8998.38309199913,
+              "solve_ms_max_cluster": 8998.38309199913,
+              "kpi": {
+                "on_time_rate": 0.2553191489361702,
+                "total_shortfall_kwh": 6.6565,
+                "total_cost_vnd": 1380460.6219544986,
+                "peak_power_kw": 50.00000000000001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 553.334
+              },
+              "cluster_results": {
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 8998.38309199913,
+                  "request_count": 47,
+                  "kpi": {
+                    "total_shortfall_kwh": 6.6565,
+                    "total_cost_vnd": 1380460.6219544986,
+                    "peak_power_kw": 50.00000000000001,
+                    "on_time_rate": 0.2553191489361702,
+                    "fairness": 0.9928807281722469,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "2": 0.9928807281722469
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lot904_overnight_r100_s42",
+      "kind": "LOT_HUONG_B",
+      "scenario_type": "LOT_HUONG_B",
+      "data_scenario_type": "LOT_HUONG_B",
+      "benchmark_purpose": "DISPATCH_COMPARISON",
+      "profile": "OVERNIGHT",
+      "seed": 42,
+      "target_ratio": 1.0,
+      "request_count": 58,
+      "file": "data/benchmark/lot904_overnight_r100_s42.csv",
+      "sha256": "ea4ac51e54de77e8037649126c0b378306ecd593ee4279fab2d8aabef9c361d6",
+      "lot_station_id": 904,
+      "window_start": "2026-11-18T18:00:00+07:00",
+      "window_end": "2026-11-19T08:00:00+07:00",
+      "clusters": {
+        "2": {
+          "requests": 58,
+          "demand_kwh": 699.9926,
+          "capacity_kwh": 700.0,
+          "actual_ratio": 0.999989
+        }
+      },
+      "horizon_slots": 56,
+      "horizon_end": "2026-11-19T08:00:00+07:00",
+      "requests_by_cluster": {
+        "2": 58
+      },
+      "tariffs": [
+        {
+          "tariff": "TOU",
+          "algorithms": [
+            {
+              "requested_algorithm": "MASTER_LP",
+              "actual_algorithms": [
+                "MASTER_LP"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "2": "NONE"
+              },
+              "solve_ms": 7874.9726620008005,
+              "solve_ms_max_cluster": 7874.9726620008005,
+              "kpi": {
+                "on_time_rate": 0.13793103448275862,
+                "total_shortfall_kwh": 98.092600202,
+                "total_cost_vnd": 1518328.7977188225,
+                "peak_power_kw": 49.99999989900001,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 601.8999997980001
+              },
+              "cluster_results": {
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "MASTER_LP",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 7874.9726620008005,
+                  "request_count": 58,
+                  "kpi": {
+                    "total_shortfall_kwh": 98.092600202,
+                    "total_cost_vnd": 1518328.7977188225,
+                    "peak_power_kw": 49.99999989900001,
+                    "on_time_rate": 0.13793103448275862,
+                    "fairness": 0.8444722712883554,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "2": 0.8444722712883554
+              }
+            },
+            {
+              "requested_algorithm": "LP_MPC",
+              "actual_algorithms": [
+                "LP_MPC"
+              ],
+              "status": "FEASIBLE",
+              "status_by_cluster": {
+                "2": "FEASIBLE"
+              },
+              "fallback_reason": "NONE",
+              "fallback_reason_by_cluster": {
+                "2": "NONE"
+              },
+              "solve_ms": 9006.920452000486,
+              "solve_ms_max_cluster": 9006.920452000486,
+              "kpi": {
+                "on_time_rate": 0.22413793103448276,
+                "total_shortfall_kwh": 70.14259999999999,
+                "total_cost_vnd": 1631971.7994734978,
+                "peak_power_kw": 50.0,
+                "cap_violations": 0,
+                "interruptions": 0,
+                "delivered_kwh": 629.85
+              },
+              "cluster_results": {
+                "2": {
+                  "status": "FEASIBLE",
+                  "actual_algorithm": "LP_MPC",
+                  "fallback_reason": "NONE",
+                  "solve_ms": 9006.920452000486,
+                  "request_count": 58,
+                  "kpi": {
+                    "total_shortfall_kwh": 70.14259999999999,
+                    "total_cost_vnd": 1631971.7994734978,
+                    "peak_power_kw": 50.0,
+                    "on_time_rate": 0.22413793103448276,
+                    "fairness": 0.9174582164489802,
+                    "cap_violations": 0,
+                    "interruptions": 0,
+                    "commitment_breaches": 0
+                  }
+                }
+              },
+              "fairness_by_cluster": {
+                "2": 0.9174582164489802
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
