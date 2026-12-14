@@ -38,7 +38,7 @@ Cột "Thật" nghĩa là màn hình đọc và ghi dữ liệu qua API vào Pos
 | HOST | Đăng ký và sửa trạm (chờ ADMIN duyệt), quản lý cổng, bảo trì cổng hoặc cả trạm kèm giờ dự kiến (tái tối ưu cụm), lịch tại trạm, báo cáo tháng và tải CSV | Đỉnh kW trong báo cáo lấy từ lịch, không phải số đo | Phí dịch vụ trong báo cáo (`null` cho tới khi chốt cách tính) |
 | ADMIN | Tạo/sửa cụm và trần công suất, duyệt/gỡ duyệt/từ chối/khóa/mở khóa trạm, sửa biểu giá (kiểm tra không hở, không chồng), giám sát `optimization_job` và `optimization_run`, audit log có lọc và phân trang, Benchmark Lab chạy kịch bản và lưu `benchmark_result` | Dữ liệu benchmark là kịch bản mô phỏng; màn Dự báo dùng `HOURLY_MEAN` gắn nhãn Thử nghiệm | Áp giá ngày lễ (`HOLIDAY` lưu được nhưng chưa dùng), 6 kịch bản seed chỉ có mô tả nên chưa chạy được, biểu đồ hàng đợi theo thời gian |
 
-Chưa có phép đo nào cho 10.000 người dùng đồng thời. Phần chịu tải 10.000 người dùng đã được bỏ khỏi phạm vi đợt hoàn thiện này (quyết định ngày 14/12/2026); con số 10.000 trong báo cáo thiết kế là yêu cầu chưa kiểm chứng. Không có adapter OCPP, nên hệ thống không gửi lệnh tới trạm thật.
+Chưa có phép đo nào cho 10.000 người dùng đồng thời. Phần chịu tải 10.000 người dùng đã được bỏ khỏi phạm vi đợt hoàn thiện này (quyết định ngày 14/12/2026); con số 10.000 trong báo cáo thiết kế ban đầu ([lưu trữ](docs/luu_tru/README.md)) là mục tiêu chưa kiểm chứng. Không có adapter OCPP, nên hệ thống không gửi lệnh tới trạm thật.
 
 ## Deployment
 
@@ -140,52 +140,39 @@ docker compose run --rm --no-deps catalog-seed python scripts/import_catalog.py 
 
 ## Benchmark thực đo
 
-Benchmark EV-N07 đo lại ngày 14/12/2026 tại `code_version` `68503e4`, tức `develop` sau đợt hoàn thiện, cùng cây mã đang chạy. Lượt đo gồm 22 kịch bản **mô phỏng** theo tỷ lệ cầu/cung R trong `data/benchmark/manifest.json`: R 0,5–1,2 × Overnight/Workplace/Hot-spot, seed 42–44, bãi Hướng B 901/904, mỗi kịch bản 47–583 request. Biểu giá TOU EVN (1.620/2.700/4.212 đ/kWh) là kịch bản chính, FLAT 2.700 đ/kWh chỉ để so độ nhạy. Kết quả đầy đủ nằm trong [benchmark_real.json](ai_engine/benchmark_real.json), cũng là file màn Benchmark Lab hiển thị khi bảng `benchmark_result` còn trống. Bảng chi tiết và cách chạy lại: [README AI Engine](ai_engine/README.md#benchmark-ev-n07-trên-kịch-bản-tỷ-lệ-cầucung-r-số-đo-thật-dữ-liệu-mô-phỏng). Máy đo: Intel Core i5-13420H, Docker Desktop 8 CPU/7,5 GiB, có máy ảo Android chạy nền.
+Toàn bộ số dưới đây là **số đo thật trên dữ liệu mô phỏng**: 22 kịch bản theo tỷ lệ cầu/cung R trong `data/benchmark/manifest.json` (R 0,5–1,2 × Overnight/Workplace/Hot-spot, seed 42–44, bãi Hướng B 901/904, mỗi kịch bản 47–583 request). Biểu giá TOU EVN (1.620/2.700/4.212 đ/kWh) là kịch bản chính, FLAT 2.700 đ/kWh chỉ để so độ nhạy. Máy đo: Intel Core i5-13420H, Docker Desktop 8 CPU/7,5 GiB.
 
-Tổng 22 kịch bản, TOU:
+**Bộ số chính thức** (TOU, tổng 22 kịch bản, làm tròn đến kWh):
 
-| Thuật toán | Thiếu (kWh) | Cấp (kWh) | Giá bình quân (đ/kWh) | Vượt trần | FALLBACK (lượt cụm) |
-|---|---:|---:|---:|---:|---:|
-| MASTER_LP (mặc định) | 21.884,7 | 114.334,2 | 2.813 | 0 | 4/34 |
-| LP_MPC | 22.023,6 | 114.195,2 | 2.863 | 0 | 9/34 |
-| MILP_MPC | 34.750,1 | 101.468,8 | 2.770 | 0 | 30/34 |
-| LLF (xét giá, EV-N04) | 36.069,2 | 100.149,7 | 2.750 | 0 | 0/34 |
-| LLF cũ (trước EV-N04) | 36.077,6 | 100.141,3 | 3.159 | 0 | 0/34 |
-| EDF | 41.905,0 | 94.313,9 | 3.199 | 0 | 0/34 |
-| FCFS | 43.031,4 | 93.187,5 | 3.157 | 0 | 0/34 |
-| EQUAL_SHARE | 43.176,6 | 93.042,2 | 3.148 | 0 | 0/34 |
-| ASAP (mốc, không điều phối) | 39.110,8 | 97.108,1 | 3.411 | 419 | 0/34 |
+- MASTER_LP và LP_MPC phụ thuộc thời gian giải nên lấy **trung bình ± độ lệch chuẩn của 5 lần đo** riêng hai thuật toán (`code_version` 44886ed, 14/12/2026, [lap1–lap5](docs/benchmark/lap_44886ed/)).
+- Các thuật toán còn lại cho cùng kết quả mỗi lần chạy, lấy từ lượt đo `68503e4` ngày 14/12/2026 ([benchmark_real.json](ai_engine/benchmark_real.json)). MILP_MPC cũng phụ thuộc thời gian giải nhưng chỉ có một lượt đo.
 
-- So với ASAP (Sạc ngay), MASTER_LP thiếu ít hơn 44,0 % (21.885 so với 39.111 kWh) và trả giá bình quân thấp hơn 17,5 %. MASTER_LP không vượt trần, còn ASAP vượt ở 419 slot. MASTER_LP cũng cấp nhiều hơn FCFS 22,7 %.
-- MASTER_LP và LP_MPC ngang nhau về thiếu hụt. Trên 68 lượt cụm (TOU và FLAT), MASTER_LP thiếu ít hơn ở 26 lượt, LP_MPC ít hơn ở 23 lượt, còn 19 lượt chênh dưới 1 kWh. MASTER_LP giải nhanh hơn (309 so với 488 s tổng) và ít FALLBACK hơn, nên vẫn là đường mặc định. Đo lặp 5 lần cho cùng kết luận: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md#đo-lặp-master_lp-và-lp_mpc--chốt-đường-mặc-định).
-- MILP_MPC rơi về LLF ở 30/34 lượt cụm TOU, trong đó 26 lượt vì hết thời gian giải (`TIME_BUDGET_EXHAUSTED`). MASTER_LP chỉ trả `FALLBACK` (`SEED_NOT_IMPROVED`) ở 4/34 lượt; cụm chậm nhất của nó mất 8,3 s.
-- Số của MILP/LP thay đổi giữa các lần đo vì phụ thuộc thời gian giải. Ví dụ, lượt đo trên `0ffd392` cùng ngày (mục dưới) cho thiếu 20.809 kWh với MASTER_LP và 20.108 kWh với LP_MPC.
-- Thông lượng: với 10.000 request (`LLF_THROUGHPUT_ONLY`, đo lại 14/12), LLF giải trong 1.279 ms tổng hai cụm, 0 vượt trần. **Chưa có số đo nào chứng minh đạt 10.000 người dùng đồng thời.**
-
-### Benchmark sau đợt hoàn thiện (14/12/2026)
-
-Mục này so lượt đo trên `0ffd392` với lượt đo trước đợt sửa, hai lượt chạy cùng điều kiện. Cây mã `0ffd392` giống `develop` 58c4db8. Lượt đo trước đợt sửa nằm trong `docs/benchmark/benchmark_before.json` (98b307d). Cả hai lượt dùng 22 kịch bản `data/benchmark/manifest.json` × TOU/FLAT, seed 42, cùng máy i5-13420H. Kết quả đầy đủ: [benchmark_final.json](docs/benchmark/benchmark_final.json). Phân tích: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md). Dữ liệu **mô phỏng**.
-
-Tổng 22 kịch bản, TOU:
-
-| Thuật toán | Thiếu trước (kWh) | Thiếu sau (kWh) | Giá bình quân sau (đ/kWh) | Vượt trần |
+| Thuật toán | Thiếu (kWh) | Cấp (kWh) | Giá bình quân (đ/kWh) | Vượt trần (slot) |
 |---|---:|---:|---:|---:|
-| MASTER_LP (mặc định) | 23.213,6 | 20.809,4 | 2.818 | 0 |
-| LP_MPC | 31.197,1 | 20.108,2 | 2.877 | 0 |
-| MILP_MPC | 35.081,5 | 34.547,7 | 2.772 | 0 |
-| LLF | 36.069,2 | 36.069,2 | 2.750 | 0 |
-| FCFS | 43.031,4 | 43.031,4 | 3.157 | 0 |
-| ASAP (mốc, không điều phối) | 39.110,8 | 39.110,8 | 3.411 | 419 |
+| MASTER_LP (mặc định) | 19.835 ± 92 | 116.384 | 2.821 | 0 |
+| LP_MPC | 19.880 ± 26 | 116.339 | 2.873 | 0 |
+| MILP_MPC (1 lượt) | 34.750 | 101.469 | 2.770 | 0 |
+| LLF (xét giá, EV-N04) | 36.069 | 100.150 | 2.750 | 0 |
+| LLF cũ (trước EV-N04) | 36.078 | 100.141 | 3.159 | 0 |
+| EDF | 41.905 | 94.314 | 3.199 | 0 |
+| FCFS | 43.031 | 93.188 | 3.157 | 0 |
+| EQUAL_SHARE | 43.177 | 93.042 | 3.148 | 0 |
+| ASAP (mốc, không điều phối) | 39.111 | 97.108 | 3.411 | 419 |
 
-- Bảng trên là lượt chạy chung 8 thuật toán. Đo lặp 5 lần riêng MASTER_LP và LP_MPC (điều kiện như vận hành thật): thiếu 19.835 ± 92 so với 19.880 ± 26 kWh, tức ngang nhau. MASTER_LP giải nhanh hơn 40 % (144 so với 238 s), rẻ hơn (2.821 so với 2.873 đ/kWh) và ít FALLBACK hơn, nên vẫn là đường mặc định. Chi tiết: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md#đo-lặp-master_lp-và-lp_mpc--chốt-đường-mặc-định).
-- MASTER_LP trả `FALLBACK` ở 5/34 lượt cụm, ở những cụm không vượt được nghiệm LLF; trước đợt sửa các cụm này vẫn mang nhãn FEASIBLE. MILP_MPC rơi về LLF ở 28/34 lượt cụm.
+- So với ASAP (Sạc ngay), MASTER_LP thiếu ít hơn 49,3 % (19.835 so với 39.111 kWh) và trả giá bình quân thấp hơn 17,3 %. MASTER_LP không vượt trần, còn ASAP vượt ở 419 slot. MASTER_LP cấp nhiều hơn FCFS 24,9 %.
+- MASTER_LP và LP_MPC ngang nhau về thiếu hụt: chênh 45 kWh (0,2 %), nhỏ hơn độ dao động của MASTER_LP giữa các lần. MASTER_LP giải nhanh hơn 40 % (144 so với 238 s tổng), rẻ hơn 1,8 % mỗi kWh và ít FALLBACK hơn (2–3 so với 5–6 cụm), nên là đường mặc định. Chi tiết: [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md#đo-lặp-master_lp-và-lp_mpc--chốt-đường-mặc-định).
+- MILP_MPC rơi về LLF ở 30/34 lượt cụm TOU, trong đó 26 lượt vì hết thời gian giải (`TIME_BUDGET_EXHAUSTED`).
+- Màn Benchmark Lab hiển thị một lượt chạy chung 8 thuật toán (`benchmark_real.json`), nên số của MASTER_LP/LP_MPC ở đó là của một lượt, không phải trung bình. So sánh trước/sau đợt hoàn thiện nằm trong [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md#benchmark-trước--sau).
+- Thông lượng: với 10.000 request (`LLF_THROUGHPUT_ONLY`, đo 14/12/2026), LLF giải trong 1.279 ms tổng hai cụm, 0 vượt trần. **Chưa có số đo nào chứng minh đạt 10.000 người dùng đồng thời.**
+
+Cách chạy lại và bảng theo từng kịch bản: [README AI Engine](ai_engine/README.md#benchmark-ev-n07-trên-kịch-bản-tỷ-lệ-cầucung-r-số-đo-thật-dữ-liệu-mô-phỏng).
 
 ## Liên hệ chủ đề WEFE (Smart Campus 2026)
 
-Trong trụ cột **Năng lượng xanh và Giao thông thông minh**, lịch sạc là một phụ tải có thể điều phối dưới trần công suất cố định. Trên cùng 22 kịch bản mô phỏng (TOU, lượt đo `68503e4`):
+Trong trụ cột **Năng lượng xanh và Giao thông thông minh**, lịch sạc là một phụ tải có thể điều phối dưới trần công suất cố định. Trên cùng 22 kịch bản mô phỏng (TOU, bộ số chính thức ở mục trên):
 
-- **Dời giờ sạc theo giá**: LLF xét giá trả bình quân 2.750 đ/kWh, còn LLF cũ trả 3.159 đ/kWh (−12,9 %), với cùng lượng điện thiếu (36.069 so với 36.078 kWh). Ngày 11/12/2026 người dùng xác nhận bãi tính tiền theo biểu giá sạc xe điện theo khung giờ của EVN, nên đây là khoản tiết kiệm của kịch bản chính. Với giá phẳng, chỉ dùng để so độ nhạy, mọi thuật toán trả như nhau.
-- **Chia trần cụm/trạm**: MASTER_LP cấp nhiều hơn FCFS 22,7 % (114.334 so với 93.188 kWh) mà không vượt trần, còn ASAP vượt trần ở 419 slot.
+- **Dời giờ sạc theo giá**: LLF xét giá trả bình quân 2.750 đ/kWh, còn LLF cũ trả 3.159 đ/kWh (−12,9 %), với cùng lượng điện thiếu (36.069 so với 36.078 kWh). Kịch bản chính giả định bãi tính tiền theo biểu giá sạc xe điện theo khung giờ (TOU) của EVN; giả định này chưa có hóa đơn đối chiếu. Với giá phẳng, chỉ dùng để so độ nhạy, mọi thuật toán trả như nhau.
+- **Chia trần cụm/trạm**: MASTER_LP cấp nhiều hơn FCFS 24,9 % (116.384 so với 93.188 kWh) mà không vượt trần, còn ASAP vượt trần ở 419 slot.
 
 Đây là kết quả **mô phỏng** trên catalog trạm khảo sát + bãi mẫu SIMULATED ở Đà Nẵng. Chưa có dữ liệu phát điện theo giờ hoặc hệ số phát thải xác minh, nên không quy đổi sang lượng phát thải.
 
@@ -229,11 +216,11 @@ Luồng ba vai trò có widget test qua toàn bộ app (router + màn hình, HTT
 
 ### Kết quả chạy ngày 14/12/2026
 
-Chạy trên Windows 11, Docker Desktop, cây mã `develop` 58c4db8. Chi tiết ở [báo cáo bước cuối](docs/tien_do/buoc_cuoi.md).
+Chạy trên Windows 11, Docker Desktop, cây mã `develop` 6bdd55e (sau PR #111). Lần chạy đầu backend có 1 test đỏ không lặp lại ở lần chạy thứ hai (chưa xác định test nào). Bảng dưới là lần chạy thứ hai.
 
 | Thành phần | Lệnh | Kết quả |
 |---|---|---:|
-| Backend | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `backend-tests`) | 501 đạt |
+| Backend | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `backend-tests`) | 503 đạt |
 | AI Engine | `sh scripts/test.sh` hoặc `.\scripts\test.ps1` (phần `ai-tests`) | 496 đạt |
 | Flutter | `flutter test` | 323 đạt |
 
@@ -252,7 +239,7 @@ Chạy trên Windows 11, Docker Desktop, cây mã `develop` 58c4db8. Chi tiết 
 | `sh scripts/test.sh`, `.\scripts\test.ps1`, các lệnh Flutter ở trên | Lúc 11/12 cả hai script thoát mã 1 vì một test đỏ; lần chạy 14/12 xem bảng kết quả ở trên (thoát mã 0). |
 | `flutter build web --release --dart-define=API_BASE_URL=…` | Build xong `build/web` |
 
-Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần cổng cố định 8000/8001/5432 đang bận, mới kiểm cú pháp PowerShell), service `web` (Nginx, cổng 80), `cloudflared`, `firebase deploy` (cần tài khoản Firebase), `python -m ai_engine.scripts.benchmark_real` (bảng benchmark giữ nguyên số đo cũ).
+Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần cổng cố định 8000/8001/5432 đang bận, mới kiểm cú pháp PowerShell), service `web` (Nginx, cổng 80), `cloudflared`, `firebase deploy` (cần tài khoản Firebase).
 
 ## Giới hạn đã biết và nguồn dữ liệu
 
@@ -266,7 +253,7 @@ Chưa chạy thử: `.\scripts\demo.ps1` và `.\scripts\demo-stop.ps1` (cần c�
   - Dựng lại hai bảng nguồn: `python scripts/build_catalog_sources.py`. Chỉ xuất CSV không nạp DB: `python scripts/import_catalog.py --csv-only`. Ô kiểu ngày trong cột số (lỗi 7.2 → 07/02 khi dán vào Excel) làm import dừng và báo dòng lỗi.
 - Tọa độ tham khảo chưa được xác minh thực địa. Cột `qa_notes` trong Excel vẫn giữ ghi chú cũ về tọa độ thiếu và có thể khác dữ liệu hiện tại.
 - Cửa sổ tối ưu dài **24 giờ**, gồm 96 slot 15 phút tính từ mốc 15 phút ngay trước hoặc bằng thời điểm lập snapshot. Toàn bộ khung sạc phải nằm trong cửa sổ này. Lịch vượt mốc kết thúc nhận HTTP 422 trước bước ghi yêu cầu.
-- Cụm demo **1–4** dùng giả định hạ áp `UP_TO_1KV`. Giá trước VAT từ 01/11/2026 là **1.620 / 2.700 / 4.212 đ/kWh** theo thứ tự thấp điểm, bình thường và cao điểm. Theo giờ Việt Nam, thấp điểm là 00:00–06:00 mỗi ngày. `MON_SAT` (thứ Hai đến thứ Bảy) có cao điểm từ 17:30 đến 22:30, các giờ còn lại là bình thường. `SUNDAY` (Chủ nhật) dùng giá bình thường từ 06:00 đến 24:00. Backend dùng `WEEKDAY` hoặc `WEEKEND` khi thiếu biểu giá EVN có hiệu lực cho ngày cần tính. Cấp điện áp và hợp đồng tại điểm đo cần được xác minh trước khi áp dụng ngoài demo. Theo [EV-A01](docs/EV_A01_xac_minh.md): khung giờ đã đối chiếu bản gốc QĐ 963/QĐ-BCT; đơn giá theo QĐ 2892/QĐ-BCT mới có nguồn báo chí, chưa đối chiếu phụ lục gốc. [Biểu giá đã nạp](data/tariff_window_cleaned.csv) · [Khung giờ của EVN](https://evn.com.vn/d/vi-VN/news/Ap-dung-bieu-gia-ban-le-dien-rieng-cho-sac-xe-dien-60-3557-510231)
+- Cụm demo **1–4** dùng giả định hạ áp `UP_TO_1KV`. Giá trước VAT từ 01/11/2026 là **1.620 / 2.700 / 4.212 đ/kWh** theo thứ tự thấp điểm, bình thường và cao điểm. Theo giờ Việt Nam, thấp điểm là 00:00–06:00 mỗi ngày. `MON_SAT` (thứ Hai đến thứ Bảy) có cao điểm từ 17:30 đến 22:30, các giờ còn lại là bình thường. `SUNDAY` (Chủ nhật) dùng giá bình thường từ 06:00 đến 24:00. Backend dùng `WEEKDAY` hoặc `WEEKEND` khi thiếu biểu giá EVN có hiệu lực cho ngày cần tính. Cấp điện áp và hợp đồng tại điểm đo cần được xác minh trước khi áp dụng ngoài demo. Theo [EV-A01](docs/EV_A01_xac_minh.md): khung giờ đã đối chiếu bản gốc QĐ 963/QĐ-BCT; đơn giá theo QĐ 2892/QĐ-BCT (31/10/2026) lấy từ bài đăng của EVN ngày 06/11/2026 (liên kết bên dưới), chưa đối chiếu phụ lục gốc của quyết định. Nhãn "qua báo chí" trong tệp biểu giá và các tệp kết quả benchmark là nhãn ghi lúc đo, giữ nguyên để không lệch mã băm. [Biểu giá đã nạp](data/tariff_window_cleaned.csv) · [Khung giờ của EVN](https://evn.com.vn/d/vi-VN/news/Ap-dung-bieu-gia-ban-le-dien-rieng-cho-sac-xe-dien-60-3557-510231)
 - AI Engine mặc định dùng `HOURLY_MEAN` cho cụm có dưới 336 giờ quan sát (14 ngày) hoặc chưa có mô hình đã huấn luyện phù hợp.
 - Bảng KPI ở mục Benchmark thực đo lấy từ báo cáo JSON của AI Engine. Kết quả chạy từ Benchmark Lab được lưu riêng trong bảng `benchmark_result`.
 - Cụm 3 (Hà Nội) và cụm 4 (TP.HCM) chưa có trạm khảo sát nào đủ điều kiện nhận sạc; trạm đặt được ở hai cụm này là trạm demo `SIMULATED` của `scripts/demo_seed.py`.
