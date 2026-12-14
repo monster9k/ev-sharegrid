@@ -85,6 +85,13 @@ try {
         throw 'Cần đúng một cổng nội bộ được công bố cho backend trong cấu hình Compose.'
     }
 
+    if (-not $env:CODE_VERSION) {
+        $sha = (& git -C $PSScriptRoot rev-parse --short=12 HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $sha) {
+            $dirty = (& git -C $PSScriptRoot status --porcelain --untracked-files=no 2>$null)
+            $env:CODE_VERSION = if ($dirty) { "$sha-dirty" } else { $sha }
+        }
+    }
     $up = @('compose', '--progress', 'plain', 'up', '-d', '--wait', '--wait-timeout', '180')
     if (-not $SkipBuild) { $up += '--build' }
     Write-Host 'Khởi động PostgreSQL, AI Engine, backend, worker và nạp catalog. Đợi dịch vụ sẵn sàng tối đa 180 giây sau khi build...'

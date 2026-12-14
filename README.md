@@ -50,7 +50,7 @@ Trên server mới, từ thư mục gốc repo:
 cp .env.example .env
 # Điền POSTGRES_PASSWORD, JWT_SECRET và AUTH_PASSWORD_HASHES_JSON theo .env.example.
 ./scripts/check-env.sh
-docker compose up -d --build
+CODE_VERSION=$(git rev-parse --short=12 HEAD) docker compose up -d --build
 docker compose ps -a
 ```
 

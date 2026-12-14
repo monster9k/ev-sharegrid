@@ -120,6 +120,11 @@ class NormPort:
     min_power_kw: float
     max_power_kw: float
     status: PortStatus
+    port_code: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.port_code or self.port_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,7 +271,7 @@ def normalize(req: OptimizeRequest) -> NormProblem:
                                     tuple(p.port_id for p in station_ports))
         for p in station_ports:
             ports[p.port_id] = NormPort(p.port_id, sid, p.connector_type, p.control_type,
-                                        p.min_power_kw, p.max_power_kw, p.status)
+                                        p.min_power_kw, p.max_power_kw, p.status, p.port_code or "")
             if p.status == PortStatus.ACTIVE:
                 groups.setdefault((sid, p.connector_type), []).append(p.port_id)
             else:
