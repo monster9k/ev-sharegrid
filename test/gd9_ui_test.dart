@@ -453,6 +453,37 @@ void main() {
       expect(label.didExceedMaxLines, isFalse);
     });
 
+    testWidgets('G8: đổi trang không kéo sidebar về đầu', (tester) async {
+      await _open(
+        tester,
+        _client('ADMIN'),
+        '/admin/clusters',
+        size: const Size(1280, 520),
+      );
+      final scrollable = find.descendant(
+        of: find.byKey(const ValueKey('portal-sidebar-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Audit log'),
+        80,
+        scrollable: scrollable,
+      );
+      await tester.pumpAndSettle();
+      final before = tester.state<ScrollableState>(scrollable).position.pixels;
+      expect(before, greaterThan(0));
+      await tester.tap(find.text('Audit log'));
+      await tester.pumpAndSettle();
+      expect(_path(tester), '/admin/audit');
+      expect(tester.state<ScrollableState>(scrollable).position.pixels, before);
+      expect(
+        find
+            .descendant(of: scrollable, matching: find.text('Audit log'))
+            .hitTestable(),
+        findsOne,
+      );
+    });
+
     testWidgets('G13: bảng nhiều cột có gợi ý kéo ngang khi hẹp', (
       tester,
     ) async {
@@ -481,6 +512,33 @@ void main() {
         size: _portalNarrow,
       );
       expect(find.text('Kéo ngang để xem đủ các cột →'), findsWidgets);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _open(
+        tester,
+        _client(
+          'ADMIN',
+          reply: (request) => switch (request.url.path) {
+            '/api/v1/admin/jobs' => _json({'jobs': <Object>[]}),
+            '/api/v1/admin/runs' => _json({
+              'runs': [
+                {
+                  'run_id': 1,
+                  'cluster_id': 1,
+                  'algorithm': 'LLF',
+                  'status': 'FALLBACK',
+                  'solve_ms': 12,
+                  'n_requests': 3,
+                },
+              ],
+            }),
+            _ => null,
+          },
+        ),
+        '/admin/solver',
+        size: const Size(1920, 900),
+      );
+      expect(find.text('Kéo ngang để xem đủ các cột →'), findsNothing);
+      expect(find.text('FALLBACK'), findsWidgets);
     });
   });
 
