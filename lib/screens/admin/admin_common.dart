@@ -39,10 +39,25 @@ class CheckLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg, t) = switch (state) {
-      CheckState.ok => (AppColors.successBg, AppColors.success, '✓'),
-      CheckState.warn => (AppColors.warningBg, AppColors.warning, '!'),
-      CheckState.fail => (AppColors.redBg, AppColors.red, '✗'),
+    final (bg, fg, icon, label) = switch (state) {
+      CheckState.ok => (
+        AppColors.successBg,
+        AppColors.success,
+        Icons.check_rounded,
+        'Đạt',
+      ),
+      CheckState.warn => (
+        AppColors.warningBg,
+        AppColors.warning,
+        Icons.priority_high_rounded,
+        'Cảnh báo',
+      ),
+      CheckState.fail => (
+        AppColors.redBg,
+        AppColors.red,
+        Icons.close_rounded,
+        'Lỗi',
+      ),
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -54,14 +69,7 @@ class CheckLine extends StatelessWidget {
             height: 22,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-            child: Text(
-              t,
-              style: AppFonts.body(
-                size: 12,
-                weight: FontWeight.w700,
-                color: fg,
-              ),
-            ),
+            child: Icon(icon, size: 14, color: fg, semanticLabel: label),
           ),
           const Gap(10),
           Expanded(

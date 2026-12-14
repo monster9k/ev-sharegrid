@@ -50,9 +50,18 @@ def test_csp_allows_flutter_canvaskit_fonts_and_map_tiles_only():
     assert "'wasm-unsafe-eval'" in policy["script-src"]
     assert "'unsafe-eval'" not in policy["script-src"]
     assert "'unsafe-inline'" not in policy["script-src"]
-    assert "https://www.gstatic.com" in policy["script-src"]
+    assert not any("gstatic" in source for source in policy["script-src"])
+    assert "https://www.gstatic.com" not in policy["connect-src"]
     assert "https://tile.openstreetmap.org" in policy["img-src"]
     assert "https://tile.openstreetmap.org" in policy["connect-src"]
     assert policy["frame-ancestors"] == ["'none'"]
     assert policy["object-src"] == ["'none'"]
     assert policy["base-uri"] == ["'self'"]
+
+
+def test_fonts_are_gzipped_like_scripts_and_wasm():
+    match = re.search(r"gzip_types ([^;]+);", nginx_conf())
+    assert match
+    types = set(match.group(1).split())
+
+    assert {"application/javascript", "application/wasm", "font/ttf", "font/otf"} <= types
