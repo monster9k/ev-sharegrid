@@ -156,7 +156,12 @@ void main() {
       findsWidgets,
     );
     expect(find.text('MASTER_LP'), findsWidgets);
-    expect(find.text('overnight_r050_s42\n249'), findsWidgets);
+    expect(
+      find.text(
+        '${milestones.first['name']}\n${milestones.first['request_count']}',
+      ),
+      findsWidgets,
+    );
     expect(
       find.textContaining('LLF\nLLF cũ (trước EV-N04), 0a8d419'),
       findsWidgets,
