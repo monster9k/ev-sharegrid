@@ -227,7 +227,7 @@ def assert_hard_constraints(db_conn, cluster_id):
 # ---------------------------------------------------------------- 9 case
 
 def test_new_joins_old(db_conn, real_ai):
-    """Request mới vào cùng pool với request cũ đã có lịch; cả hai được xếp lại chung một version."""
+    """Request mới vào cùng pool với request cũ đã có lịch; request cũ đổi lịch thì sang version mới, giữ nguyên lịch thì giữ version cũ."""
     site = add_site(db_conn)
     alice, bob = add_users(db_conn, 2)
     old = book(alice, booking(alice, site["station_id"], "old"))
@@ -238,20 +238,28 @@ def test_new_joins_old(db_conn, real_ai):
     worker.run_until_idle("test-worker")
 
     snapshot, result = real_ai[-1]
+    input_version = int(snapshot["input_version"])
     assert snapshot_request_ids(snapshot) == {old["request_id"], new["request_id"]}
     assert result.status.value in {"OPTIMAL", "FEASIBLE"}
+    assert input_version > old_version
+    versions = {}
     for user, request_id in ((alice, old["request_id"]), (bob, new["request_id"])):
         schedule = schedule_of(user, request_id)
         assert schedule["status"] == "SCHEDULED"
         assert schedule["slots"], request_id
         assert schedule["shortfall_kwh"] == pytest.approx(0, abs=1e-3)
-        assert {slot["version"] for slot in schedule["slots"]} == {int(snapshot["input_version"])}
-    assert int(snapshot["input_version"]) > old_version
-    # Lịch cũ không bị xóa: dòng version trước còn đó, đã inactive.
-    assert fetch(
+        versions[request_id] = {slot["version"] for slot in schedule["slots"]}
+    assert versions[new["request_id"]] == {input_version}
+    assert versions[old["request_id"]] in ({input_version}, {old_version})
+    inactive_old = fetch(
         db_conn, "SELECT COUNT(*) FROM schedule WHERE request_id = %s AND version = %s AND NOT is_active",
         (old["request_id"], old_version),
-    )[0][0] > 0
+    )[0][0]
+    if versions[old["request_id"]] == {input_version}:
+        # Lịch cũ không bị xóa: dòng version trước còn đó, đã inactive.
+        assert inactive_old > 0
+    else:
+        assert inactive_old == 0
     assert_hard_constraints(db_conn, site["cluster_id"])
 
 
