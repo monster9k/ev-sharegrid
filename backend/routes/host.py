@@ -382,7 +382,7 @@ def get_host_station_schedule(
                 JOIN charging_request cr ON cr.request_id = sc.request_id
                 WHERE p.station_id = %s AND sc.is_active = TRUE
                   AND {schedule_scope.effective_slot("sc", "cr")}
-                ORDER BY sc.slot_start, p.port_code, sc.request_id
+                ORDER BY sc.slot_start, {port_code_order("p.port_code")}, sc.request_id
                 """,
                 (station_id,),
             )
