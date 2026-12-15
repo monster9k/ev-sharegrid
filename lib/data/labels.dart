@@ -124,3 +124,29 @@ String sourceTypeLabel(Object? value) => switch (_code(value)) {
 String requestRef(Object? id) => 'Yêu cầu #${id ?? '—'}';
 
 String sessionRef(Object? id) => 'Phiên sạc #${id ?? '—'}';
+
+String optionKindLabel(Object? kind) => switch (_code(kind)) {
+  'AI_RECOMMENDED' => 'AI đề xuất',
+  'CHARGE_NOW' => 'Sạc ngay',
+  'EARLIEST_FINISH' => 'Xong sớm nhất',
+  'CUSTOM' => 'Tự chọn giờ',
+  '' => 'AI đề xuất',
+  final other => other,
+};
+
+String optionCardBadge(Object? kind) => switch (_code(kind)) {
+  'AI_RECOMMENDED' => 'AI đề xuất · Rẻ nhất',
+  'CHARGE_NOW' => 'Sạc ngay khi cắm',
+  'EARLIEST_FINISH' => 'Xong sớm nhất',
+  'CUSTOM' => 'Tự chọn giờ',
+  '' => 'AI đề xuất',
+  final other => other,
+};
+
+String optionSourceBadge(Object? kind) => switch (_code(kind)) {
+  'AI_RECOMMENDED' || '' => 'AI đề xuất',
+  'CHARGE_NOW' => 'Bạn chọn: Sạc ngay',
+  'EARLIEST_FINISH' => 'Bạn chọn: Xong sớm nhất',
+  'CUSTOM' => 'Bạn chọn: Tự chọn giờ',
+  final other => 'Bạn chọn: $other',
+};

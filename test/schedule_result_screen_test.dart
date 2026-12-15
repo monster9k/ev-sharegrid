@@ -13,7 +13,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-/// Lịch mẫu dạng `GET /api/v1/requests/{id}/schedule` (ticket 06 + 23).
 Map<String, dynamic> _schedule({
   String solverStatus = 'OPTIMAL',
   String algorithm = 'MILP_MPC',
@@ -29,15 +28,23 @@ Map<String, dynamic> _schedule({
     'algorithm': algorithm,
     'solve_ms': 17,
     'station_id': 24,
+    'station_name': 'Trạm 24',
+    'port_code': 'P2',
     'vehicle_id': 10,
+    'option_kind': 'AI_RECOMMENDED',
+    'window_locked': false,
     'arrival_time': '2026-12-10T19:00:00+07:00',
     'departure_time': '2026-12-11T07:00:00+07:00',
     'soc_now': 20.0,
     'soc_target': 80.0,
     'energy_needed_kwh': 7.0,
+    'allocated_kwh': 7.0,
     'shortfall_kwh': 0.0,
     'expected_soc': 80.0,
     'estimated_cost_vnd': 11340.0,
+    'service_fee_vnd': 0.0,
+    'idle_fee_vnd': 0.0,
+    'total_vnd': 11340.0,
     'reference_cost_vnd': 29484.0,
     'savings_vnd': 18144.0,
     'slots': [
@@ -103,12 +110,39 @@ class _Backend {
             {'request_id': 41, 'status': 'SCHEDULED', 'station_id': 24},
           ],
         },
+        '/api/v1/requests/quote' => {
+          'quote_id': 'q1.reschedule',
+          'expires_at': DateTime.now()
+              .toUtc()
+              .add(const Duration(minutes: 2))
+              .toIso8601String(),
+          'reference_cost_vnd': 29484.0,
+          'options': [
+            {
+              'option_kind': 'AI_RECOMMENDED',
+              'available': true,
+              'charge_window_start': '2026-12-11T00:00:00+07:00',
+              'charge_window_end': '2026-12-11T01:00:00+07:00',
+              'port_code': 'P2',
+              'energy_kwh': 7.0,
+              'expected_soc': 80.0,
+              'shortfall_kwh': 0.0,
+              'energy_cost_vnd': 11340.0,
+              'service_fee_vnd': 0.0,
+              'total_vnd': 11340.0,
+              'slots': <Object>[],
+            },
+          ],
+        },
         '/api/v1/requests/41/schedule' => schedule,
         '/api/v1/requests/41/confirm' => {
           'request_id': 41,
           'status': 'CONFIRMED',
-          'committed_kwh': 8.75,
+          'committed_kwh': 7.0,
           'commit_until': '2026-12-11T06:45:00+07:00',
+          'window_locked': true,
+          'commitment_text':
+              'Giữ khung 00:00–01:00 ngày 11/12 tại Trạm 24. Hệ thống chỉ có thể đổi cổng, không đổi giờ.',
         },
         '/api/v1/requests/41/cancel' => {
           'request_id': 41,
@@ -150,16 +184,26 @@ Future<_Backend> _open(
 void main() {
   setUpAll(() => AppFonts.enabled = false);
 
-  testWidgets('trục Gantt theo giờ Việt Nam: slot 01:00Z nằm ở 08h', (
+  testWidgets('trục Gantt phủ toàn khung đỗ xe theo giờ Việt Nam', (
     tester,
   ) async {
-    await _open(tester, _schedule(firstSlot: '2026-12-11T01:00:00Z'));
+    await _open(
+      tester,
+      _schedule(
+        firstSlot: '2026-12-11T01:00:00Z',
+        extra: {
+          'arrival_time': '2026-12-11T00:00:00Z',
+          'departure_time': '2026-12-11T04:00:00Z',
+        },
+      ),
+    );
 
     final chart = tester.widget<SlotScheduleChart>(
       find.byType(SlotScheduleChart),
     );
+    expect(chart.from, 7.0);
+    expect(chart.to, 11.0);
     expect(chart.slots.first.start, 8.0);
-    expect(chart.from, 8.0);
   });
 
   testWidgets('dải giá của Gantt lấy từ tariff_tier của slot, không từ mock', (
@@ -196,6 +240,8 @@ void main() {
 
     expect(find.textContaining('4.212'), findsNothing);
     expect(find.textContaining('Cao điểm'), findsNothing);
+    await tester.tap(find.textContaining('Xem từng slot'));
+    await tester.pumpAndSettle();
     expect(find.text('Đơn giá: —'), findsNWidgets(4));
   });
 
@@ -232,76 +278,51 @@ void main() {
     expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
   });
 
-  testWidgets('Hủy & đặt lại: hủy yêu cầu rồi mở form điền sẵn', (
+  testWidgets('Đổi phương án mở màn chọn lịch mà không hủy yêu cầu cũ', (
     tester,
   ) async {
     final backend = await _open(
       tester,
       _schedule(extra: {'soc_now': 25.0, 'soc_target': 85.0}),
     );
-    expect(find.text('Sửa'), findsNothing);
 
-    await tester.tap(find.text('Hủy & đặt lại'));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text('Hủy & đặt lại'),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reschedule-action-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
-    expect(backend.paths, contains('POST /api/v1/requests/41/cancel'));
+    expect(backend.paths, isNot(contains('POST /api/v1/requests/41/cancel')));
     final booking = tester.widget<BookingScreen>(find.byType(BookingScreen));
     expect(booking.stationId, 24);
-    expect(find.textContaining('Xe chính · 43A-222.22'), findsOneWidget);
-    expect(find.textContaining('(85 − 25)%'), findsOneWidget);
+    expect(booking.rescheduleRequestId, 41);
   });
 
-  group('thẻ tóm tắt', () {
-    testWidgets('có tiết kiệm: pin + giờ rời, tổng tiền, mốc tham chiếu', (
-      tester,
-    ) async {
+  group('thẻ chính, chi phí và xác nhận', () {
+    testWidgets('hiện đủ giờ, ngày, 3 mốc và tổng tiền', (tester) async {
       await _open(tester, _schedule());
 
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(card, findsOneWidget);
-      String text() => tester
-          .widgetList<Text>(
-            find.descendant(of: card, matching: find.byType(Text)),
-          )
-          .map((t) => t.data ?? t.textSpan?.toPlainText() ?? '')
-          .join(' | ');
-      expect(text(), contains('80%'));
-      expect(text(), contains('07:00'));
-      expect(text(), contains('11.340 đ'));
-      expect(text(), contains('18.144 đ'));
-      expect(text(), contains('so với sạc ngay khi cắm (mốc tham chiếu)'));
+      expect(find.byKey(const ValueKey('schedule-hero-card')), findsOneWidget);
+      expect(find.text('00:00 → 01:00'), findsOneWidget);
+      expect(find.textContaining('11/12'), findsWidgets);
+      expect(find.text('Cắm xe 19:00'), findsOneWidget);
+      expect(find.text('Sạc xong 01:00'), findsOneWidget);
+      expect(find.text('Rời trạm 07:00'), findsOneWidget);
+      expect(find.text('11.340 đ'), findsWidgets);
+      expect(
+        find.textContaining('Tiết kiệm 18.144 đ so với Sạc ngay'),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('tiết kiệm ≤ 0: câu trung thực thay vì số 0', (tester) async {
+    testWidgets('tiết kiệm ≤ 0: không hiện dòng tiết kiệm giả', (tester) async {
       await _open(
         tester,
         _schedule(extra: {'reference_cost_vnd': 11340.0, 'savings_vnd': 0.0}),
       );
 
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.textContaining('không rẻ hơn sạc ngay khi cắm'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: card, matching: find.textContaining('Tiết kiệm')),
-        findsNothing,
-      );
+      expect(find.textContaining('Tiết kiệm'), findsNothing);
     });
 
-    testWidgets('tiết kiệm âm: không hiện số âm, giữ câu trung thực', (
-      tester,
-    ) async {
+    testWidgets('tiết kiệm âm: không hiện số âm', (tester) async {
       await _open(
         tester,
         _schedule(
@@ -309,17 +330,9 @@ void main() {
         ),
       );
 
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.textContaining('không rẻ hơn sạc ngay khi cắm'),
-        ),
-        findsOneWidget,
-      );
       expect(find.textContaining('-2.340'), findsNothing);
       expect(find.textContaining('−2.340'), findsNothing);
-      expect(find.textContaining('Tiết kiệm -'), findsNothing);
+      expect(find.textContaining('Tiết kiệm'), findsNothing);
     });
 
     testWidgets('thiếu trường mới: không lỗi, ẩn dòng tiết kiệm', (
@@ -332,60 +345,25 @@ void main() {
       await _open(tester, legacy);
 
       expect(tester.takeException(), isNull);
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(card, findsOneWidget);
-      expect(
-        find.descendant(of: card, matching: find.textContaining('11.340 đ')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.textContaining('mốc tham chiếu'),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.textContaining('không rẻ hơn'),
-        ),
-        findsNothing,
-      );
+      expect(find.byKey(const ValueKey('schedule-cost-card')), findsOneWidget);
+      expect(find.text('11.340 đ'), findsWidgets);
+      expect(find.textContaining('Tiết kiệm'), findsNothing);
     });
 
-    testWidgets('hiện lượng điện cam kết khi máy chủ trả committed_kwh', (
-      tester,
-    ) async {
-      await _open(tester, _schedule(extra: {'committed_kwh': 6.5}));
-
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(
-        find.descendant(of: card, matching: find.textContaining('6,5 kWh')),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('bấm Xác nhận lịch hiện ngay cam kết năng lượng và hạn', (
+    testWidgets('bấm Xác nhận lịch khóa giờ và hiện Phiếu lịch đã chốt', (
       tester,
     ) async {
       await _open(tester, _schedule());
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(
-        find.descendant(of: card, matching: find.textContaining('Cam kết')),
-        findsNothing,
-      );
+      expect(find.byKey(const ValueKey('confirmed-ticket')), findsNothing);
 
-      await tester.tap(find.text('Xác nhận lịch'));
+      await tester.tap(find.byKey(const ValueKey('confirm-action-btn')));
       await tester.pumpAndSettle();
 
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.text('Cam kết cấp 8,75 kWh trước 06:45'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('confirmed-ticket')), findsOneWidget);
+      expect(find.text('Đã xác nhận · Giờ đã cố định'), findsOneWidget);
+      expect(find.text('Phiếu lịch đã chốt'), findsOneWidget);
+      expect(find.textContaining('không đổi giờ'), findsWidgets);
+      expect(find.byKey(const ValueKey('cancel-action-btn')), findsOneWidget);
     });
   });
 
@@ -420,19 +398,12 @@ void main() {
           find.descendant(of: notice, matching: find.textContaining(text)),
           findsOneWidget,
         );
-        expect(find.byKey(const ValueKey('schedule-summary')), findsNothing);
-        expect(find.text('Đáp ứng nhu cầu'), findsNothing);
-        expect(find.textContaining('Pin dự kiến'), findsNothing);
-        expect(find.textContaining('Tiết kiệm'), findsNothing);
-        expect(find.text('Lịch theo slot 15 phút'), findsNothing);
-        expect(find.textContaining('API chưa'), findsNothing);
+        expect(find.byKey(const ValueKey('schedule-hero-card')), findsNothing);
         expect(find.text('Không còn lịch hiệu lực.'), findsOneWidget);
       });
     }
 
-    testWidgets('DONE: số liệu từ phiên sạc thật, không dùng pin dự kiến', (
-      tester,
-    ) async {
+    testWidgets('DONE: số liệu từ phiên sạc thật', (tester) async {
       await _open(
         tester,
         _schedule(
@@ -443,12 +414,13 @@ void main() {
             'expected_soc': null,
             'estimated_cost_vnd': null,
             'actual_cost_vnd': 5670.0,
+            'total_vnd': 5670.0,
             'soc_end': 32.4,
             'fulfillment_pct': 4.8,
             'shortfall_kwh': 19.7,
             'reference_cost_vnd': 5670.0,
             'savings_vnd': 0.0,
-            'explanation': 'Đủ nhu cầu trước giờ rời.',
+            'explanation': 'Phiên đã kết thúc.',
           },
         ),
       );
@@ -457,22 +429,10 @@ void main() {
         find.byKey(const ValueKey('schedule-status-notice')),
         findsOneWidget,
       );
-      final card = find.byKey(const ValueKey('schedule-summary'));
-      expect(
-        find.descendant(of: card, matching: find.text('Pin lúc rút 32,4%')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.text('Tiền điện thực tế 5.670 đ'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Pin dự kiến'), findsNothing);
-      expect(find.text('4,8%'), findsOneWidget);
+      expect(find.text('Pin lúc rút'), findsOneWidget);
+      expect(find.text('32,4%'), findsOneWidget);
+      expect(find.text('5.670 đ'), findsWidgets);
       expect(find.text('Slot đã sạc'), findsOneWidget);
-      expect(find.textContaining('Đủ nhu cầu'), findsNothing);
     });
 
     testWidgets('PENDING chưa có slot: câu dễ hiểu thay câu kỹ thuật', (

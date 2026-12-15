@@ -124,12 +124,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    await tester.scrollUntilVisible(find.text('Cam kết điện năng'), 200);
-    expect(find.text('Cam kết điện năng'), findsOneWidget);
-    expect(find.textContaining('Đã cam kết 8,5 kWh'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Cam kết & quy định'), 200);
+    expect(find.text('Cam kết & quy định'), findsOneWidget);
+    expect(find.textContaining('không đổi giờ'), findsWidgets);
     expect(find.textContaining('Làm tròn theo giờ'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Phương án khác'), 200);
-    expect(find.text('Kiểm tra khả thi khi đặt'), findsOneWidget);
-    expect(find.text('Trạm khác cùng cụm'), findsOneWidget);
+    expect(find.byType(FeasibilityCard), findsNothing);
   });
 }

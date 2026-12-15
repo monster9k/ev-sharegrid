@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../data/labels.dart';
 import '../../data/notification_feed.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
@@ -105,13 +106,36 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final payload = item['payload'];
     final unread = item['read_at'] == null;
     final title = item['title']?.toString() ?? 'Thông báo';
+    final kind = payload is Map ? payload['kind']?.toString() : null;
+    final isUrgentOptions = kind == 'PORT_OCCUPIED_OPTIONS';
+    final isIdleFee = kind == 'IDLE_FEE' || item['type'] == 'IDLE_FEE';
+    final cardColor = isUrgentOptions || isIdleFee
+        ? AppColors.redBg
+        : unread
+        ? AppColors.sky100
+        : Colors.white;
+    final borderColor = isUrgentOptions || isIdleFee
+        ? AppColors.red.withValues(alpha: 0.45)
+        : unread
+        ? AppColors.sky200
+        : AppColors.border;
     return AppCard(
       key: ValueKey('notification-${id ?? title}'),
-      color: unread ? AppColors.sky100 : Colors.white,
-      borderColor: unread ? AppColors.sky200 : AppColors.border,
+      color: cardColor,
+      borderColor: borderColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (isUrgentOptions) ...[
+            Pill.danger(
+              'Khẩn · Cần chọn lịch mới',
+              icon: Icons.warning_amber_rounded,
+            ),
+            const Gap(6),
+          ] else if (isIdleFee) ...[
+            Pill.danger('Phí chiếm cổng', icon: Icons.timer_outlined),
+            const Gap(6),
+          ],
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -123,8 +147,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     width: 9,
                     height: 9,
                     margin: const EdgeInsets.only(top: 6, right: 8),
-                    decoration: const BoxDecoration(
-                      color: AppColors.blue,
+                    decoration: BoxDecoration(
+                      color: isUrgentOptions || isIdleFee
+                          ? AppColors.red
+                          : AppColors.blue,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -149,11 +175,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
           const Gap(6),
           Text(item['body']?.toString() ?? '', style: AppFonts.body(size: 14)),
-          if (payload is Map && payload['kind'] == 'SCHEDULE_DIFF')
+          if (payload is Map && kind == 'SCHEDULE_DIFF')
             _ScheduleDiff(Map<String, dynamic>.from(payload), timestamp),
+          if (payload is Map && isUrgentOptions && requestId != null)
+            _UrgentOptionsBox(
+              requestId: requestId,
+              payload: Map<String, dynamic>.from(payload),
+            ),
           Wrap(
             children: [
-              if (requestId != null && _api.role == 'USER')
+              if (requestId != null && _api.role == 'USER' && !isUrgentOptions)
                 TextButton(
                   onPressed: () => context.go('/schedule?requestId=$requestId'),
                   child: const Text('Xem lịch sạc'),
@@ -198,6 +229,10 @@ class _ScheduleDiff extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (diff['port_only_change'] == true) ...[
+            Pill.success('Đổi cổng · Giờ giữ nguyên'),
+            const Gap(6),
+          ],
           if (version != null)
             BoldText(
               previous == null
@@ -262,4 +297,96 @@ class _ScheduleDiff extends StatelessWidget {
         ? 1
         : 2,
   );
+}
+
+class _UrgentOptionsBox extends StatelessWidget {
+  const _UrgentOptionsBox({required this.requestId, required this.payload});
+
+  final int requestId;
+  final Map<String, dynamic> payload;
+
+  @override
+  Widget build(BuildContext context) {
+    final rawOptions = payload['options'];
+    final options = rawOptions is List
+        ? rawOptions.whereType<Map>().map(Map<String, dynamic>.from).toList()
+        : const <Map<String, dynamic>>[];
+    final stationId = (payload['station_id'] as num?)?.toInt();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.red.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (options.isNotEmpty) ...[
+            const BoldText('Phương án gợi ý mới', size: 13),
+            const Gap(6),
+            for (final opt in options.take(3))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Builder(
+                  builder: (_) {
+                    final s = DateTime.tryParse(
+                      opt['charge_window_start']?.toString() ?? '',
+                    );
+                    final e = DateTime.tryParse(
+                      opt['charge_window_end']?.toString() ?? '',
+                    );
+                    final cost = asNum(
+                      opt['total_vnd'] ?? opt['energy_cost_vnd'],
+                    );
+                    final label = optionKindLabel(opt['option_kind']);
+                    final timeStr = s != null && e != null
+                        ? '${formatVietnamTime(s)}–${formatVietnamTime(e)}'
+                        : '—';
+                    return Text(
+                      '• $label: $timeStr'
+                      '${opt['port_code'] != null ? ' · Cổng ${opt['port_code']}' : ''}'
+                      '${cost != null ? ' · ${formatVnd(cost)}' : ''}',
+                      style: AppFonts.body(size: 12.5, color: AppColors.ink),
+                    );
+                  },
+                ),
+              ),
+            const Gap(8),
+          ],
+          AppButton(
+            key: ValueKey('choose-new-option-$requestId'),
+            label: 'Chọn phương án mới',
+            icon: AppIcons.ai,
+            radius: 999,
+            height: 44,
+            fontSize: 13,
+            onPressed: () => context.go(
+              Uri(
+                path: '/booking',
+                queryParameters: {
+                  if (stationId != null) 'stationId': '$stationId',
+                  'rescheduleId': '$requestId',
+                },
+              ).toString(),
+              extra: {
+                'reschedule_request_id': requestId,
+                'station_id': ?stationId,
+                'arrival_time': ?payload['arrival_time'],
+                'departure_time': ?payload['departure_time'],
+                if (payload['quote_id'] != null && options.isNotEmpty)
+                  'quote': {
+                    'quote_id': payload['quote_id'],
+                    'expires_at': payload['expires_at'],
+                    'options': options,
+                  },
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

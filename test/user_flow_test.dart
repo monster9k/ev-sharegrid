@@ -139,7 +139,7 @@ void main() {
 
     expect(paths, contains('/api/v1/requests/31/schedule'));
     expect(find.text('Yêu cầu #31'), findsOneWidget);
-    expect(find.textContaining('08:00–08:15'), findsOneWidget);
+    expect(find.textContaining('08:00 → 08:15'), findsOneWidget);
   });
 
   for (final route in ['/admin/benchmark', '/host/stations']) {

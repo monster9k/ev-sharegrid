@@ -17,9 +17,11 @@ class _Backend {
   _Backend({
     List<_Reply>? bookingReplies,
     List<_Reply>? jobReplies,
+    List<_Reply>? quoteReplies,
     this.vehicles = const [_car],
   }) : bookingReplies = bookingReplies ?? [],
-       jobReplies = jobReplies ?? [];
+       jobReplies = jobReplies ?? [],
+       quoteReplies = quoteReplies ?? [];
 
   static const _car = {
     'vehicle_id': 9,
@@ -56,9 +58,67 @@ class _Backend {
 
   /// Lần lượt trả cho mỗi `GET /jobs/12`; hết thì lặp lại phần tử cuối.
   final List<_Reply> jobReplies;
+  final List<_Reply> quoteReplies;
   final bookings = <Map<String, dynamic>>[];
   final paths = <String>[];
   var _jobPolls = 0;
+  var _quoteCalls = 0;
+
+  static _Reply defaultQuote(Map<String, dynamic> body) {
+    final arrival = DateTime.parse(body['arrival_time'] as String);
+    final end = arrival.add(const Duration(minutes: 30));
+    final exp = DateTime.now()
+        .toUtc()
+        .add(const Duration(minutes: 2))
+        .toIso8601String();
+    return (
+      200,
+      {
+        'quote_id': 'q1.test-quote',
+        'expires_at': exp,
+        'reference_cost_vnd': 53708.0,
+        'options': [
+          {
+            'option_kind': 'AI_RECOMMENDED',
+            'available': true,
+            'charge_window_start': arrival.toUtc().toIso8601String(),
+            'charge_window_end': end.toUtc().toIso8601String(),
+            'port_code': 'P1',
+            'energy_kwh': 20.0,
+            'expected_soc': body['soc_target'] ?? 80,
+            'shortfall_kwh': 0.0,
+            'energy_cost_vnd': 32400.0,
+            'service_fee_vnd': 0.0,
+            'total_vnd': 32400.0,
+            'idle_policy': {
+              'grace_minutes': 15,
+              'rate': 0.30,
+              'fee_per_block_vnd': 9720.0,
+            },
+            'slots': [
+              {
+                'slot_start': arrival.toUtc().toIso8601String(),
+                'power_kw': 40.0,
+                'tariff_tier': 'OFF_PEAK',
+                'unit_price_vnd': 1620.0,
+                'slot_cost_vnd': 16200.0,
+              },
+              {
+                'slot_start': arrival
+                    .add(const Duration(minutes: 15))
+                    .toUtc()
+                    .toIso8601String(),
+                'power_kw': 40.0,
+                'tariff_tier': 'OFF_PEAK',
+                'unit_price_vnd': 1620.0,
+                'slot_cost_vnd': 16200.0,
+              },
+            ],
+          },
+        ],
+      },
+    );
+  }
 
   static const accepted = (
     202,
@@ -120,6 +180,12 @@ class _Backend {
             },
           },
         ),
+        ('POST', '/api/v1/requests/quote') => () {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final idx = _quoteCalls++;
+          if (quoteReplies.isNotEmpty) return _next(quoteReplies, idx);
+          return defaultQuote(body);
+        }(),
         ('POST', '/api/v1/requests') => () {
           bookings.add(jsonDecode(request.body) as Map<String, dynamic>);
           return _next(bookingReplies, bookings.length - 1);
@@ -184,7 +250,18 @@ Future<_Backend> _openBooking(
   return backend;
 }
 
-Finder get _sendButton => find.text('Gửi yêu cầu & Xếp lịch');
+Finder get _quoteButton => find.byKey(const ValueKey('view-options-btn'));
+Finder get _sendButton =>
+    find.byKey(const ValueKey('book-selected-option-btn'));
+
+Future<void> _quoteAndBook(WidgetTester tester) async {
+  await tester.tap(_quoteButton);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(_sendButton);
+  await tester.pump();
+  await tester.pump();
+}
 
 Future<_Backend> _openQuick(WidgetTester tester, _Backend backend) =>
     _openBooking(tester, backend, location: '/booking?stationId=10&mode=quick');
@@ -200,9 +277,7 @@ Future<Map<String, dynamic>> _sendQuick(
   await tester.tap(find.byKey(const ValueKey('quick-target-90')));
   await tester.pumpAndSettle();
   final sentAfter = DateTime.now().toUtc();
-  await tester.tap(_sendButton);
-  await tester.pump();
-  await tester.pump();
+  await _quoteAndBook(tester);
   expect(backend.bookings, hasLength(1));
   expect(find.text('Đang tối ưu lịch'), findsOneWidget);
   final body = backend.bookings.single;
@@ -280,8 +355,8 @@ void main() {
       ),
     );
 
-    await tester.tap(_sendButton);
-    await tester.pumpAndSettle();
+    await _quoteAndBook(tester);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Không kết nối được cơ sở dữ liệu'), findsWidgets);
 
     await tester.tap(_sendButton);
@@ -318,9 +393,7 @@ void main() {
       ),
     );
 
-    await tester.tap(_sendButton);
-    await tester.pump();
-    await tester.pump();
+    await _quoteAndBook(tester);
     expect(find.text('Đang tối ưu lịch'), findsOneWidget);
     expect(find.byType(ScheduleResultScreen), findsNothing);
 
@@ -362,11 +435,9 @@ void main() {
       ),
     );
 
-    await tester.tap(_sendButton);
-    await tester.pump();
-    await tester.pump();
+    await _quoteAndBook(tester);
     await tester.pump(const Duration(seconds: 10));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(
       backend.paths.where((path) => path == 'GET /api/v1/jobs/12'),
@@ -428,12 +499,19 @@ void main() {
       final backend = await _openBooking(
         tester,
         _Backend(
-          bookingReplies: [rejected, _Backend.accepted],
+          quoteReplies: [
+            rejected,
+            _Backend.defaultQuote({
+              'arrival_time': _vietnamIso(arrival),
+              'soc_target': 80,
+            }),
+          ],
+          bookingReplies: [_Backend.accepted],
           jobReplies: [(200, _job('QUEUED'))],
         ),
       );
 
-      await tester.tap(_sendButton);
+      await tester.tap(_quoteButton);
       await tester.pumpAndSettle();
       expect(
         find.text('Trạm chỉ mở cửa 06:00–22:00, khung giờ đã chọn nằm ngoài.'),
@@ -442,31 +520,33 @@ void main() {
 
       await tester.tap(find.textContaining('Dùng khung giờ'));
       await tester.pumpAndSettle();
-      await tester.tap(_sendButton);
-      await tester.pump();
-      await tester.pump();
+      await _quoteAndBook(tester);
 
-      expect(backend.bookings, hasLength(2));
-      final resent = backend.bookings[1];
+      expect(backend.bookings, hasLength(1));
+      final resent = backend.bookings[0];
       expect(DateTime.parse(resent['arrival_time'] as String), arrival);
       expect(DateTime.parse(resent['departure_time'] as String), departure);
       expect(resent['station_id'], 10);
-      expect(
-        resent['idempotency_key'],
-        isNot(backend.bookings[0]['idempotency_key']),
-      );
+      expect(resent['idempotency_key'], isNotEmpty);
     });
 
     testWidgets('chọn trạm gợi ý đổi trạm, giữ nguyên giờ', (tester) async {
       final backend = await _openBooking(
         tester,
         _Backend(
-          bookingReplies: [rejected, _Backend.accepted],
+          quoteReplies: [
+            rejected,
+            _Backend.defaultQuote({
+              'arrival_time': _vietnamIso(arrival),
+              'soc_target': 80,
+            }),
+          ],
+          bookingReplies: [_Backend.accepted],
           jobReplies: [(200, _job('QUEUED'))],
         ),
       );
 
-      await tester.tap(_sendButton);
+      await tester.tap(_quoteButton);
       await tester.pumpAndSettle();
       await tester.tap(
         find.textContaining('ShareGrid Nguyễn Văn Linh · 1,8 km'),
@@ -478,16 +558,10 @@ void main() {
         findsNothing,
       );
 
-      await tester.tap(_sendButton);
-      await tester.pump();
-      await tester.pump();
+      await _quoteAndBook(tester);
 
-      expect(backend.bookings, hasLength(2));
-      final first = backend.bookings[0];
-      final resent = backend.bookings[1];
-      expect(resent['station_id'], 11);
-      expect(resent['arrival_time'], first['arrival_time']);
-      expect(resent['departure_time'], first['departure_time']);
+      expect(backend.bookings, hasLength(1));
+      expect(backend.bookings[0]['station_id'], 11);
     });
   });
 }

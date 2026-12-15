@@ -289,17 +289,56 @@ class _HomeScreenState extends State<HomeScreen> {
               if (latest == null) {
                 return const AppCard(child: MutedText('Chưa có lịch sạc.'));
               }
+              final cStart = DateTime.tryParse(
+                (latest['charge_start'] ?? latest['charge_window_start'])
+                        ?.toString() ??
+                    '',
+              );
+              final cEnd = DateTime.tryParse(
+                (latest['charge_end'] ?? latest['charge_window_end'])
+                        ?.toString() ??
+                    '',
+              );
+              final port = latest['port_code']?.toString();
+              final cost = asNum(
+                latest['total_vnd'] ?? latest['estimated_cost_vnd'],
+              );
+              final summaryLine = cStart != null && cEnd != null
+                  ? [
+                      'Sạc ${formatVietnamTime(cStart)}–${formatVietnamTime(cEnd)}',
+                      formatVietnamShortDate(cStart),
+                      if (port != null && port.isNotEmpty) 'Cổng $port',
+                      if (cost != null) formatVnd(cost),
+                    ].join(' · ')
+                  : null;
               return AppCard(
                 onTap: () =>
                     context.go('/schedule?requestId=${latest['request_id']}'),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: BoldText(
-                        'Yêu cầu #${latest['request_id']} · ${latest['station_name'] ?? 'Trạm sạc'}',
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: BoldText(
+                            'Yêu cầu #${latest['request_id']} · ${latest['station_name'] ?? 'Trạm sạc'}',
+                          ),
+                        ),
+                        const Gap(8),
+                        Pill(requestStatusLabel(latest['status'])),
+                      ],
                     ),
-                    Pill(requestStatusLabel(latest['status'])),
+                    if (summaryLine != null) ...[
+                      const Gap(6),
+                      Text(
+                        summaryLine,
+                        style: AppFonts.body(
+                          size: 13,
+                          weight: FontWeight.w600,
+                          color: AppColors.skyInk,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               );
