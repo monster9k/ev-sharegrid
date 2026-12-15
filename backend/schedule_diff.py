@@ -20,6 +20,7 @@ TITLE = "Lịch sạc đã thay đổi"
 TRIGGER_REASONS = {
     "NEW_BOOKING": "có yêu cầu sạc mới trong cụm",
     "USER_CANCEL": "có yêu cầu sạc trong cụm vừa bị hủy",
+    "USER_RESCHEDULE": "người dùng đổi sang phương án lịch sạc mới",
     "LATE_CHECKIN": "có xe báo đến trễ",
     "LATE_ARRIVAL": "có xe báo đến trễ",
     "SESSION_STOPPED": "có xe dừng sạc sớm, cổng được giải phóng",
@@ -28,6 +29,7 @@ TRIGGER_REASONS = {
     "SWEEP": "có yêu cầu quá giờ hoặc không đến được giải phóng chỗ",
     "WALKIN_HELD": "có xe đến trực tiếp được giữ cổng",
     "PORT_FAULT": "một cổng sạc chuyển sang bảo trì hoặc ngừng hoạt động",
+    "PORT_OCCUPIED": "có xe trước chưa rời cổng quá thời gian ân hạn",
     "PORT_RESTORED": "một cổng sạc hoạt động trở lại",
     "PORT_STATUS_CHANGED": "trạng thái một cổng sạc thay đổi",
     "GRID_LIMIT_CHANGED": "trần công suất của cụm thay đổi",
@@ -119,13 +121,34 @@ def schedule_change_notice(
     reason = reason_for(trigger_codes)
     old_short = old_shortfall_kwh.quantize(Decimal("0.001"))
     new_short = new_shortfall_kwh.quantize(Decimal("0.001"))
-    body = (
-        f"Lịch sạc đã chuyển sang phiên bản {version}. "
-        f"Trước: {_describe(old)}. Sau: {_describe(new)}."
+    old_side = _side(old)
+    new_side = _side(new)
+    port_only = bool(
+        old
+        and new
+        and old_side["start"] == new_side["start"]
+        and old_side["end"] == new_side["end"]
+        and old_side["port_codes"] != new_side["port_codes"]
+        and old_short == new_short
     )
-    if old_short != new_short:
-        body += f" Điện còn thiếu: {_kwh(old_short)} → {_kwh(new_short)} kWh."
-    body += f" Lý do: {reason['message']}."
+    if port_only:
+        ports_text = ", ".join(str(code) for code in new_side["port_codes"] if code) or "cổng mới"
+        start_dt = datetime.fromisoformat(str(new_side["start"]))
+        end_dt = datetime.fromisoformat(str(new_side["end"]))
+        title = f"Đổi sang cổng {ports_text}, giờ giữ nguyên"
+        body = (
+            f"Đổi sang cổng {ports_text}, giờ giữ nguyên ({start_dt:%H:%M}–{end_dt:%H:%M} ngày {start_dt:%d/%m}). "
+            f"Phiên bản lịch {version}. Lý do: {reason['message']}."
+        )
+    else:
+        title = TITLE
+        body = (
+            f"Lịch sạc đã chuyển sang phiên bản {version}. "
+            f"Trước: {_describe(old)}. Sau: {_describe(new)}."
+        )
+        if old_short != new_short:
+            body += f" Điện còn thiếu: {_kwh(old_short)} → {_kwh(new_short)} kWh."
+        body += f" Lý do: {reason['message']}."
     payload = {
         "kind": "SCHEDULE_DIFF",
         "version": version,
@@ -134,11 +157,12 @@ def schedule_change_notice(
         "job_id": job_id,
         "cluster_id": cluster_id,
         "reason": reason,
-        "old": _side(old),
-        "new": _side(new),
+        "old": old_side,
+        "new": new_side,
+        "port_only_change": port_only,
         "shortfall_kwh": {"old": float(old_short), "new": float(new_short)},
     }
-    return TITLE, body, payload
+    return title, body, payload
 
 
 __all__ = ["TRIGGER_REASONS", "UNKNOWN_REASON", "reason_for", "schedule_change_notice", "segments"]

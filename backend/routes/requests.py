@@ -18,8 +18,16 @@ try:
     from backend.clock import SLOT, SLOT_HOURS, SLOT_MINUTES, VN_TZ, vn_iso
     from backend.errors import api_error
     from backend.money import dec as money_dec, money, to_json
-    from backend import commitment, tariff_book
-    from backend.ai_contract import check_booking_feasibility, optimization_horizon, snapshot_soc_pct
+    from backend import commitment, idle_policy, quote_token, tariff_book
+    from backend.ai_contract import (
+        AIUpstreamError,
+        build_cluster_snapshot,
+        check_booking_feasibility,
+        fetch_schedule_options,
+        optimization_horizon,
+        snapshot_soc_pct,
+        to_ai_connector,
+    )
     from backend.booking_validation import check_booking
     from backend.jobs import enqueue_optimization, job_for_request
     from backend import schedule_scope, walkin
@@ -31,8 +39,18 @@ except ModuleNotFoundError:  # Support `python backend/main.py` as well as packa
     from errors import api_error
     from money import dec as money_dec, money, to_json
     import commitment
+    import idle_policy
+    import quote_token
     import tariff_book
-    from ai_contract import check_booking_feasibility, optimization_horizon, snapshot_soc_pct
+    from ai_contract import (
+        AIUpstreamError,
+        build_cluster_snapshot,
+        check_booking_feasibility,
+        fetch_schedule_options,
+        optimization_horizon,
+        snapshot_soc_pct,
+        to_ai_connector,
+    )
     from booking_validation import check_booking
     from jobs import enqueue_optimization, job_for_request
     import schedule_scope
@@ -43,6 +61,9 @@ router = APIRouter(prefix="/api/v1", tags=["User Requests & Stations"])
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(BASE_DIR, "data")
+
+
+OptionKindLiteral = Literal["AI_RECOMMENDED", "CHARGE_NOW", "EARLIEST_FINISH", "CUSTOM"]
 
 
 class BookingRequestSchema(BaseModel):
@@ -56,6 +77,9 @@ class BookingRequestSchema(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=100)
     # Tùy chọn "Làm tròn theo giờ" (EV-N06): khối sạc bắt đầu lúc :00, dài bội số 1 giờ.
     hourly_rounding: bool = False
+    quote_id: Optional[str] = None
+    option_kind: Optional[OptionKindLiteral] = None
+    custom_start: Optional[datetime] = None
 
     @model_validator(mode="after")
     def validate_booking(self):
@@ -65,6 +89,37 @@ class BookingRequestSchema(BaseModel):
             raise ValueError("Giờ đến và giờ rời phải kèm múi giờ")
         if self.departure_time <= self.arrival_time:
             raise ValueError("Giờ rời phải sau giờ đến")
+        if self.quote_id is not None and self.option_kind is None:
+            raise ValueError("Cần chọn phương án sạc khi đặt theo báo giá")
+        if self.option_kind is not None and not self.quote_id:
+            raise ValueError("Cần kèm mã báo giá khi chọn phương án sạc")
+        if self.custom_start is not None and self.custom_start.tzinfo is None:
+            raise ValueError("Giờ tự chọn phải kèm múi giờ")
+        return self
+
+
+class QuoteRequestSchema(BaseModel):
+    user_id: Optional[int] = None
+    vehicle_id: int
+    station_id: int
+    arrival_time: datetime
+    departure_time: datetime
+    soc_now: float = Field(ge=0, lt=100)
+    soc_target: float = Field(gt=0, le=100)
+    hourly_rounding: bool = False
+    custom_start: Optional[datetime] = None
+    exclude_request_id: Optional[int] = None
+
+    @model_validator(mode="after")
+    def validate_quote(self):
+        if self.soc_now >= self.soc_target:
+            raise ValueError("Mức pin hiện tại phải nhỏ hơn mức pin mục tiêu")
+        if self.arrival_time.tzinfo is None or self.departure_time.tzinfo is None:
+            raise ValueError("Giờ đến và giờ rời phải kèm múi giờ")
+        if self.departure_time <= self.arrival_time:
+            raise ValueError("Giờ rời phải sau giờ đến")
+        if self.custom_start is not None and self.custom_start.tzinfo is None:
+            raise ValueError("Giờ tự chọn phải kèm múi giờ")
         return self
 
 
@@ -361,6 +416,12 @@ def _request_hash(req: BookingRequestSchema) -> str:
     }
     if req.hourly_rounding:  # Chỉ thêm khi bật để hash của request cũ (chưa có tùy chọn) không đổi.
         canonical["hourly_rounding"] = True
+    if req.quote_id is not None:
+        canonical["quote_id"] = req.quote_id
+    if req.option_kind is not None:
+        canonical["option_kind"] = req.option_kind
+    if req.custom_start is not None:
+        canonical["custom_start"] = req.custom_start.astimezone(timezone.utc).isoformat()
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -435,6 +496,255 @@ def _validate_new_booking(connection, req: BookingRequestSchema, horizon_end: da
             departure=req.departure_time,
             horizon_end=horizon_end,
         )
+
+
+@router.post("/requests/quote")
+def quote_booking_options(
+    req: QuoteRequestSchema,
+    user: AuthUser = Depends(require_roles("USER")),
+):
+    effective_user_id = user.user_id if req.user_id is None else req.user_id
+    if effective_user_id != user.user_id:
+        raise api_error(403, "FORBIDDEN", "Chỉ được xem báo giá lịch sạc cho tài khoản của chính mình.")
+    horizon_end = _check_horizon(req)
+    try:
+        connection = connect()
+    except Exception as exc:
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không truy cập được dữ liệu để báo giá. Vui lòng thử lại sau.") from exc
+    try:
+        with dict_cursor(connection) as cursor:
+            if req.exclude_request_id is not None:
+                cursor.execute(
+                    "SELECT request_id FROM charging_request WHERE request_id = %s AND user_id = %s",
+                    (req.exclude_request_id, user.user_id),
+                )
+                if cursor.fetchone() is None:
+                    raise api_error(404, "REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu sạc cần đổi phương án.")
+            check_booking(
+                cursor,
+                user_id=user.user_id,
+                vehicle_id=req.vehicle_id,
+                station_id=req.station_id,
+                arrival=req.arrival_time,
+                departure=req.departure_time,
+                horizon_end=horizon_end,
+            )
+            cursor.execute(
+                """
+                SELECT v.vehicle_id, vm.battery_kwh, vm.max_kw, vm.connector_type
+                FROM vehicle v
+                JOIN vehicle_model vm ON vm.model_id = v.model_id
+                WHERE v.vehicle_id = %s AND v.user_id = %s AND v.archived_at IS NULL
+                """,
+                (req.vehicle_id, user.user_id),
+            )
+            vehicle = cursor.fetchone()
+            if vehicle is None:
+                raise api_error(404, "VEHICLE_NOT_FOUND", "Không tìm thấy xe của tài khoản này.")
+            cursor.execute(
+                """
+                SELECT s.station_id, s.cluster_id, s.name, s.service_fee_vnd
+                FROM charging_station s
+                JOIN grid_cluster gc ON gc.cluster_id = s.cluster_id
+                WHERE s.station_id = %s AND s.status = 'ACTIVE' AND gc.status = 'ACTIVE'
+                """,
+                (req.station_id,),
+            )
+            station = cursor.fetchone()
+            if station is None:
+                raise api_error(404, "STATION_NOT_FOUND", "Không tìm thấy trạm sạc đang hoạt động.")
+            cluster_id = int(station["cluster_id"])
+            cursor.execute(
+                """
+                SELECT request_id
+                FROM charging_request
+                WHERE vehicle_id = %s
+                  AND status NOT IN ('DONE', 'CANCELLED', 'NO_SHOW', 'FAILED')
+                  AND (%s IS NULL OR request_id <> %s)
+                  AND arrival_time < %s
+                  AND departure_time > %s
+                LIMIT 1
+                """,
+                (req.vehicle_id, req.exclude_request_id, req.exclude_request_id, req.departure_time, req.arrival_time),
+            )
+            overlapping = cursor.fetchone()
+            if overlapping is not None:
+                raise api_error(
+                    409,
+                    "VEHICLE_REQUEST_OVERLAP",
+                    "Xe này đã có yêu cầu sạc trùng khung giờ. Hãy sửa hoặc hủy yêu cầu cũ.",
+                    vehicle_id=req.vehicle_id,
+                    conflicting_request_id=int(overlapping["request_id"]),
+                )
+            cursor.execute(
+                """
+                SELECT port_id, port_code, connector_type, max_power_kw, status
+                FROM port
+                WHERE station_id = %s
+                """,
+                (req.station_id,),
+            )
+            station_ports = cursor.fetchall()
+            snapshot = build_cluster_snapshot(cursor, cluster_id, 0)
+            soc_now = Decimal(str(req.soc_now))
+            soc_target = Decimal(str(req.soc_target))
+            battery_kwh = money_dec(vehicle["battery_kwh"])
+            eta = Decimal("0.90")
+            energy_needed_kwh = ((soc_target - soc_now) / Decimal(100) * battery_kwh) / eta
+            connector_ai = to_ai_connector(str(vehicle["connector_type"]))
+            compat_max_kw = max(
+                (
+                    float(p["max_power_kw"])
+                    for p in station_ports
+                    if p["status"] == "ACTIVE" and to_ai_connector(str(p["connector_type"])) == connector_ai
+                ),
+                default=0.0,
+            )
+            ref_kw = tariff_book.charge_now_power(compat_max_kw, vehicle["max_kw"])
+            ref_end = tariff_book.charge_now_end(req.arrival_time, ref_kw, float(energy_needed_kwh))
+            try:
+                intervals = tariff_book.timeline(
+                    cursor,
+                    cluster_id,
+                    req.arrival_time,
+                    max(req.departure_time, ref_end, req.arrival_time + SLOT),
+                )
+                reference_cost_dec = tariff_book.charge_now_cost(
+                    intervals, req.arrival_time, ref_kw, float(energy_needed_kwh)
+                )
+            except tariff_book.TariffUnavailableError:
+                reference_cost_dec = None
+            connection.rollback()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise api_error(503, "DATABASE_UNAVAILABLE", "Không tải được dữ liệu cụm để báo giá.") from exc
+    finally:
+        connection.close()
+
+    request_input: dict[str, object] = {
+        "station_id": int(req.station_id),
+        "connector_type": connector_ai,
+        "arrival_time": req.arrival_time.astimezone(VN_TZ).isoformat(timespec="seconds"),
+        "departure_time": req.departure_time.astimezone(VN_TZ).isoformat(timespec="seconds"),
+        "energy_needed_kwh": round(float(energy_needed_kwh), 6),
+        "vehicle_max_kw": float(vehicle["max_kw"]),
+        "battery_capacity_kwh": float(battery_kwh),
+        "current_soc_pct": float(soc_now),
+        "eta": float(eta),
+    }
+    custom_start_iso = (
+        req.custom_start.astimezone(VN_TZ).isoformat(timespec="seconds")
+        if req.custom_start is not None
+        else None
+    )
+    if req.exclude_request_id is not None:
+        request_input["exclude_request_id"] = int(req.exclude_request_id)
+
+    try:
+        ai_options = fetch_schedule_options(snapshot, request_input, custom_start=custom_start_iso)
+    except AIUpstreamError as exc:
+        raise api_error(503, "AI_UNAVAILABLE", exc.detail) from exc
+
+    port_by_id = {str(p["port_id"]): p for p in station_ports}
+    station_service_fee = money(station.get("service_fee_vnd") or 0)
+    enriched: list[dict[str, object]] = []
+    ai_recommended_energy_dec: Decimal | None = None
+    ai_recommended_total_dec: Decimal | None = None
+    charge_now_energy_dec: Decimal | None = None
+
+    for opt in ai_options.options:
+        p_info = port_by_id.get(str(opt.port_id)) if opt.port_id is not None else None
+        port_id_int = int(opt.port_id) if opt.port_id is not None else None
+        port_code = opt.port_code or (p_info.get("port_code") if p_info else None)
+        slots_out = []
+        for slot in opt.slots:
+            s_start = slot.slot_start.astimezone(VN_TZ)
+            s_end = s_start + SLOT
+            s_energy = money_dec(slot.power_kw) * SLOT_HOURS
+            s_unit = money(slot.unit_price_vnd)
+            s_cost = money(slot.slot_cost_vnd)
+            slots_out.append({
+                "slot_start": s_start.isoformat(),
+                "slot_end": s_end.isoformat(),
+                "port_id": port_id_int,
+                "port_code": port_code,
+                "power_kw": float(slot.power_kw),
+                "energy_kwh": round(float(s_energy), 4),
+                "tariff_tier": slot.tariff_tier,
+                "unit_price_vnd": float(s_unit),
+                "slot_cost_vnd": float(s_cost),
+            })
+        price_breakdown, energy_cost_dec = idle_policy.build_price_breakdown(slots_out)
+        if not slots_out and opt.available:
+            energy_cost_dec = money(opt.energy_cost_vnd)
+        svc_dec = station_service_fee if (opt.available and slots_out) else Decimal("0")
+        total_dec = money(energy_cost_dec + svc_dec) if opt.available else Decimal("0")
+        if opt.option_kind.value == "AI_RECOMMENDED" and opt.available:
+            ai_recommended_energy_dec = energy_cost_dec
+            ai_recommended_total_dec = total_dec
+        if opt.option_kind.value == "CHARGE_NOW" and opt.available:
+            charge_now_energy_dec = energy_cost_dec
+        enriched.append({
+            "option_kind": opt.option_kind.value,
+            "charge_window_start": vn_iso(opt.charge_window_start),
+            "charge_window_end": vn_iso(opt.charge_window_end),
+            "port_id": port_id_int,
+            "port_code": port_code,
+            "slots": slots_out,
+            "price_breakdown": price_breakdown,
+            "energy_kwh": round(float(opt.energy_kwh), 4),
+            "expected_soc": round(float(opt.expected_soc), 1),
+            "shortfall_kwh": round(float(opt.shortfall_kwh), 4),
+            "energy_cost_vnd": float(energy_cost_dec),
+            "service_fee_vnd": float(svc_dec),
+            "total_vnd": float(total_dec),
+            "idle_policy": idle_policy.policy_summary(total_dec),
+            "available": bool(opt.available),
+            "unavailable_reason": opt.unavailable_reason,
+            "explanation": opt.explanation,
+        })
+
+    for item in enriched:
+        if item["available"] and ai_recommended_total_dec is not None:
+            item["delta_vs_ai_vnd"] = float(money(money_dec(item["total_vnd"]) - ai_recommended_total_dec))
+        else:
+            item["delta_vs_ai_vnd"] = None
+
+    if reference_cost_dec is None and charge_now_energy_dec is not None:
+        reference_cost_dec = charge_now_energy_dec
+
+    ttl_seconds = idle_policy.quote_ttl_seconds()
+    now_vn = datetime.now(VN_TZ)
+    expires_at = now_vn + timedelta(seconds=ttl_seconds)
+    signed = quote_token.sign_quote(
+        user_id=user.user_id,
+        vehicle_id=req.vehicle_id,
+        station_id=req.station_id,
+        cluster_id=cluster_id,
+        arrival_time=req.arrival_time,
+        departure_time=req.departure_time,
+        soc_now=req.soc_now,
+        soc_target=req.soc_target,
+        hourly_rounding=req.hourly_rounding,
+        expires_at=expires_at,
+        options=enriched,
+        reference_cost_vnd=reference_cost_dec,
+        ai_recommended_cost_vnd=ai_recommended_energy_dec,
+        exclude_request_id=req.exclude_request_id,
+    )
+    return {
+        "quote_id": signed,
+        "expires_at": expires_at.isoformat(),
+        "ttl_seconds": ttl_seconds,
+        "station_id": int(req.station_id),
+        "station_name": station["name"],
+        "energy_needed_kwh": round(float(energy_needed_kwh), 4),
+        "service_fee_vnd": float(station_service_fee),
+        "reference_cost_vnd": to_json(reference_cost_dec),
+        "ai_recommended_cost_vnd": to_json(ai_recommended_energy_dec),
+        "options": enriched,
+    }
 
 
 @router.post("/requests", status_code=202)
@@ -589,10 +899,28 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
                     if walk_in_at is not None:
                         walk_in_state = walkin.state(cursor, request_id, at=walk_in_at)
                 else:
+                    quoted = None
+                    if req.quote_id is not None:
+                        try:
+                            quoted = quote_token.verify_quote(
+                                req.quote_id,
+                                user_id=req.user_id,
+                                vehicle_id=req.vehicle_id,
+                                station_id=req.station_id,
+                                arrival_time=req.arrival_time,
+                                departure_time=req.departure_time,
+                                soc_now=req.soc_now,
+                                soc_target=req.soc_target,
+                                hourly_rounding=req.hourly_rounding,
+                                option_kind=str(req.option_kind),
+                                custom_start=req.custom_start,
+                            )
+                        except quote_token.QuoteError as exc:
+                            raise api_error(exc.status_code, exc.code, exc.message) from exc
                     horizon_end = _check_horizon(req)
                     _validate_new_booking(connection, req, horizon_end)
                     request_id, cluster_id, _energy_needed_kwh, outbox_event_id = _insert_booking(
-                        cursor, req, request_hash
+                        cursor, req, request_hash, quoted=quoted
                     )
                     job_id = enqueue_optimization(
                         cursor, cluster_id, "NEW_BOOKING",
@@ -609,7 +937,7 @@ def _submit_booking(req: BookingRequestSchema, request_hash: str, user: AuthUser
     return request_id, cluster_id, job_id, walk_in_state
 
 
-def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
+def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str, *, quoted: dict | None = None):
     """Kiểm tra xe/trạm/trùng giờ rồi ghi request PENDING + outbox NEW_BOOKING (cùng transaction)."""
     cursor.execute(
         """
@@ -664,17 +992,22 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
     soc_now = Decimal(str(req.soc_now))
     soc_target = Decimal(str(req.soc_target))
     eta = Decimal("0.90")
+    option_kind = quoted["option_kind"] if quoted is not None else None
+    window_start = quoted["charge_window_start"] if quoted is not None else None
+    window_end = quoted["charge_window_end"] if quoted is not None else None
+    ai_rec_cost = quoted["ai_recommended_cost_vnd"] if quoted is not None else None
     cursor.execute(
         """
         INSERT INTO charging_request (
             user_id, vehicle_id, cluster_id, station_id, idempotency_key, request_hash,
             arrival_time, departure_time, soc_now, soc_target,
             battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh, status,
+            option_kind, charge_window_start, charge_window_end, window_locked, ai_recommended_cost_vnd,
             hourly_rounding
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             ((%s::numeric - %s::numeric) / 100 * %s::numeric) / %s::numeric,
-            'PENDING', %s
+            'PENDING', %s, %s, %s, FALSE, %s, %s
         )
         RETURNING request_id, cluster_id, energy_needed_kwh
         """,
@@ -696,6 +1029,10 @@ def _insert_booking(cursor, req: BookingRequestSchema, request_hash: str):
             soc_now,
             battery_kwh,
             eta,
+            option_kind,
+            window_start,
+            window_end,
+            ai_rec_cost,
             req.hourly_rounding,
         ),
     )
@@ -736,9 +1073,43 @@ def get_my_requests(
                 """
                 SELECT r.request_id, r.station_id, s.name AS station_name, r.vehicle_id,
                        r.arrival_time, r.departure_time, r.status, r.created_at,
-                       r.committed_kwh, r.commit_until
+                       r.committed_kwh, r.commit_until,
+                       r.option_kind, r.window_locked,
+                       COALESCE(sched.charge_start, r.charge_window_start) AS charge_start,
+                       COALESCE(sched.charge_end, r.charge_window_end) AS charge_end,
+                       sched.port_code,
+                       CASE
+                           WHEN r.status = 'DONE' AND sess.total_vnd IS NOT NULL THEN sess.total_vnd
+                           WHEN sched.slot_cost_vnd IS NOT NULL
+                               THEN sched.slot_cost_vnd + COALESCE(s.service_fee_vnd, 0)
+                           WHEN latest_rr.estimated_cost_vnd IS NOT NULL
+                               THEN latest_rr.estimated_cost_vnd + COALESCE(s.service_fee_vnd, 0)
+                           ELSE NULL
+                       END AS total_vnd
                 FROM charging_request r
                 LEFT JOIN charging_station s ON s.station_id = r.station_id
+                LEFT JOIN LATERAL (
+                    SELECT MIN(sc.slot_start) AS charge_start,
+                           MAX(sc.slot_start) + INTERVAL '15 minutes' AS charge_end,
+                           (ARRAY_AGG(p.port_code ORDER BY sc.slot_start, sc.schedule_id))[1] AS port_code,
+                           SUM(ROUND((sc.power_kw * 0.25 * COALESCE(sc.unit_price_vnd, 0))::numeric, 2)) AS slot_cost_vnd
+                    FROM schedule sc
+                    LEFT JOIN port p ON p.port_id = sc.port_id
+                    WHERE sc.request_id = r.request_id AND sc.is_active = TRUE
+                ) sched ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT rr.estimated_cost_vnd
+                    FROM run_request rr
+                    JOIN optimization_run run ON run.run_id = rr.run_id
+                    WHERE rr.request_id = r.request_id
+                    ORDER BY run.started_at DESC, run.run_id DESC
+                    LIMIT 1
+                ) latest_rr ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT SUM(COALESCE(cs.total_vnd, cs.cost_energy_vnd + COALESCE(cs.cost_service_vnd, 0) + COALESCE(cs.idle_fee_vnd, 0))) AS total_vnd
+                    FROM charging_session cs
+                    WHERE cs.request_id = r.request_id
+                ) sess ON TRUE
                 WHERE r.user_id = %s
                 ORDER BY r.created_at DESC, r.request_id DESC
                 LIMIT %s
@@ -829,6 +1200,9 @@ def get_request_schedule(
                        cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot, cr.eta,
                        cr.arrival_time, cr.departure_time, cr.max_kw_snapshot,
                        cr.station_id, cr.vehicle_id, cr.committed_kwh, cr.commit_until, cr.hourly_rounding,
+                       cr.option_kind, cr.charge_window_start, cr.charge_window_end,
+                       cr.window_locked, cr.ai_recommended_cost_vnd,
+                       st.name AS station_name, st.service_fee_vnd,
                        COALESCE(cr.cluster_id, st.cluster_id) AS cluster_id,
                        solver.solver_status, solver.algorithm, solver.solve_ms,
                        solver.explanation, solver.expected_soc, solver.estimated_cost_vnd
@@ -880,6 +1254,7 @@ def _request_fields(first) -> dict:
         "status": first["status"],
         "cluster_id": int(first["cluster_id"]) if first.get("cluster_id") is not None else None,
         "station_id": first.get("station_id"),
+        "station_name": first.get("station_name"),
         "vehicle_id": first.get("vehicle_id"),
         "arrival_time": vn_iso(first.get("arrival_time")),
         "departure_time": vn_iso(first.get("departure_time")),
@@ -889,7 +1264,18 @@ def _request_fields(first) -> dict:
         "energy_needed_kwh": float(first.get("energy_needed_kwh") or 0.0),
         **commitment.fields(first.get("committed_kwh"), first.get("commit_until")),
         "hourly_rounding": bool(first.get("hourly_rounding") or False),
+        "option_kind": first.get("option_kind"),
+        "window_locked": bool(first.get("window_locked") or False),
     }
+
+
+def _ai_recommended_cost(first, energy_cost: Decimal, has_slots: bool) -> float | None:
+    stored = first.get("ai_recommended_cost_vnd")
+    if stored is not None:
+        return float(money(stored))
+    if first.get("option_kind") in (None, "AI_RECOMMENDED") and has_slots:
+        return float(money(energy_cost))
+    return None
 
 
 def _figures(response: dict, summary: dict) -> dict:
@@ -906,7 +1292,21 @@ def _fulfillment(energy_needed: float, shortfall: float) -> float:
 
 def _released_schedule(first) -> dict:
     response = _request_fields(first)
-    response.update({"schedule_active": False, "figures_source": None, "slots": []})
+    response.update({
+        "schedule_active": False,
+        "figures_source": None,
+        "slots": [],
+        "port_code": None,
+        "charge_start": None,
+        "charge_end": None,
+        "commitment_text": commitment.commitment_text(None, None, first.get("station_name")),
+        "price_breakdown": [],
+        "service_fee_vnd": 0.0,
+        "idle_fee_vnd": 0.0,
+        "total_vnd": 0.0,
+        "ai_recommended_cost_vnd": None,
+        "idle_policy": idle_policy.policy_summary(Decimal("0")),
+    })
     return _figures(response, {
         "estimated_cost_vnd": None,
         "reference_cost_vnd": None,
@@ -930,6 +1330,9 @@ def _done_schedule(cursor, first, slot_rows) -> dict:
         SELECT COUNT(*) AS sessions,
                COALESCE(SUM(energy_kwh), 0) AS energy_kwh,
                COALESCE(SUM(cost_energy_vnd), 0) AS cost_vnd,
+               COALESCE(SUM(cost_service_vnd), 0) AS cost_service_vnd,
+               COALESCE(SUM(idle_minutes), 0) AS idle_minutes,
+               COALESCE(SUM(idle_fee_vnd), 0) AS idle_fee_vnd,
                BOOL_OR(is_simulated) AS is_simulated,
                MIN(start_time) AS start_time,
                MAX(end_time) AS end_time,
@@ -944,8 +1347,22 @@ def _done_schedule(cursor, first, slot_rows) -> dict:
     response = _request_fields(first)
     response.update({"schedule_active": False, "figures_source": "SESSION"})
     if not session or int(session["sessions"]) == 0:
-        response["slots"] = []
-        response["actual"] = None
+        response.update({
+            "slots": [],
+            "actual": None,
+            "port_code": None,
+            "charge_start": vn_iso(first.get("charge_window_start")),
+            "charge_end": vn_iso(first.get("charge_window_end")),
+            "commitment_text": commitment.commitment_text(
+                first.get("charge_window_start"), first.get("charge_window_end"), first.get("station_name")
+            ),
+            "price_breakdown": [],
+            "service_fee_vnd": 0.0,
+            "idle_fee_vnd": 0.0,
+            "total_vnd": 0.0,
+            "ai_recommended_cost_vnd": _ai_recommended_cost(first, Decimal("0"), False),
+            "idle_policy": idle_policy.policy_summary(Decimal("0")),
+        })
         return _figures(response, {
             "estimated_cost_vnd": None,
             "reference_cost_vnd": None,
@@ -956,14 +1373,36 @@ def _done_schedule(cursor, first, slot_rows) -> dict:
         })
     delivered = float(session["energy_kwh"])
     cost = money(session["cost_vnd"])
+    service_fee = money(session.get("cost_service_vnd") or 0)
+    idle_fee = money(session.get("idle_fee_vnd") or 0)
+    total_vnd = money(cost + service_fee + idle_fee)
     slots, _plan_cost, reference_cost = _priced(cursor, first, slot_rows, delivered)
+    price_breakdown, _ = idle_policy.build_price_breakdown(slots)
     shortfall = max(0.0, energy_needed - delivered)
-    response["slots"] = slots
+    charge_start = slots[0]["slot_start"] if slots else vn_iso(first.get("charge_window_start"))
+    charge_end = slots[-1]["slot_end"] if slots else vn_iso(first.get("charge_window_end"))
+    port_code = slots[0].get("port_code") if slots else None
+    response.update({
+        "slots": slots,
+        "port_code": port_code,
+        "charge_start": charge_start,
+        "charge_end": charge_end,
+        "commitment_text": commitment.commitment_text(charge_start, charge_end, first.get("station_name")),
+        "price_breakdown": price_breakdown,
+        "service_fee_vnd": float(service_fee),
+        "idle_fee_vnd": float(idle_fee),
+        "total_vnd": float(total_vnd),
+        "ai_recommended_cost_vnd": _ai_recommended_cost(first, cost, bool(slots)),
+        "idle_policy": idle_policy.policy_summary(cost + service_fee),
+    })
     response["actual"] = {
         "sessions": int(session["sessions"]),
         "energy_delivered_kwh": round(delivered, 4),
         "soc_end": _float_or_none(session["soc_end"]),
         "cost_energy_vnd": float(cost),
+        "cost_service_vnd": float(service_fee),
+        "idle_fee_vnd": float(idle_fee),
+        "total_vnd": float(total_vnd),
         "start_time": vn_iso(session["start_time"]),
         "end_time": vn_iso(session["end_time"]),
         "stop_reason": session["stop_reason"],
@@ -989,6 +1428,7 @@ def _planned_schedule(cursor, first, slot_rows) -> dict:
     energy_needed = float(first.get("energy_needed_kwh") or 0.0)
     shortfall = float(first.get("shortfall_kwh") or 0.0)
     slots, total_slot_cost, reference_cost = _priced(cursor, first, slot_rows, energy_needed - shortfall)
+    price_breakdown, breakdown_total = idle_policy.build_price_breakdown(slots)
 
     expected_soc = None
     if first.get("expected_soc") is not None:
@@ -1003,11 +1443,39 @@ def _planned_schedule(cursor, first, slot_rows) -> dict:
             delivered = max(0.0, energy_needed - shortfall)
             expected_soc = snapshot_soc_pct(soc_now, delivered, battery_kwh, first.get("eta"))
 
-    estimated_cost = money(total_slot_cost)
+    estimated_cost = money(breakdown_total if slots else total_slot_cost)
     if not slots and first.get("estimated_cost_vnd") is not None:
         estimated_cost = money(first["estimated_cost_vnd"])
+    service_fee = money(first.get("service_fee_vnd") or 0) if slots else Decimal("0")
+    idle_fee = Decimal("0")
+    if str(first.get("status")) == "CHARGING":
+        cursor.execute(
+            "SELECT COALESCE(SUM(idle_fee_vnd), 0) AS idle_fee_vnd FROM charging_session WHERE request_id = %s",
+            (int(first["request_id"]),),
+        )
+        sess_idle = cursor.fetchone()
+        if sess_idle is not None:
+            idle_fee = money(sess_idle.get("idle_fee_vnd") or 0)
+    total_vnd = money(estimated_cost + service_fee + idle_fee)
+    charge_start = slots[0]["slot_start"] if slots else vn_iso(first.get("charge_window_start"))
+    charge_end = slots[-1]["slot_end"] if slots else vn_iso(first.get("charge_window_end"))
+    port_code = slots[0].get("port_code") if slots else None
     response = _request_fields(first)
-    response.update({"schedule_active": True, "figures_source": "SCHEDULE", "slots": slots})
+    response.update({
+        "schedule_active": True,
+        "figures_source": "SCHEDULE",
+        "slots": slots,
+        "port_code": port_code,
+        "charge_start": charge_start,
+        "charge_end": charge_end,
+        "commitment_text": commitment.commitment_text(charge_start, charge_end, first.get("station_name")),
+        "price_breakdown": price_breakdown,
+        "service_fee_vnd": float(service_fee),
+        "idle_fee_vnd": float(idle_fee),
+        "total_vnd": float(total_vnd),
+        "ai_recommended_cost_vnd": _ai_recommended_cost(first, estimated_cost, bool(slots)),
+        "idle_policy": idle_policy.policy_summary(estimated_cost + service_fee),
+    })
     for field in ("solver_status", "algorithm", "solve_ms", "explanation"):
         if first.get(field) is not None:
             response[field] = first[field]
