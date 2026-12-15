@@ -65,8 +65,13 @@ notification (trigger pg_notify) → SSE tới App/Web
 ### Endpoint
 | Endpoint | Ai gọi | Mục đích |
 |---|---|---|
-| `POST /requests` (idempotency_key) | App | Tạo yêu cầu sạc → 202 + request_id/job_id |
+| `POST /api/v1/requests/quote` | App | Báo giá 3–4 phương án lịch sạc (`AI_RECOMMENDED` đứng đầu), không ghi DB, token HMAC hiệu lực 2 phút |
+| `POST /api/v1/requests` (idempotency_key) | App | Tạo yêu cầu sạc (kèm `quote_id` + `option_kind`, hoặc chế độ dự phòng khi AI bận) → 202 + request_id/job_id |
+| `POST /api/v1/requests/{id}/confirm` | App | Xác nhận lịch, khóa cứng khung `[charge_window_start, charge_window_end)` (`window_locked = TRUE`) |
+| `POST /api/v1/requests/{id}/reschedule` | App | Đổi phương án lịch sạc bằng báo giá mới (tăng version, không phải hủy rồi đặt lại) |
+| `POST /api/v1/requests/{id}/simulate-overstay` | App | Nút trình diễn rời trễ 20/40 phút (Mô phỏng), tính phí chiếm cổng và phát `PORT_OCCUPIED` |
 | `GET /stations?lat&lng&connector_type…` | App | Tìm trạm ACTIVE + verified, số cổng trống, giá hiện tại |
+| `POST /ai/options` | Backend → AI | Dựng 3–4 phương án (`AI_RECOMMENDED`, `CHARGE_NOW`, `EARLIEST_FINISH`, `CUSTOM`) dưới trần + đệm 15 phút |
 | `POST /ai/optimize` | Backend → AI | Input Snapshot JSON → Output Schedule JSON |
 | `POST /ai/benchmark` | Backend → AI | Chạy các thuật toán trên cùng scenario/seed |
 | `POST /ai/forecast` | Backend → AI | Dự báo `pred_arrivals` 24 h tới |
@@ -81,9 +86,9 @@ Phân quyền: **USER** chỉ quản lý xe/request của mình · **HOST** ch�
 2. **Garage – Hồ sơ xe** – Danh sách xe; thêm xe: chọn hãng + mẫu từ `vehicle_model` (tự lấy `connector_type`, `battery_kwh`, `max_kw`), biển số, tên gợi nhớ, `default_soc_target`, xe mặc định. **Không cho tự nhập thông số hãng.**
 3. **Bản đồ & tìm trạm** – Lọc theo loại xe (CAR/MOTORBIKE), đầu nối (CCS2/Type2/CHAdeMO/AC_HOME), giờ mở cửa, khoảng cách; hiện số cổng trống và giá khung hiện tại.
 4. **Chi tiết trạm** – Tên, địa chỉ, giờ mở/đóng, `service_fee_vnd`, danh sách cổng (`port_code`, đầu nối, kW, ACTIVE/MAINTENANCE), biểu đồ giá điện theo khung giờ trong ngày.
-5. **Form đặt lịch** – Chọn xe, `arrival_time`, `departure_time`, `soc_now`, `soc_target` → "Gửi yêu cầu & Xếp lịch". Backend kiểm tra 4 điều kiện: (a) đầu nối/loại xe khớp trạm (sai → báo + gợi ý trạm khác); (b) `soc_now < soc_target ≤ 100`, `departure > arrival`, trong giờ mở cửa & `max_session_minutes`; (c) xe không có request trùng giờ; (d) tính `energy_needed_kwh`, đẩy vào hàng đợi cụm.
-6. **Kết quả lịch & giải thích** – Trạng thái giải (OPTIMAL/FEASIBLE/FALLBACK…), **cổng được gán**, **Gantt 15 phút** (kW mỗi slot), `expected_soc`, `shortfall_kwh`, `estimated_cost_vnd`, hộp `explanation`; nút **Xác nhận lịch / Sửa / Hủy**.
-7. **Theo dõi phiên sạc & Thông báo** – % pin, kWh đã nạp, thời gian còn lại; nút demo **Check-in**, **Đến trễ 15 phút**, **Rời sớm/Dừng sạc**; danh sách thông báo khi lịch đổi `version`.
+5. **Form đặt lịch (2 bước: Thông tin → Chọn lịch)** – Bước 1 chọn xe, trạm, `arrival_time`, `departure_time`, `soc_now`, `soc_target` → bấm **"Xem lịch sạc phù hợp"** gọi `POST /api/v1/requests/quote` (không ghi DB, trả báo giá ký HMAC hiệu lực 2 phút). Backend kiểm tra 4 điều kiện: (a) đầu nối/loại xe khớp trạm (sai → báo + gợi ý trạm khác); (b) `soc_now < soc_target ≤ 100`, `departure > arrival`, trong giờ mở cửa & `max_session_minutes` (horizon 24 h); (c) xe không có request trùng giờ; (d) tính `energy_needed_kwh`. Bước 2 hiển thị 3–4 phương án (`AI_RECOMMENDED` luôn đứng đầu với nhãn **"AI đề xuất · Rẻ nhất"**, `CHARGE_NOW`, `EARLIEST_FINISH`, và `CUSTOM` bước 15 phút có debounce 400 ms); khung kín trần/đệm hiển thị `available=false` kèm `unavailable_reason`. Khi AI bận/timeout (503), app cho đặt theo chế độ dự phòng để hệ thống tự xếp.
+6. **Kết quả lịch & giải thích** – Thẻ chính (Sky 200, chữ `#0B3550`) nêu rõ khung giờ sạc lớn kèm thứ/ngày, trạm/cổng, 3 mốc *Cắm xe · Sạc xong · Rời trạm*, trạng thái khóa giờ; hàng 3 chỉ số (`Pin lúc rời`, `Điện nạp`, `Tổng`); biểu đồ Gantt 15 phút phủ toàn bộ `[arrival, departure)` với vùng đỗ Sky 100, dải giá màu và vùng sọc 15 phút **"Thời gian rời cổng miễn phí"**; bảng **Chi phí** gộp theo khung giá (`price_breakdown`), phí dịch vụ, phí chiếm cổng (khi > 0), **Tổng thanh toán** (`Decimal`), và chi tiết từng slot thu gọn; thẻ **Cam kết & quy định** (không dời giờ sau xác nhận + quy định phí chiếm cổng 30%/15 phút); thẻ **Vì sao có lịch này** kèm dòng kỹ thuật gọn (`solver_status · algorithm · version · solve_ms`). Thanh hành động glass: Chờ xác nhận → **Đổi phương án / Xác nhận lịch**; Đã xác nhận → hiện **Phiếu lịch đã chốt** và nút **Đổi phương án / Hủy lịch** (đổi phương án gọi `POST /requests/{id}/reschedule`, tăng version không cần hủy).
+7. **Theo dõi phiên sạc & Thông báo** – Thẻ lịch hiện rõ khung giờ sạc, ngày, cổng và tổng tiền; màn phiên sạc hiện % pin, kWh đã nạp, thời gian còn lại, đồng hồ đếm ngược 15 phút rời cổng miễn phí (quá hạn chuyển đỏ hiện đơn giá/block và phí chiếm cổng đã tính); nút demo **Check-in**, **Đến trễ**, **Rời sớm/Dừng sạc**, **Rời trễ 20 phút** / **Rời trễ 40 phút** (gắn nhãn Mô phỏng). Thông báo hiển thị rõ đổi cổng giữ nguyên giờ (`"Đổi sang cổng P3, giờ giữ nguyên"`), cảnh báo phí chiếm cổng theo từng block, thông báo khẩn kèm 2–3 phương án mới và nút **"Chọn phương án mới"** khi cổng bị chiếm/hỏng mà không còn cổng trống, cùng diff version lịch.
 
 **Người dùng lần đầu**: đăng ký → bắt buộc thêm ≥1 xe → tìm trạm tương thích → nhập giờ/SOC → request vào pool chung → nhận lịch.
 **Người dùng quay lại**: đăng nhập → tải xe mặc định, trạm yêu thích, request đang mở → kiểm tra trùng giờ cùng xe → tạo mới hoặc sửa/hủy tương lai → giải lại pool (kể cả request người khác) → so version, báo người bị ảnh hưởng.
@@ -106,16 +111,18 @@ Phân quyền: **USER** chỉ quản lý xe/request của mình · **HOST** ch�
 
 | Status | Khi tối ưu lại |
 |---|---|
-| PENDING | Vào pool nếu còn trong cửa sổ và hợp lệ |
-| SCHEDULED / CONFIRMED | Vào pool; slot tương lai chưa cam kết có thể xếp lại → tăng version + thông báo |
-| CHARGING | Giữ kWh đã nạp + slot hiện tại/lệnh đang chạy; chỉ xếp phần còn lại |
-| DONE | Đóng, giữ lịch sử, không vào run mới |
+| PENDING | Vào pool nếu còn trong cửa sổ và hợp lệ; ưu tiên giữ phương án khung giờ người dùng đã chọn nếu khả dụng |
+| SCHEDULED | Vào pool; chưa xác nhận (`window_locked = FALSE`) nên bộ giải vẫn có thể xếp lại trong `[arrival, departure)` → tăng version + thông báo |
+| CONFIRMED | **Khung giờ `[charge_window_start, charge_window_end)` là ràng buộc cứng** (`window_locked = TRUE`) với mọi loại phương án kể cả `AI_RECOMMENDED`. Bộ giải chỉ được đổi **cổng** tương thích trong cùng trạm & cùng khung, không bao giờ tự dời giờ |
+| CHARGING | Giữ kWh đã nạp + slot hiện tại/lệnh đang chạy; quá `charge_window_end` được ân hạn 15 phút (`IDLE_GRACE_MINUTES=15`), sau đó tính phí chiếm cổng `30%` phí sạc mỗi block 15 phút làm tròn lên (`IDLE_FEE_RATE=0.30`, `Decimal`). Cổng đang bị chiếm (`PORT_OCCUPIED`) bị khóa khỏi pool cho tới khi xe rời |
+| DONE | Đóng, giữ lịch sử (kể cả `idle_minutes`, `idle_fee_vnd`), không vào run mới |
 | CANCELLED / FAILED | Không xếp; lịch tương lai `is_active=false`, giải phóng tài nguyên |
-| NO_SHOW / hết departure | Đánh dấu theo grace period, giải phóng slot, thông báo |
+| NO_SHOW / hết departure | Quá 15 phút không check-in (`NO_SHOW_GRACE_MINUTES=15`) → đánh dấu `NO_SHOW`, giải phóng slot, thông báo |
 
-- **Khóa**: slot đã qua, slot hiện tại đang cấp điện, lệnh đã gửi & cổng xác nhận.
-- Nếu sản phẩm hứa cứng khung giờ sau CONFIRMED → đặt `commit_until`, coi là ràng buộc cứng; không âm thầm đổi.
-- Hai request cùng xe giao nhau → từ chối hoặc yêu cầu sửa/hủy cái cũ.
+- **Khóa cứng lịch đã xác nhận**: sau `POST /requests/{id}/confirm`, `window_locked = TRUE` và `[charge_window_start, charge_window_end)` trở thành ràng buộc cứng (`x = p = 0` ngoài khung). Cam kết ghi rõ: *"Giữ khung HH:MM–HH:MM ngày DD/MM tại trạm X. Hệ thống chỉ có thể đổi cổng, không đổi giờ."*
+- **Đệm chuyển xe 15 phút**: trên mỗi cổng, giữa slot cuối của xe trước và slot đầu của xe kế tiếp phải trống tối thiểu `TURNOVER_BUFFER_SLOTS = 1` slot (15 phút, cấu hình qua env).
+- **Xử lý sự cố cổng bị chiếm/hỏng với xe đã xác nhận**: (1) đổi sang cổng tương thích còn trống trong đúng khung giờ và gửi thông báo `"Đổi sang cổng Px, giờ giữ nguyên"`; (2) không còn cổng tương thích → **không tự dời giờ**, tính shortfall nếu người dùng không chọn lại, đồng thời gửi thông báo khẩn `PORT_OCCUPIED_OPTIONS` kèm 2–3 phương án từ `/ai/options` để người dùng tự chọn.
+- Hai request cùng xe giao nhau → từ chối hoặc yêu cầu đổi/hủy cái cũ.
 - Tối ưu lại **không xóa lịch sử**: lịch cũ inactive để truy vết; chỉ version hiện hành được phát lệnh.
 
 ## 6. AI Engine
@@ -229,8 +236,8 @@ Báo cáo tách 5 mức tải: 10k tài khoản · 10k phiên đồng thời · 
 - **Nghiệm thu**: 0 vi phạm trần/cổng, 0 request trùng do retry, 0 request active bị bỏ không giải thích, 0 kết quả stale được commit, 0 event mất.
 - **Chưa có số đo nào chứng minh đạt 10k** – không ghi "đã đạt" khi chưa benchmark.
 
-## 9. Ma trận 9 case kiểm chứng
-New joins old · Old charging · Terminal excluded · Cross-cluster · Tie-break · Capacity conflict · Concurrent booking · Solver timeout (status FALLBACK/FEASIBLE, không OPTIMAL giả) · Schedule change (version mới, cũ inactive, có notification).
+## 9. Ma trận 12 case kiểm chứng
+New joins old · Old charging · Terminal excluded · Cross-cluster · Tie-break · Capacity conflict · Concurrent booking · Solver timeout (status FALLBACK/FEASIBLE, không OPTIMAL giả) · Schedule change (version mới, cũ inactive, có notification) · **Confirmed window locked** (lịch đã xác nhận giữ cứng giờ khi tối ưu lại) · **Turnover buffer 15 phút** (giữ trống ≥ 1 slot giữa hai phiên liên tiếp trên cùng cổng) · **Late departure + port switch** (rời trễ tính đúng phí chiếm cổng, xe sau đổi cổng giữ nguyên khung giờ).
 
 ## 10. Lộ trình 4 giai đoạn
 1. Schema + seed data (7 sheet danh mục; Đà Nẵng 3 cụm/15 trạm/60 cổng/10 mẫu xe), Docker PostgreSQL+PostGIS, JSON contract, Validator.
