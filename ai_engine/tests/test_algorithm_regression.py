@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import random
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -206,7 +207,7 @@ def test_same_input_same_schedule(name: str) -> None:
 def test_scaling_prices_and_shifting_week_keep_allocation(name: str) -> None:
     from ai_engine.baselines import compute_kpi
 
-    data = scenario(4)
+    data = scenario(4, n=MILP_SMALL if name == "MILP_MPC" else 12)
     base_problem = problem(data)
     base = SOLVERS[name](base_problem)
     base_kpi = compute_kpi(base_problem, base)
@@ -252,8 +253,11 @@ def test_tie_break_gives_discrete_shortfall_to_larger_request_id() -> None:
                                               "close_time": end, "ports": [port]}],
             "tariffs": [{"start_time": "00:00", "end_time": "24:00", "price_vnd_kwh": 2700}], "requests": requests}
     for name in ("MILP_MPC", "DEFAULT"):
-        sol = SOLVERS[name](problem(data))
-        assert sol.shortfall == pytest.approx({"9": 0.0, "10": 0.25, "12": 0.25}), name
+        p_buf = problem(data)
+        sol = SOLVERS[name](p_buf)
+        assert sol.shortfall == pytest.approx({"9": 0.0, "10": 0.25, "12": 0.5}), name
+        sol_no_buf = SOLVERS[name](replace(p_buf, turnover_buffer_slots=0))
+        assert sol_no_buf.shortfall == pytest.approx({"9": 0.0, "10": 0.25, "12": 0.25}), name
 
 
 def test_master_lp_without_demand_is_not_a_fallback() -> None:
@@ -350,11 +354,11 @@ def twins(previous: list[dict] | None = None, extra_kwh: float = 0.0) -> dict:
     port = {"port_id": "1", "port_code": "P1", "connector_type": "CCS2", "control_type": "CONTINUOUS",
             "min_power_kw": 0, "max_power_kw": 7.4, "status": "ACTIVE"}
     requests = [{"request_id": rid, "station_id": "906", "connector_type": "CCS2", "vehicle_max_kw": 7.4,
-                 "arrival_time": at(0), "departure_time": at(12), "energy_needed_kwh": 9.25 + extra_kwh,
+                 "arrival_time": at(1), "departure_time": at(13), "energy_needed_kwh": 9.25 + extra_kwh,
                  "energy_delivered_kwh": 0, "priority_weight": 1, "status": "SCHEDULED"} for rid in ("1", "2")]
-    return {"cluster_id": 1, "input_version": 2, "snapshot_time": at(0), "slot_minutes": 15, "horizon_slots": 12,
+    return {"cluster_id": 1, "input_version": 2, "snapshot_time": at(0), "slot_minutes": 15, "horizon_slots": 13,
             "grid_limit_kw": 22, "stations": [{"station_id": "906", "station_power_kw": 22, "open_time": at(0),
-                                               "close_time": at(12), "ports": [port]}],
+                                               "close_time": at(13), "ports": [port]}],
             "tariffs": [{"start_time": "00:00", "end_time": "24:00", "price_vnd_kwh": 2700}],
             "requests": requests, "previous_schedule": previous or []}
 

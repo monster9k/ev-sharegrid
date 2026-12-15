@@ -191,12 +191,25 @@ def tie_break_order(p: NormProblem) -> list[str]:
     return sorted(p.requests, key=key)
 
 
+def outside_preferred(p: NormProblem, sol: Solution) -> float:
+    total = 0.0
+    for (rid, _, t), kw in sol.power.items():
+        r = p.requests.get(rid)
+        if r is not None and r.preferred_window is not None:
+            ws, we = r.preferred_window
+            if not ws <= t < we:
+                total += kw * p.dt
+    return total
+
+
 def order_interchangeable(p: NormProblem, sol: Solution) -> Solution:
     rank = {rid: i for i, rid in enumerate(tie_break_order(p))}
     previous = {rid for rid, _, _ in p.previous_schedule} | set(p.prior_on_slot)
     groups: dict[tuple, list[str]] = defaultdict(list)
     for rid, r in p.requests.items():
-        if rid in previous or r.locked_port_id or r.commit_kwh > EPS_KWH or r.status == RequestStatus.CHARGING:
+        if (rid in previous or r.locked_port_id or r.commit_kwh > EPS_KWH
+                or r.status == RequestStatus.CHARGING
+                or r.locked_window is not None or r.preferred_window is not None):
             continue
         groups[r.station_id, r.connector_type, r.vehicle_max_kw, r.feasible_max_kw, r.arrival_slot,
                r.departure_slot, tuple(r.active_slots), r.remaining_kwh, r.priority_weight, r.candidate_ports,
@@ -255,7 +268,9 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
     timings["llf_seed"] = (perf_counter()-begin)*1000
     if not validate_solution(p,seed).ok:
         raise ValueError("Lịch khóa không khả thi")
+    buf = p.turnover_buffer_slots
     occupied = set()
+    port_req_count: dict[str, int] = defaultdict(int)
     lp = prefer_lp
     if lp:
         for r in p.requests.values():
@@ -264,9 +279,11 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                 lp=False
                 break
             for pid in r.candidate_ports:
+                port_req_count[pid] += 1
                 port = p.ports[pid]
                 times = {(pid,t) for t in r.active_slots}
-                if not is_zero(port.min_power_kw, EPS_KW) or port.control_type!="CONTINUOUS" or occupied & times:
+                if (not is_zero(port.min_power_kw, EPS_KW) or port.control_type!="CONTINUOUS"
+                        or occupied & times or (buf > 0 and port_req_count[pid] > 1)):
                     lp=False
                     break
                 occupied.update(times)
@@ -281,15 +298,17 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         raise RuntimeError("Thiếu backend OR-Tools")
     if not lp:
         m.SetNumThreads(1)
-        m.SetSolverSpecificParametersAsString(scip_parameters(BENCHMARK_SEED.get(), limit_root_cuts=single or prefer_lp))
+        m.SetSolverSpecificParametersAsString(
+            scip_parameters(BENCHMARK_SEED.get(), limit_root_cuts=single or prefer_lp))
     ps, xs, gaps = {}, {}, {}
     commit_gaps: dict[str, object] = {}
     has_hard_commit = False
     holds: dict[tuple[str, int], list] = defaultdict(list)
     shared: dict[tuple[str, str, int], tuple] = {}
     ports, stations, grid = defaultdict(list),defaultdict(list),defaultdict(list)
+    port_starts: dict[tuple[str, int], list[object]] = defaultdict(list)
     peak = m.NumVar(0,p.grid_limit_kw,"")
-    costs, penalties, hints = [], [], []
+    costs, outside_pref_terms, penalties, hints = [], [], [], []
     for rid,r in p.requests.items():
         energy, picks = [], []
         on_by_slot = defaultdict(list)
@@ -353,6 +372,8 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
                 stations[r.station_id,t].append(v)
                 energy.append(v*p.dt)
                 costs.append(v*(p.dt*p.price[t]))
+                if r.preferred_window is not None and not (r.preferred_window[0] <= t < r.preferred_window[1]):
+                    outside_pref_terms.append(v*p.dt)
                 if old and t>=p.first_mutable_slot:
                     d=m.NumVar(0,m.infinity(),"")
                     m.Add(d>=v-old.get(k,0))
@@ -365,20 +386,48 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
             rounding = (r.hourly_rounding and previous_on is None
                         and not any(k[0] == rid for k in fixed))
             starts = []
-            for t, indicators in on_by_slot.items():
-                if aggregated and t - 1 in on_by_slot and group(t - 1) == group(t):
-                    continue
-                start = m.BoolVar("")
-                before = 1 if t - 1 == previous_on else m.Sum(on_by_slot.get(t - 1, ()))
-                on = m.Sum(indicators)
-                m.Add(start >= on - before)
-                m.Add(start <= on)
-                m.Add(start <= 1 - before)
-                if rounding and not hour_slot(p, t):
-                    m.Add(start == 0)
-                starts.append(start)
-                hints.append((start, int(t in seed_slots and t - 1 not in seed_slots
-                                         and t - 1 != previous_on)))
+            if buf > 0:
+                for pid in r.candidate_ports:
+                    for t in r.active_slots:
+                        x_cur = xs.get((rid, pid, t))
+                        if x_cur is None:
+                            continue
+                        if aggregated and t - 1 in on_by_slot and group(t - 1) == group(t):
+                            continue
+                        if t - 1 == previous_on:
+                            continue
+                        x_prev = xs.get((rid, pid, t - 1))
+                        if x_prev is None:
+                            if rounding and not hour_slot(p, t):
+                                m.Add(x_cur == 0)
+                            starts.append(x_cur)
+                            port_starts[pid, t].append(x_cur)
+                        else:
+                            st = m.NumVar(0, 1, "")
+                            m.Add(st >= x_cur - x_prev)
+                            m.Add(st <= x_cur)
+                            m.Add(st <= 1 - x_prev)
+                            if rounding and not hour_slot(p, t):
+                                m.Add(st == 0)
+                            starts.append(st)
+                            port_starts[pid, t].append(st)
+                            is_seed_start = (rid, pid, t) in seed.power and (rid, pid, t - 1) not in seed.power
+                            hints.append((st, int(is_seed_start)))
+            else:
+                for t, indicators in on_by_slot.items():
+                    if aggregated and t - 1 in on_by_slot and group(t - 1) == group(t):
+                        continue
+                    start = m.BoolVar("")
+                    before = 1 if t - 1 == previous_on else m.Sum(on_by_slot.get(t - 1, ()))
+                    on = m.Sum(indicators)
+                    m.Add(start >= on - before)
+                    m.Add(start <= on)
+                    m.Add(start <= 1 - before)
+                    if rounding and not hour_slot(p, t):
+                        m.Add(start == 0)
+                    starts.append(start)
+                    is_seed_start = t in seed_slots and t - 1 not in seed_slots and t - 1 != previous_on
+                    hints.append((start, int(is_seed_start)))
             m.Add(m.Sum(starts) <= int(previous_on is None))
             if rounding:
                 blocks = m.IntVar(0, p.T // HOURLY_BLOCK_SLOTS + 1, "")
@@ -407,6 +456,26 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
         m.Add(total+m.Sum(holds.get((pid,t),[]))<=1)
         if p.ports[pid].control_type=="ON_OFF_SWITCH":
             switches[pid,t]=total
+        if not lp and buf > 0:
+            for d in range(1, buf + 1):
+                u = t + d
+                if u >= p.T:
+                    break
+                next_starts = port_starts.get((pid, u))
+                if next_starts:
+                    m.Add(total + m.Sum(next_starts) <= 1)
+    if not lp and buf > 0:
+        for (rid, pid, t), kw in old.items():
+            if t < p.first_mutable_slot and not is_zero(kw, EPS_KW) and (rid, pid, t) not in xs:
+                for d in range(1, buf + 1):
+                    u = t + d
+                    if u >= p.T:
+                        break
+                    for r_u in p.requests:
+                        if r_u != rid:
+                            x_u = xs.get((r_u, pid, u))
+                            if x_u is not None:
+                                m.Add(x_u == 0)
     switch_keys = sorted(switches.keys()|{(pid,t+1) for pid,t in switches if t+1<p.T})
     for pid,t in switch_keys:
         delta=switches.get((pid,t),0)-switches.get((pid,t-1),0)
@@ -444,6 +513,9 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
     def fair_value(sol: Solution) -> float:
         return -fairness_value(p, groups, sol.shortfall)
 
+    def pref_value(sol: Solution) -> float:
+        return outside_preferred(p, sol)
+
     def cost_value(sol: Solution) -> float:
         return _cost(p, sol)
 
@@ -471,6 +543,8 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
     levels.append(("shortfall", short_expr, short_value, kwh_tol))
     if floors:
         levels.append(("fairness", -m.Sum(floors), fair_value, LEX_TOL_FAIR))
+    if outside_pref_terms:
+        levels.append(("preferred_window", m.Sum(outside_pref_terms), pref_value, LEX_TOL_KWH))
     levels.append(("cost", cost_expr, cost_value, LEX_TOL_VND))
     if not single:
         levels.append(("peak_stability", peak + m.Sum(penalties), stability_value, LEX_TOL_KW))
@@ -479,10 +553,12 @@ def _optimize_timed(p: NormProblem, prefer_lp: bool, timings: dict[str, float],
     if single:
         big = 1000*max(p.price, default=1)+1
         weighted_obj = short_expr*big+cost_expr
+        if outside_pref_terms:
+            weighted_obj += m.Sum(outside_pref_terms)*(10*max(p.price, default=1)+1)
         if commit_gaps:
             weighted_obj += levels[0][1]*(big*commit_weight(p))
         through = names.index("shortfall") + 1
-        if not floors:
+        if not floors and not outside_pref_terms:
             through = len(levels)
         stages = [("weighted", weighted_obj, through)]
         stages += [(name, levels[j][1], j+1) for j, name in enumerate(names) if j >= through]
@@ -662,13 +738,14 @@ def _weighted(p: NormProblem, sol: Solution) -> float:
     return sum(r.priority_weight * sol.shortfall.get(rid, r.remaining_kwh) for rid, r in p.requests.items())
 
 
-def objective_key(p: NormProblem, sol: Solution) -> tuple[float, float, float, float]:
+def objective_key(p: NormProblem, sol: Solution) -> tuple[float, float, float, float, float]:
     return (commit_gap(p, sol), _weighted(p, sol),
-            -fairness_value(p, equivalence_groups(p), sol.shortfall), _cost(p, sol))
+            -fairness_value(p, equivalence_groups(p), sol.shortfall),
+            outside_preferred(p, sol), _cost(p, sol))
 
 
 def _better(p: NormProblem, a: Solution, b: Solution) -> bool:
-    tolerances = (COMMIT_EPS_KWH, LEX_TOL_KWH, LEX_TOL_FAIR, LEX_TOL_VND)
+    tolerances = (COMMIT_EPS_KWH, LEX_TOL_KWH, LEX_TOL_FAIR, LEX_TOL_KWH, LEX_TOL_VND)
     for x, y, tol in zip(objective_key(p, a), objective_key(p, b), tolerances):
         tol += abs(y) * LEX_TOL_REL
         if x < y - tol:
@@ -728,6 +805,7 @@ def master_budgets(p: NormProblem, seed: Solution, deadline: float) -> tuple[dic
             need = max(0.0, r.remaining_kwh - frozen_energy[rid])
             if is_leq(hi, 0, EPS_KW) or is_zero(need):
                 continue
+            pref_penalty = 10 * max(p.price, default=1) + 1
             energy = []
             for t in r.active_slots:
                 if t < first or t >= p.T:
@@ -738,7 +816,10 @@ def master_budgets(p: NormProblem, seed: Solution, deadline: float) -> tuple[dic
                 by_port[pid, t].append(v)
                 by_slot[t].append(v)
                 energy.append(v)
-                objective.append(v * (dt * p.price[t]))
+                extra = pref_penalty if (
+                    r.preferred_window is not None and not (r.preferred_window[0] <= t < r.preferred_window[1])
+                ) else 0.0
+                objective.append(v * (dt * (p.price[t] + extra)))
             # Cam kết: phần còn phải cấp sau slot đóng băng; cứng thì chặn thiếu điện, hạ cấp thì phạt nặng.
             promise = min(need, max(0.0, r.commit_kwh - frozen_energy[rid]))
             gap = m.NumVar(0, need - promise if promise and not r.commit_soft else need, "")

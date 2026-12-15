@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from itertools import groupby
 
 from .normalizer import STEP, NormProblem, NormRequest, Solution, hour_slot
-from .schemas import RequestResult
+from .schemas import PortStatus, RequestResult
 from .settings import COMMIT_EPS_KWH, EPS_KW, HOURLY_BLOCK_SLOTS, HOURLY_HOLD_SLOTS, is_leq, is_zero, snap
 
 
@@ -54,8 +54,16 @@ def _label(p: NormProblem, pid: str | None) -> str:
 
 def _reason(p: NormProblem, r: NormRequest, use: _Usage, slots: list[int], pid: str | None) -> str:
     if r.port_lost and not pid:
+        lost_port = p.ports.get(r.locked_port_id) if r.locked_port_id else None
+        if lost_port is not None and lost_port.status == PortStatus.OCCUPIED:
+            return f"cổng khóa {_label(p, r.locked_port_id)} đang bị xe khác chiếm"
         return f"cổng khóa {_label(p, r.locked_port_id)} không hoạt động"
     if not r.candidate_ports:
+        if any(
+            p.ports[port_id].connector_type == r.connector_type and p.ports[port_id].status == PortStatus.OCCUPIED
+            for port_id in p.stations[r.station_id].port_ids
+        ):
+            return "các cổng tương thích tại trạm đang bị xe khác chiếm"
         return "không có cổng hoạt động tương thích tại trạm"
     if not slots:
         return "không còn slot 15 phút trọn vẹn trong giờ đỗ và giờ mở cửa của kỳ lập lịch"
@@ -94,7 +102,14 @@ def _delay_text(p: NormProblem, r: NormRequest, use: _Usage, slots: list[int], t
     if not earlier or ts[0] < p.first_mutable_slot or r.request_id in p.prior_on_slot:
         return ""
     start = p.t0_time + ts[0] * STEP
-    if all(use.occupied.get((pid, t), r.request_id) != r.request_id for t in earlier):
+    buf = p.turnover_buffer_slots
+    if all(
+        any(
+            use.occupied.get((pid, u), r.request_id) != r.request_id
+            for u in range(max(0, t - buf), t + 1)
+        )
+        for t in earlier
+    ):
         return f"; bắt đầu lúc {start:%H:%M} vì cổng {_label(p, pid)} đang cấp điện cho xe khác trước đó"
     local = p.stations[r.station_id].station_power_kw
     if all(is_leq(p.grid_limit_kw, use.grid.get(t, 0.0), EPS_KW)
@@ -157,10 +172,16 @@ def _result(p: NormProblem, sol: Solution, rid: str, use: _Usage) -> RequestResu
             ts = sorted(rows)
             text = f"Cổng {_label(p, pid)} cấp {_number(allocated)} kWh trong {_intervals(p, ts)}"
             if r.port_lost and pid in r.replacement_ports:
-                text += f", thay cổng {_label(p, r.locked_port_id)} không hoạt động"
+                lost_port = p.ports.get(r.locked_port_id) if r.locked_port_id else None
+                if lost_port is not None and lost_port.status == PortStatus.OCCUPIED:
+                    text += f", thay cổng {_label(p, r.locked_port_id)} đang bị xe khác chiếm"
+                else:
+                    text += f", thay cổng {_label(p, r.locked_port_id)} không hoạt động"
             if src and src.previous_port_id and src.previous_port_id != pid:
                 old = p.ports.get(src.previous_port_id)
-                if old and old.status == "MAINTENANCE":
+                if old and old.status == PortStatus.OCCUPIED:
+                    text += f", thay cổng {old.label} đang bị xe khác chiếm"
+                elif old and old.status == "MAINTENANCE":
                     text += f", thay cổng {old.label} đang bảo trì"
             text += _delay_text(p, r, use, slots, ts, pid)
             cheapest = min((p.price[t] for t in slots), default=None)
