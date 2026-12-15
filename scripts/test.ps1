@@ -39,6 +39,12 @@ if ($Target -ne 'backend') { $services += 'ai-tests' }
 $build = $services
 if ($Target -ne 'ai') { $build += 'ai-engine' }
 
+if ($Target -ne 'ai') {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'fetch_large_files.ps1') 'data/'
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    Set-Location $root
+}
+
 $compose = @('compose', '-p', $project, '-f', 'docker-compose.test.yml')
 $status = 0
 try {

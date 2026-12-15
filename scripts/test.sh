@@ -42,6 +42,10 @@ services=""
 build=$services
 [ "$target" != ai ] && build="$build ai-engine"
 
+if [ "$target" != ai ]; then
+  sh scripts/fetch_large_files.sh data/ || exit 1
+fi
+
 # shellcheck disable=SC2086
 compose build $build || exit 1
 
