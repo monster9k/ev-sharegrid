@@ -5,6 +5,8 @@ import random
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+from ai_engine import settings
+
 VN = timezone(timedelta(hours=7))
 SNAP = datetime(2026, 12, 14, 16, 0, tzinfo=VN)
 TOU = [
@@ -90,12 +92,13 @@ def objective(case: dict, energy: list[float], cost: float) -> tuple[float, floa
 
 
 def _score(case: dict, assign) -> tuple[float, float, float] | None:
-    port_use: set = set()
+    buf = settings.TURNOVER_BUFFER_SLOTS
+    port_use: dict[tuple[str, int], int] = {}
     st_load: dict = defaultdict(float)
     grid = [0.0] * H
     caps = {s["station_id"]: s["station_power_kw"] for s in case["stations"]}
     energy, cost = [], 0.0
-    for o in assign:
+    for idx, o in enumerate(assign):
         if o is None:
             energy.append(0.0)
             continue
@@ -103,13 +106,22 @@ def _score(case: dict, assign) -> tuple[float, float, float] | None:
         for t in range(s, s + k):
             if (pid, t) in port_use:
                 return None
-            port_use.add((pid, t))
+            port_use[pid, t] = idx
             st_load[sid, t] += pw
             grid[t] += pw
             if st_load[sid, t] > caps[sid] + 1e-9 or grid[t] > case["grid_limit_kw"] + 1e-9:
                 return None
             cost += pw * 0.25 * PRICE[t]
         energy.append(pw * 0.25 * k)
+    if buf > 0:
+        by_port: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for (pid, t), idx in port_use.items():
+            by_port[pid].append((t, idx))
+        for entries in by_port.values():
+            entries.sort()
+            for (t1, i1), (t2, i2) in zip(entries, entries[1:]):
+                if i1 != i2 and t2 - t1 <= buf:
+                    return None
     return objective(case, energy, cost)
 
 

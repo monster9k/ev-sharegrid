@@ -37,12 +37,19 @@ def _fill(bounds: list[tuple[float, float]], budget: float) -> list[float]:
     return [min(hi, max(lo, level)) for lo, hi in bounds]
 
 
+def _port_hold_end(r: NormRequest, block_end: int, buf: int) -> int:
+    if r.locked_window is not None:
+        return max(r.locked_window[1], block_end) + buf
+    return max(r.departure_slot, block_end + buf)
+
+
 def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = frozenset()) -> Solution:
     """Giữ cổng đến hết khoảng đỗ, phân bổ điện theo chính sách đã chọn.
 
     reserve: xe có cam kết được giữ chỗ một cổng suốt cửa sổ trước khi xếp (chỉ LLF).
     """
     end = perf_counter() + p.time_budget_ms / 1000
+    buf = p.turnover_buffer_slots
     sol = Solution({}, {}, SolverStatus.FEASIBLE, algorithm)
     last_on = dict(p.prior_on_slot)
     for (rid, _, t), kw in p.previous_schedule.items():
@@ -77,23 +84,31 @@ def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = fr
             groups[group] = r.candidate_ports
             counts[group] += 1
             if r.locked_port_id:
-                locks[r.locked_port_id].append((begin, r.departure_slot, r.request_id))
+                stop = r.locked_window[1] if r.locked_window is not None else r.departure_slot
+                locks[r.locked_port_id].append((begin, stop, r.request_id))
 
-        if algorithm == Algorithm.LLF and reserve:
+        reserved_ids = set(reserve)
+        if algorithm == Algorithm.LLF:
+            for r in available:
+                if r.window_locked and not r.locked_port_id:
+                    reserved_ids.add(r.request_id)
+        if algorithm == Algorithm.LLF and reserved_ids:
             # Giữ chỗ cổng cho xe có cam kết kWh (EV-N06) như một khóa: xe đến sau không bị xe khác
             # chiếm cổng tới giờ rời. Xếp theo giờ bắt đầu, mỗi xe một cổng còn trống suốt cửa sổ.
             taken_until: dict[str, list[tuple[int, int]]] = {
                 port: [(begin, stop) for begin, stop, _ in intervals] for port, intervals in locks.items()}
-            promised = sorted((r for r in available if r.request_id in reserve and not r.locked_port_id),
+            promised = sorted((r for r in available if r.request_id in reserved_ids and not r.locked_port_id),
                               key=lambda r: (max(p.first_mutable_slot, r.active_slots.start),
-                                             r.departure_slot, r.request_id))
+                                             r.locked_window[1] if r.locked_window is not None else r.departure_slot,
+                                             r.request_id))
             for r in promised:
                 check()
                 begin = max(p.first_mutable_slot, r.active_slots.start)
+                r_stop = r.locked_window[1] if r.locked_window is not None else r.departure_slot
                 for port in sorted(r.candidate_ports, key=lambda j: (len(taken_until.get(j, ())), j)):
-                    if all(stop <= begin or start >= r.departure_slot for start, stop in taken_until.get(port, ())):
-                        taken_until.setdefault(port, []).append((begin, r.departure_slot))
-                        locks[port].append((begin, r.departure_slot, r.request_id))
+                    if all(stop + buf <= begin or start >= r_stop + buf for start, stop in taken_until.get(port, ())):
+                        taken_until.setdefault(port, []).append((begin, r_stop))
+                        locks[port].append((begin, r_stop, r.request_id))
                         break
 
         # Chặn cả các khóa tương lai trước khi chọn cổng cho xe mới.
@@ -104,7 +119,7 @@ def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = fr
             last = -1
             for begin, stop, rid in sorted(intervals):
                 check()
-                if begin < last:
+                if last >= 0 and begin < last + buf:
                     blocked.add(rid)
                     # Hai khóa vật lý xung đột: giữ vùng tranh chấp cho xe đã khóa.
                 else:
@@ -120,6 +135,9 @@ def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = fr
                 demand[port] += counts[group]
         ranked = {g: sorted(ids, key=lambda port: (demand[port], port)) for g, ids in groups.items()}
         busy_until: dict[str, int] = {}
+        for (_, pid, t), kw in p.previous_schedule.items():
+            if t < p.first_mutable_slot and not is_leq(kw, 0, EPS_KW):
+                busy_until[pid] = max(busy_until.get(pid, 0), t + 1 + buf)
         if algorithm == Algorithm.LLF:
             arrivals = {r.request_id: r.arrival_time for r in available}
             departures = {r.request_id: r.departure_time for r in available}
@@ -135,7 +153,7 @@ def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = fr
             """Ghi một lần cấp điện và khóa cổng đến lúc xe rời đi."""
             rid = r.request_id
             sol.assign[rid] = port
-            busy_until[port] = r.departure_slot
+            busy_until[port] = max(busy_until.get(port, 0), _port_hold_end(r, t + 1, buf))
             sol.power[rid, port, t] = kw
             last_on[rid] = t
             remaining[rid] = max(0.0, remaining[rid] - kw * p.dt)
@@ -155,7 +173,8 @@ def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = fr
                 # → slack → deadline → giờ đến → mã. Trừ t*dt giống nhau cho mọi xe nên thứ tự
                 # slack được bảo toàn.
                 active.sort(key=lambda r: (r.request_id not in last_on,
-                            r.commit_kwh - (r.remaining_kwh - remaining[r.request_id]) <= EPS_KWH,
+                            not (r.commit_kwh - (r.remaining_kwh - remaining[r.request_id]) > EPS_KWH
+                                 or r.window_locked),
                             -priorities[r.request_id],
                             deadlines[r.request_id] - remaining[r.request_id] / r.feasible_max_kw,
                             departures[r.request_id], arrivals[r.request_id], r.request_id))
@@ -212,8 +231,9 @@ def _allocate(p: NormProblem, algorithm: Algorithm, reserve: frozenset[str] = fr
                         if busy_until.get(port, 0) > t:
                             continue
                         if port in locks:
-                            j = bisect_left(lock_starts[port], r.departure_slot) - 1
-                            if j >= 0 and lock_ends[port][j] > t:
+                            hold = r.locked_window[1] if r.locked_window is not None else r.departure_slot
+                            j = bisect_left(lock_starts[port], hold + buf) - 1
+                            if j >= 0 and lock_ends[port][j] + buf > t:
                                 continue
                     spec = p.ports[port]
                     hi = min(cap, spec.max_power_kw)
@@ -283,7 +303,7 @@ def llf_order(p: NormProblem, r: NormRequest) -> tuple:
     """Thứ tự chung của LLF: xe có cam kết → priority giảm dần → slack → deadline → giờ đến → request_id."""
     hours = (r.departure_time - p.t0_time).total_seconds() / 3600
     slack = hours - r.remaining_kwh / r.feasible_max_kw if r.feasible_max_kw > 0 else inf
-    return (not r.commit_kwh, -r.priority_weight, slack, r.departure_time, r.arrival_time,
+    return (not (r.commit_kwh or r.window_locked), -r.priority_weight, slack, r.departure_time, r.arrival_time,
             natural_id(r.request_id))
 
 
@@ -296,6 +316,7 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
     Xe đang sạc và xe bị khóa cổng xung đột giữ nguyên. Trả số lần dời khối.
     """
     dt, first, price = p.dt, p.first_mutable_slot, p.price
+    buf = p.turnover_buffer_slots
     started = dict(p.prior_on_slot)
     for (rid, _, t), kw in p.previous_schedule.items():
         if t < first and not is_leq(kw, 0, EPS_KW):
@@ -312,6 +333,9 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
     available: list[tuple[NormRequest, int]] = []
     counts: Counter[str] = Counter()
     occupied: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    for (rid, pid, t), kw in p.previous_schedule.items():
+        if t < first and not is_leq(kw, 0, EPS_KW) and rid not in blocks:
+            occupied[pid].append((t, t + 1 + buf, rid))
     for r in p.requests.values():
         if not r.active_slots or not r.candidate_ports or r.port_lost:
             continue
@@ -324,9 +348,11 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
         rid = r.request_id
         if r.locked_port_id:
             # Khóa giữ cổng cho xe từ đầu cửa sổ đến giờ rời, kể cả khi chưa cấp điện.
-            occupied[r.locked_port_id].append((begin, r.departure_slot, rid))
+            end_slot = max(blocks[rid])[0] + 1 if rid in blocks else begin
+            occupied[r.locked_port_id].append((begin, _port_hold_end(r, end_slot, buf), rid))
         elif rid in blocks:
-            occupied[sol.assign[rid]].append((min(blocks[rid])[0], r.departure_slot, rid))
+            ts = sorted(t for t, _ in blocks[rid])
+            occupied[sol.assign[rid]].append((ts[0], _port_hold_end(r, ts[-1] + 1, buf), rid))
     for intervals in occupied.values():
         intervals.sort()
     ranked: dict[int, tuple[str, ...]] = {}
@@ -357,7 +383,23 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
                 return False
         return True
 
-    def simulate(r: NormRequest, port: str, s: int) -> tuple[float, float, list[tuple[int, float]]]:
+    def next_owner_start(port: str, a: int, rid: str) -> int:
+        for start, stop, owner in occupied[port]:
+            if owner == rid:
+                continue
+            if stop > a and start <= a:
+                return a
+            if start > a:
+                return start
+        return p.T
+
+    def outside_pref(r: NormRequest, profile: list[tuple[int, float]]) -> float:
+        if r.preferred_window is None:
+            return 0.0
+        ws, we = r.preferred_window
+        return fsum(kw * dt for t, kw in profile if not (ws <= t < we))
+
+    def simulate(r: NormRequest, port: str, s: int, limit: int) -> tuple[float, float, list[tuple[int, float]]]:
         """Cấp tối đa từng slot từ s đến khi đủ điện, hết cửa sổ, hoặc thiếu công suất."""
         spec = p.ports[port]
         on_off = spec.control_type == ControlType.ON_OFF_SWITCH
@@ -365,7 +407,7 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
         local = station_left[r.station_id]
         left, cost, profile = r.remaining_kwh, 0.0, []
         t = s
-        stop = min(r.departure_slot, p.T)
+        stop = min(r.departure_slot, p.T, limit)
         while t < stop and t in r.active_slots and not is_leq(left, 0):
             cap = min(local[t], grid_left[t], left / dt, r.vehicle_max_kw, spec.max_power_kw)
             if is_leq(cap, 0, EPS_KW) or not is_leq(lo, cap, EPS_KW):
@@ -383,7 +425,7 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
             grid_left[t] -= sign * kw
             local[t] -= sign * kw
         if not r.locked_port_id and profile:
-            interval = (profile[0][0], r.departure_slot, r.request_id)
+            interval = (profile[0][0], _port_hold_end(r, profile[-1][0] + 1, buf), r.request_id)
             if sign > 0:
                 insort(occupied[port], interval)
             else:
@@ -401,6 +443,7 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
             if old:
                 apply(r, old_port, old, -1)
             best_left = r.remaining_kwh - fsum(kw * dt for _, kw in old)
+            best_out = outside_pref(r, old)
             best_cost = fsum(kw * dt * price[t] for t, kw in old)
             best: tuple[str, list[tuple[int, float]]] | None = None
             group = id(r.candidate_ports)
@@ -413,6 +456,8 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
                     continue
                 # Ứng viên: đầu đoạn, giờ bắt đầu muộn nhất, mốc đổi giá và mốc đổi giá trừ độ dài khối.
                 picks = {a, max(a, b - need)}
+                if r.preferred_window is not None and a <= r.preferred_window[0] < b:
+                    picks.add(r.preferred_window[0])
                 for c in breaks[bisect_left(breaks, a + 1):bisect_left(breaks, b + need)]:
                     picks.update(x for x in (c, c - need) if a <= x < b)
                 if old and a <= old[0][0] < b:
@@ -433,14 +478,29 @@ def _shift_to_cheaper(p: NormProblem, sol: Solution, end: float) -> int:
                     if min(local[s], grid_left[s]) + EPS_KW < floors[group]:
                         continue  # Slot đầu không đủ công suất sàn cho cổng nào trong nhóm.
                     for port in options:
-                        if not r.locked_port_id and not port_free(port, s, r.departure_slot, rid):
-                            continue
-                        left, cost, profile = simulate(r, port, s)
+                        if not r.locked_port_id:
+                            nxt = next_owner_start(port, s, rid)
+                            if nxt <= s:
+                                continue
+                            limit = nxt - buf if nxt < p.T else p.T
+                            if limit <= s or not port_free(port, s, _port_hold_end(r, s + 1, buf), rid):
+                                continue
+                        else:
+                            limit = p.T
+                        left, cost, profile = simulate(r, port, s, limit)
                         if not profile:
                             continue
-                        if (left < best_left - EPS_KWH
-                                or (is_leq(left, best_left) and cost < best_cost - COST_EPS_VND)):
-                            best_left, best_cost, best = left, cost, (port, profile)
+                        if not r.locked_port_id and not port_free(
+                            port, profile[0][0], _port_hold_end(r, profile[-1][0] + 1, buf), rid
+                        ):
+                            continue
+                        out = outside_pref(r, profile)
+                        if (
+                            left < best_left - EPS_KWH
+                            or (is_leq(left, best_left) and out < best_out - EPS_KWH)
+                            or (is_leq(left, best_left) and is_leq(out, best_out) and cost < best_cost - COST_EPS_VND)
+                        ):
+                            best_left, best_out, best_cost, best = left, out, cost, (port, profile)
                         break
             if best is None:
                 if old:
@@ -496,15 +556,22 @@ def round_blocks(p: NormProblem, sol: Solution) -> int:
         extra = -length % HOURLY_BLOCK_SLOTS
         if extra <= HOURLY_HOLD_SLOTS:
             continue
+        buf = p.turnover_buffer_slots
         for add in (extra - HOURLY_HOLD_SLOTS, extra):
             new = list(range(start + length, start + length + add))
             hold = start + length + add if add < extra else None
+            end_tail = (hold if hold is not None else new[-1]) if new else start + length - 1
             if not all(t < p.T and t < r.departure_slot and t in r.active_slots and (pid, t) not in owner
                        and is_leq(grid[t] + floor, p.grid_cap(t), EPS_KW)
                        and is_leq(station[r.station_id, t] + floor, p.stations[r.station_id].station_power_kw, EPS_KW)
                        for t in new):
                 continue
             if hold is not None and hold < p.T and (hold >= r.departure_slot or (pid, hold) in owner):
+                continue
+            if buf > 0 and any(
+                (pid, u) in owner and owner[pid, u] != rid
+                for u in range(end_tail + 1, min(p.T, end_tail + 1 + buf))
+            ):
                 continue
             need = add * floor
             spare = sum(sol.power[rid, pid, t] - floor for t in slots)

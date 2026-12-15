@@ -20,10 +20,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from backend import tariff_book, walkin
+from backend import idle_policy, tariff_book, walkin
 from backend.db import dict_cursor, transaction
 from backend.jobs import enqueue_optimization
 from backend.clock import SLOT, VN_TZ
+from backend.money import dec as money_dec, money
 
 
 logger = logging.getLogger(__name__)
@@ -230,18 +231,27 @@ def _session_energy(cursor: Any, request: Mapping[str, Any], session: Mapping[st
 
 def _lock_request(cursor: Any, request_id: int, user_id: int | None) -> dict[str, Any]:
     query = """
-        SELECT request_id, user_id, cluster_id, station_id, status, arrival_time, departure_time,
-               soc_now, soc_target, battery_kwh_snapshot, eta, energy_needed_kwh, walkin_status
-        FROM charging_request WHERE request_id = %s
+        SELECT cr.request_id, cr.user_id, cr.cluster_id, cr.station_id, cr.status,
+               cr.arrival_time, cr.departure_time, cr.soc_now, cr.soc_target,
+               cr.battery_kwh_snapshot, cr.eta, cr.energy_needed_kwh, cr.walkin_status,
+               cr.charge_window_start, cr.charge_window_end,
+               COALESCE(st.service_fee_vnd, 0) AS station_service_fee_vnd
+        FROM charging_request cr
+        LEFT JOIN charging_station st ON st.station_id = cr.station_id
+        WHERE cr.request_id = %s
     """
     params: tuple[Any, ...] = (request_id,)
     if user_id is not None:
-        query += " AND user_id = %s"
+        query += " AND cr.user_id = %s"
         params += (user_id,)
-    request = _one(cursor, query + " FOR UPDATE", params)
+    request = _one(cursor, query + " FOR UPDATE OF cr", params)
     if request is None:
         raise RequestNotFound(request_id)
     return request
+
+
+def _vnd_text(value: Any) -> str:
+    return f"{int(idle_policy.round_vnd(value)):,}".replace(",", ".")
 
 
 def _check_allowed(request: Mapping[str, Any], event: str) -> None:
@@ -260,7 +270,9 @@ def _close_session(cursor: Any, request: Mapping[str, Any], event: str, at: date
     session = _one(
         cursor,
         """
-        SELECT session_id, port_id, start_time, soc_start, energy_kwh FROM charging_session
+        SELECT session_id, port_id, start_time, soc_start, energy_kwh,
+               cost_service_vnd, idle_minutes, idle_fee_vnd
+        FROM charging_session
         WHERE request_id = %s AND status = 'IN_PROGRESS' AND end_time IS NULL
         ORDER BY start_time DESC LIMIT 1 FOR UPDATE
         """,
@@ -272,15 +284,29 @@ def _close_session(cursor: Any, request: Mapping[str, Any], event: str, at: date
     energy, cost = _session_energy(cursor, request, session, end)
     soc_end = _soc_after(request, session["soc_start"], energy)
     stop_reason = STOP_REASONS[event]
+    existing_svc = money(session.get("cost_service_vnd") or 0)
+    service_fee = existing_svc if existing_svc > 0 else money(request.get("station_service_fee_vnd") or 0)
+    idle_minutes = int(session.get("idle_minutes") or 0)
+    idle_fee = money(session.get("idle_fee_vnd") or 0)
+    window_end = request.get("charge_window_end")
+    if window_end is not None and end > window_end:
+        over_exact = Decimal(str((end - window_end).total_seconds())) / Decimal(60)
+        over_int = max(0, int(over_exact))
+        _blocks, computed_fee = idle_policy.compute_idle_fee(cost + service_fee, over_exact)
+        if over_int > idle_minutes:
+            idle_minutes = over_int
+        if computed_fee > idle_fee:
+            idle_fee = money(computed_fee)
+    total_vnd = money(cost + service_fee + idle_fee)
     cursor.execute(
         """
         UPDATE charging_session
         SET end_time = %s, energy_kwh = %s, soc_end = %s, cost_energy_vnd = %s,
-            total_vnd = %s + COALESCE(cost_service_vnd, 0), stop_reason = %s,
-            status = 'COMPLETED', is_simulated = TRUE
+            cost_service_vnd = %s, idle_minutes = %s, idle_fee_vnd = %s,
+            total_vnd = %s, stop_reason = %s, status = 'COMPLETED', is_simulated = TRUE
         WHERE session_id = %s
         """,
-        (end, energy, soc_end, cost, cost, stop_reason, session["session_id"]),
+        (end, energy, soc_end, cost, service_fee, idle_minutes, idle_fee, total_vnd, stop_reason, session["session_id"]),
     )
     return {
         "session_id": int(session["session_id"]),
@@ -290,6 +316,10 @@ def _close_session(cursor: Any, request: Mapping[str, Any], event: str, at: date
         "energy_kwh": energy,
         "soc_end": soc_end,
         "cost_energy_vnd": cost,
+        "cost_service_vnd": service_fee,
+        "idle_minutes": idle_minutes,
+        "idle_fee_vnd": idle_fee,
+        "total_vnd": total_vnd,
         "stop_reason": stop_reason,
         "is_simulated": True,
     }
@@ -478,9 +508,13 @@ def progress(cursor: Any, request_id: int, *, user_id: int, at: datetime | None 
     request = _one(
         cursor,
         """
-        SELECT request_id, user_id, cluster_id, status, arrival_time, departure_time, soc_now,
-               soc_target, battery_kwh_snapshot, eta, energy_needed_kwh
-        FROM charging_request WHERE request_id = %s AND user_id = %s
+        SELECT cr.request_id, cr.user_id, cr.cluster_id, cr.status, cr.arrival_time, cr.departure_time,
+               cr.soc_now, cr.soc_target, cr.battery_kwh_snapshot, cr.eta, cr.energy_needed_kwh,
+               cr.charge_window_start, cr.charge_window_end,
+               COALESCE(st.service_fee_vnd, 0) AS station_service_fee_vnd
+        FROM charging_request cr
+        LEFT JOIN charging_station st ON st.station_id = cr.station_id
+        WHERE cr.request_id = %s AND cr.user_id = %s
         """,
         (request_id, user_id),
     )
@@ -492,7 +526,8 @@ def progress(cursor: Any, request_id: int, *, user_id: int, at: datetime | None 
         cursor,
         """
         SELECT cs.session_id, cs.port_id, p.port_code, cs.start_time, cs.end_time, cs.soc_start,
-               cs.soc_end, cs.energy_kwh, cs.stop_reason, cs.status
+               cs.soc_end, cs.energy_kwh, cs.cost_energy_vnd, cs.cost_service_vnd,
+               cs.idle_minutes, cs.idle_fee_vnd, cs.total_vnd, cs.stop_reason, cs.status
         FROM charging_session cs LEFT JOIN port p ON p.port_id = cs.port_id
         WHERE cs.request_id = %s ORDER BY cs.start_time DESC, cs.session_id DESC LIMIT 1
         """,
@@ -506,8 +541,9 @@ def progress(cursor: Any, request_id: int, *, user_id: int, at: datetime | None 
     )["kwh"]
     delivered = Decimal(closed)
     is_open = session is not None and session["end_time"] is None and status == "CHARGING"
+    live_cost = Decimal(0)
     if is_open:
-        live, _cost = _session_energy(cursor, request, session, at)
+        live, live_cost = _session_energy(cursor, request, session, at)
         delivered += live
     soc_start = session["soc_start"] if session is not None else request["soc_now"]
     if session is not None and not is_open and session["soc_end"] is not None:
@@ -528,6 +564,42 @@ def progress(cursor: Any, request_id: int, *, user_id: int, at: datetime | None 
             "WHERE request_id = %s AND is_active AND slot_start + INTERVAL '15 minutes' > %s",
             (request_id, at),
         )["finish"]
+    window_end = request.get("charge_window_end") or finish
+    grace_min = idle_policy.idle_grace_minutes()
+    grace_end = window_end + timedelta(minutes=grace_min) if window_end is not None else None
+    cost_energy = (
+        max(live_cost, money(session.get("cost_energy_vnd") or 0))
+        if is_open and session is not None
+        else money(session.get("cost_energy_vnd") or 0) if session is not None else Decimal(0)
+    )
+    existing_svc = money(session.get("cost_service_vnd") or 0) if session is not None else Decimal(0)
+    cost_service = existing_svc if existing_svc > 0 else (money(request.get("station_service_fee_vnd") or 0) if session is not None else Decimal(0))
+    charge_fee = money(cost_energy + cost_service)
+    idle_minutes = int(session.get("idle_minutes") or 0) if session is not None else 0
+    idle_fee = money(session.get("idle_fee_vnd") or 0) if session is not None else Decimal(0)
+    idle_blocks = 0
+    grace_remaining_seconds = 0
+    is_overstaying = False
+    if is_open and window_end is not None and at > window_end:
+        is_overstaying = True
+        over_exact = Decimal(str((at - window_end).total_seconds())) / Decimal(60)
+        over_int = max(0, int(over_exact))
+        live_blocks, live_fee = idle_policy.compute_idle_fee(charge_fee, over_exact)
+        if over_int > idle_minutes:
+            idle_minutes = over_int
+        if live_fee > idle_fee:
+            idle_fee = money(live_fee)
+        idle_blocks = max(live_blocks, 0)
+        if grace_end is not None and at < grace_end:
+            grace_remaining_seconds = max(0, int((grace_end - at).total_seconds()))
+    if idle_minutes > grace_min and idle_blocks == 0:
+        idle_blocks, _ = idle_policy.compute_idle_fee(charge_fee, Decimal(idle_minutes))
+    if is_open and idle_minutes > 0:
+        is_overstaying = True
+        if idle_minutes <= grace_min and grace_remaining_seconds == 0:
+            grace_remaining_seconds = max(0, (grace_min - idle_minutes) * 60)
+    policy = idle_policy.policy_summary(charge_fee)
+    total_vnd = money(charge_fee + idle_fee)
     needed = Decimal(request["energy_needed_kwh"])
     return {
         "request_id": int(request_id),
@@ -541,6 +613,19 @@ def progress(cursor: Any, request_id: int, *, user_id: int, at: datetime | None 
         "stop_reason": session["stop_reason"] if session is not None else None,
         "arrival_time": iso(request["arrival_time"]),
         "departure_time": iso(request["departure_time"]),
+        "charge_window_start": iso(request.get("charge_window_start")),
+        "charge_window_end": iso(window_end),
+        "grace_end_time": iso(grace_end),
+        "grace_remaining_seconds": grace_remaining_seconds,
+        "idle_minutes": idle_minutes,
+        "idle_blocks": idle_blocks,
+        "idle_fee_vnd": float(idle_fee),
+        "fee_per_block_vnd": policy["fee_per_block_vnd"],
+        "cost_energy_vnd": float(cost_energy),
+        "cost_service_vnd": float(cost_service),
+        "total_vnd": float(total_vnd),
+        "is_overstaying": is_overstaying,
+        "is_charging_idle_fee": idle_blocks > 0 or idle_fee > 0,
         "energy_needed_kwh": float(needed),
         "energy_delivered_kwh": float(delivered.quantize(KWH)),
         "remaining_kwh": float(max(Decimal(0), needed - delivered).quantize(KWH)),
@@ -586,6 +671,8 @@ class SweepReport:
     energy_updated: int = 0
     job_ids: dict[int, int] = field(default_factory=dict)
     walkin_held: list[int] = field(default_factory=list)
+    idle_updated: list[int] = field(default_factory=list)
+    port_occupied: list[int] = field(default_factory=list)
 
 
 def grace_period(minutes: int | None = None) -> timedelta:
@@ -595,12 +682,227 @@ def grace_period(minutes: int | None = None) -> timedelta:
 
 
 _OPEN_SESSIONS = """
-    SELECT cs.session_id, cs.start_time, cs.soc_start, cs.energy_kwh,
-           cr.request_id, cr.cluster_id, cr.energy_needed_kwh
+    SELECT cs.session_id, cs.port_id, cs.start_time, cs.soc_start, cs.energy_kwh,
+           cs.cost_energy_vnd, cs.cost_service_vnd, cs.idle_minutes, cs.idle_fee_vnd,
+           cr.request_id, cr.user_id, cr.cluster_id, cr.station_id, cr.energy_needed_kwh,
+           cr.arrival_time, cr.departure_time, cr.charge_window_start, cr.charge_window_end,
+           COALESCE(st.service_fee_vnd, 0) AS station_service_fee_vnd,
+           p.port_code
     FROM charging_session cs
     JOIN charging_request cr ON cr.request_id = cs.request_id
+    LEFT JOIN charging_station st ON st.station_id = cr.station_id
+    LEFT JOIN port p ON p.port_id = cs.port_id
     WHERE cs.status = 'IN_PROGRESS' AND cs.end_time IS NULL
 """
+
+
+def _apply_overstay(
+    cursor: Any,
+    row: Mapping[str, Any],
+    at: datetime,
+    window_end: datetime,
+) -> dict[str, Any]:
+    energy, live_cost = _session_energy(cursor, row, row, at)
+    cost_energy = max(live_cost, money(row.get("cost_energy_vnd") or 0))
+    existing_svc = money(row.get("cost_service_vnd") or 0)
+    cost_service = existing_svc if existing_svc > 0 else money(row.get("station_service_fee_vnd") or 0)
+    charge_fee = money(cost_energy + cost_service)
+    over_exact = max(Decimal(0), Decimal(str((at - window_end).total_seconds())) / Decimal(60))
+    over_min = int(over_exact)
+    blocks, idle_fee = idle_policy.compute_idle_fee(charge_fee, over_exact)
+    idle_fee = money(idle_fee)
+    total_vnd = money(charge_fee + idle_fee)
+    cursor.execute(
+        """
+        UPDATE charging_session
+        SET energy_kwh = %s, cost_energy_vnd = %s, cost_service_vnd = %s,
+            idle_minutes = %s, idle_fee_vnd = %s, total_vnd = %s, is_simulated = TRUE
+        WHERE session_id = %s
+        """,
+        (energy, cost_energy, cost_service, over_min, idle_fee, total_vnd, row["session_id"]),
+    )
+    prev_row = _one(
+        cursor,
+        """
+        SELECT COALESCE(MAX((payload_json->>'idle_blocks')::int), 0) AS prev_blocks
+        FROM notification
+        WHERE request_id = %s AND type = 'IDLE_FEE'
+        """,
+        (row["request_id"],),
+    )
+    prev_blocks = int(prev_row["prev_blocks"] or 0) if prev_row else 0
+    per_block = idle_policy.round_vnd(idle_policy.idle_fee_rate() * charge_fee)
+    port_label = row.get("port_code") or f"#{row['port_id']}"
+    if blocks > prev_blocks:
+        payload = {
+            "kind": "IDLE_FEE",
+            "port_id": int(row["port_id"]) if row.get("port_id") is not None else None,
+            "port_code": port_label,
+            "idle_minutes": over_min,
+            "idle_blocks": blocks,
+            "fee_per_block_vnd": float(per_block),
+            "idle_fee_vnd": float(idle_fee),
+        }
+        body = (
+            f"Bạn đang chiếm cổng {port_label}, phí {_vnd_text(per_block)} đ mỗi 15 phút "
+            f"(đã quá {over_min} phút, phí hiện tại {_vnd_text(idle_fee)} đ)."
+        )
+        cursor.execute(
+            """
+            INSERT INTO notification (user_id, request_id, type, title, body, payload_json)
+            VALUES (%s, %s, 'IDLE_FEE', 'Cảnh báo phí chiếm cổng', %s, %s::jsonb)
+            """,
+            (row["user_id"], row["request_id"], body, json.dumps(payload, ensure_ascii=False)),
+        )
+
+    port_occupied_job: int | None = None
+    if blocks >= 1 and row.get("port_id") is not None:
+        upcoming = _all(
+            cursor,
+            """
+            SELECT DISTINCT cr.request_id
+            FROM schedule sc
+            JOIN charging_request cr ON cr.request_id = sc.request_id
+            WHERE sc.port_id = %s
+              AND sc.is_active = TRUE
+              AND cr.request_id <> %s
+              AND cr.status IN ('PENDING', 'SCHEDULED', 'CONFIRMED')
+              AND sc.slot_start >= %s
+              AND sc.slot_start <= %s + INTERVAL '60 minutes'
+            ORDER BY cr.request_id
+            """,
+            (row["port_id"], row["request_id"], window_end, at),
+        )
+        if upcoming:
+            affected_ids = [int(item["request_id"]) for item in upcoming]
+            dedupe_key = f"PORT_OCCUPIED:{row['session_id']}:{row['port_id']}"
+            event = _one(
+                cursor,
+                """
+                INSERT INTO outbox_event (
+                    cluster_id, aggregate_type, aggregate_id, event_type, payload_json, dedupe_key
+                ) VALUES (%s, 'PORT', %s, 'PORT_OCCUPIED', %s::jsonb, %s)
+                ON CONFLICT (dedupe_key) DO NOTHING
+                RETURNING event_id
+                """,
+                (
+                    int(row["cluster_id"]),
+                    int(row["port_id"]),
+                    json.dumps({
+                        "port_id": int(row["port_id"]),
+                        "port_code": port_label,
+                        "occupying_request_id": int(row["request_id"]),
+                        "affected_request_ids": affected_ids,
+                    }),
+                    dedupe_key,
+                ),
+            )
+            if event is not None:
+                port_occupied_job = enqueue_optimization(
+                    cursor,
+                    int(row["cluster_id"]),
+                    "PORT_OCCUPIED",
+                    event_id=int(event["event_id"]),
+                )
+    return {
+        "session_id": int(row["session_id"]),
+        "port_id": int(row["port_id"]) if row.get("port_id") is not None else None,
+        "port_code": port_label,
+        "energy_kwh": energy,
+        "cost_energy_vnd": cost_energy,
+        "cost_service_vnd": cost_service,
+        "idle_minutes": over_min,
+        "idle_blocks": blocks,
+        "fee_per_block_vnd": per_block,
+        "idle_fee_vnd": idle_fee,
+        "total_vnd": total_vnd,
+        "port_occupied_job_id": port_occupied_job,
+    }
+
+
+def update_idle_fees(cursor: Any, now: datetime) -> tuple[list[int], list[int], dict[int, int]]:
+    rows = _all(
+        cursor,
+        _OPEN_SESSIONS + " AND cr.charge_window_end IS NOT NULL AND cr.charge_window_end < %s FOR UPDATE OF cs SKIP LOCKED",
+        (now,),
+    )
+    updated: list[int] = []
+    occupied_ports: list[int] = []
+    jobs: dict[int, int] = {}
+    for row in rows:
+        info = _apply_overstay(cursor, row, now, row["charge_window_end"])
+        updated.append(int(row["request_id"]))
+        if info["port_occupied_job_id"] is not None:
+            occupied_ports.append(int(row["port_id"]))
+            jobs[int(row["cluster_id"])] = int(info["port_occupied_job_id"])
+    return updated, occupied_ports, jobs
+
+
+def simulate_overstay(
+    cursor: Any,
+    request_id: int,
+    *,
+    user_id: int,
+    overstay_minutes: int,
+    close_session: bool = False,
+) -> dict[str, Any]:
+    request = _lock_request(cursor, request_id, user_id)
+    if str(request["status"]) != "CHARGING":
+        raise InvalidTransition(
+            "INVALID_TRANSITION",
+            f"Chỉ có thể mô phỏng rời trễ khi phiên đang sạc (trạng thái hiện tại: {request['status']}).",
+            {"request_id": request_id, "status": str(request["status"]), "allowed_from": ["CHARGING"]},
+        )
+    row = _one(cursor, _OPEN_SESSIONS + " AND cs.request_id = %s FOR UPDATE OF cs", (request_id,))
+    if row is None:
+        raise InvalidTransition(
+            "NO_ACTIVE_SESSION",
+            "Không tìm thấy phiên sạc đang mở cho yêu cầu này.",
+            {"request_id": request_id},
+        )
+    window_end = row.get("charge_window_end")
+    if window_end is None:
+        sched = _one(
+            cursor,
+            "SELECT MIN(slot_start) AS win_start, MAX(slot_start) + INTERVAL '15 minutes' AS win_end "
+            "FROM schedule WHERE request_id = %s AND is_active = TRUE",
+            (request_id,),
+        )
+        if sched is not None and sched.get("win_end") is not None:
+            window_end = sched["win_end"]
+            win_start = sched["win_start"]
+            if win_start >= request["arrival_time"] and window_end <= request["departure_time"]:
+                cursor.execute(
+                    "UPDATE charging_request SET charge_window_start = %s, charge_window_end = %s WHERE request_id = %s",
+                    (win_start, window_end, request_id),
+                )
+        else:
+            window_end = row["start_time"] + timedelta(minutes=30)
+    simulated_at = window_end + timedelta(minutes=int(overstay_minutes))
+    info = _apply_overstay(cursor, row, simulated_at, window_end)
+    final_status = "CHARGING"
+    if close_session:
+        res = transition(cursor, request_id, "COMPLETE", user_id=user_id, at=simulated_at)
+        final_status = res.status
+    return {
+        "request_id": int(request_id),
+        "status": final_status,
+        "session_id": info["session_id"],
+        "port_id": info["port_id"],
+        "port_code": info["port_code"],
+        "charge_window_end": iso(window_end),
+        "simulated_at": iso(simulated_at),
+        "idle_minutes": info["idle_minutes"],
+        "idle_blocks": info["idle_blocks"],
+        "fee_per_block_vnd": float(info["fee_per_block_vnd"]),
+        "idle_fee_vnd": float(info["idle_fee_vnd"]),
+        "cost_energy_vnd": float(info["cost_energy_vnd"]),
+        "cost_service_vnd": float(info["cost_service_vnd"]),
+        "total_vnd": float(info["total_vnd"]),
+        "port_occupied_triggered": info["port_occupied_job_id"] is not None,
+        "job_id": info["port_occupied_job_id"],
+        "is_simulated": True,
+    }
 
 
 def simulate_energy(cursor: Any, now: datetime) -> int:
@@ -637,6 +939,8 @@ def _sweep_event(cursor: Any, request: Mapping[str, Any], now: datetime, grace: 
         return "NO_SHOW" if due <= now else None
     if status != "CHARGING":
         return None
+    if request.get("charge_window_end") is not None:
+        return None
     if request["departure_time"] <= now:
         return "DEPARTURE_REACHED"
     session = _one(cursor, _OPEN_SESSIONS + " AND cs.request_id = %s", (request["request_id"],))
@@ -672,11 +976,15 @@ def sweep(now: datetime | None = None, *, grace_minutes: int | None = None) -> S
         now = now or db_now(cursor)
         report = SweepReport(at=now)
         report.energy_updated = simulate_energy(cursor, now)
+        idle_updated, occupied_ports, occupied_jobs = update_idle_fees(cursor, now)
+        report.idle_updated = idle_updated
+        report.port_occupied = occupied_ports
+        report.job_ids.update(occupied_jobs)
         candidates = _all(
             cursor,
             """
             SELECT request_id, cluster_id, status, arrival_time, departure_time, energy_needed_kwh,
-                   walkin_status, hold_expires_at
+                   walkin_status, hold_expires_at, charge_window_end
             FROM charging_request
             WHERE status = 'CHARGING'
                OR (status IN ('SCHEDULED', 'CONFIRMED')

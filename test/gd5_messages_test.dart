@@ -294,6 +294,7 @@ void main() {
                 ],
               },
             }),
+            ('POST', '/api/v1/requests/quote') ||
             ('POST', '/api/v1/requests') => _json({
               'detail': {
                 'code': 'VEHICLE_REQUEST_OVERLAP',
@@ -312,7 +313,7 @@ void main() {
       expect(find.textContaining('(departure)'), findsNothing);
       expect(find.textContaining('trần trạm 2.871,0 kW'), findsOne);
 
-      await tester.tap(find.text('Gửi yêu cầu & Xếp lịch'));
+      await tester.tap(find.text('Xem lịch sạc phù hợp'));
       await tester.pumpAndSettle();
 
       final link = find.byKey(const Key('open-conflicting-request'));

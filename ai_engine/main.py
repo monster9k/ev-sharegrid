@@ -16,7 +16,7 @@ from .baselines import solve_llf
 from .schemas import (BenchmarkRequest, BenchmarkResponse, BenchmarkRun, BenchmarkSummary,
                       FallbackReason, FeasibilityRequest, FeasibilityResponse, ForecastRequest, ForecastResponse, ForecastTrainRequest,
                       ForecastTrainResponse, KPI, OptimizeRequest,
-                      OptimizeResponse, SolverStatus)
+                      OptimizeResponse, OptionsRequest, OptionsResponse, SolverStatus)
 from .optimizer_milp import BENCHMARK_SEED
 from . import settings
 from .settings import (
@@ -179,6 +179,16 @@ def feasibility_api(body: FeasibilityRequest,request: Request) -> FeasibilityRes
         raise HTTPException(422,str(exc)) from exc
 
 
+@app.post("/ai/options",response_model=OptionsResponse)
+def options_api(body: OptionsRequest,request: Request) -> OptionsResponse:
+    from .options import compute_options
+    request.state.cluster_id,request.state.input_version=body.snapshot.cluster_id,body.snapshot.input_version
+    try:
+        return compute_options(body)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+
+
 @app.post("/ai/forecast",response_model=ForecastResponse)
 def forecast_api(body: ForecastRequest,request: Request) -> ForecastResponse:
     """Trả số lượt dự báo, mô hình thực tế và sai số đã đo."""
@@ -223,5 +233,6 @@ def health() -> dict[str, Any]:
                 small_scenario_request_limit=SMALL_SCENARIO_REQUEST_LIMIT,
                 decompose_threshold=DECOMPOSE_THRESHOLD,
                 feasibility_time_budget_ms=settings.FEASIBILITY_TIME_BUDGET_MS,
+                turnover_buffer_slots=settings.TURNOVER_BUFFER_SLOTS,
                 mpc_block_minutes=settings.MPC_BLOCK_MINUTES,
                 mpc_fine_hours=settings.MPC_FINE_HOURS)

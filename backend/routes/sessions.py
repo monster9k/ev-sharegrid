@@ -50,6 +50,10 @@ def _session_response(result: sessions.TransitionResult) -> dict[str, Any]:
         "energy_kwh": _number(session.get("energy_kwh", 0)),
         "soc_end": _number(session.get("soc_end")),
         "cost_energy_vnd": _number(session.get("cost_energy_vnd", 0)),
+        "cost_service_vnd": _number(session.get("cost_service_vnd", 0)),
+        "idle_minutes": int(session.get("idle_minutes") or 0),
+        "idle_fee_vnd": _number(session.get("idle_fee_vnd", 0)),
+        "total_vnd": _number(session.get("total_vnd", session.get("cost_energy_vnd", 0))),
         "stop_reason": session.get("stop_reason", sessions.STOP_REASONS[result.event]),
         "is_simulated": True,
         "freed_slots": result.freed_slots,
@@ -141,3 +145,25 @@ def report_late_arrival(
 def charging_progress(request_id: int, user: AuthUser = Depends(require_roles("USER"))):
     """% pin, kWh đã nạp, thời gian còn lại — ước tính theo lịch, ``is_simulated = true``."""
     return _run(lambda cursor: sessions.progress(cursor, request_id, user_id=user.user_id))
+
+
+class SimulateOverstaySchema(BaseModel):
+    overstay_minutes: int = Field(ge=1, le=240)
+    close_session: bool = False
+
+
+@router.post("/{request_id}/simulate-overstay")
+def simulate_overstay_departure(
+    request_id: int,
+    body: SimulateOverstaySchema,
+    user: AuthUser = Depends(require_roles("USER")),
+):
+    return _run(
+        lambda cursor: sessions.simulate_overstay(
+            cursor,
+            request_id,
+            user_id=user.user_id,
+            overstay_minutes=body.overstay_minutes,
+            close_session=body.close_session,
+        )
+    )

@@ -29,17 +29,19 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from pydantic import ValidationError
 
 from ai_engine.schemas import OptimizeResponse
-from backend import ai_contract
+from backend import ai_contract, idle_policy, quote_token
 from backend.ai_contract import AIUpstreamError
-from backend.db import retry_lock_conflicts, transaction
+from backend.db import dict_cursor, retry_lock_conflicts, transaction
 from backend.jobs import JobLease, holds_lease, input_seq
-from backend.clock import VN_TZ
+from backend.clock import SLOT, SLOT_HOURS, VN_TZ, vn_iso
+from backend.money import dec as money_dec, money
 
 
 logger = logging.getLogger(__name__)
@@ -352,6 +354,170 @@ _LEASE_LOST = {
 }
 
 
+_PORT_INCIDENT_TRIGGERS = frozenset({"PORT_OCCUPIED", "PORT_FAULT", "PORT_STATUS_CHANGED", "STATION_FAULT"})
+
+
+def _notify_locked_shortfall_options(
+    cluster_id: int,
+    snapshot: Mapping[str, Any],
+    result: OptimizeResponse,
+    trigger_type: str,
+) -> None:
+    station_has_blocked_port = {
+        str(st["station_id"]): any(
+            str(port.get("status")) in ("OCCUPIED", "OFFLINE", "MAINTENANCE")
+            for port in st.get("ports", [])
+        )
+        for st in snapshot.get("stations", [])
+    }
+    snap_by_id = {str(item["request_id"]): item for item in snapshot.get("requests", [])}
+    affected: list[tuple[int, Mapping[str, Any]]] = []
+    for rr in result.request_results:
+        rid_str = str(rr.request_id)
+        item = snap_by_id.get(rid_str)
+        if item is None or not item.get("window_locked"):
+            continue
+        if float(rr.shortfall_kwh) <= 0.001:
+            continue
+        st_id = str(item["station_id"])
+        if trigger_type not in _PORT_INCIDENT_TRIGGERS and not station_has_blocked_port.get(st_id):
+            continue
+        affected.append((int(rid_str), item))
+    if not affected:
+        return
+
+    for request_id, snap_item in affected:
+        try:
+            with transaction() as connection, dict_cursor(connection) as cursor:
+                cursor.execute(
+                    """
+                    SELECT 1 FROM notification
+                    WHERE request_id = %s AND type = 'PORT_OCCUPIED_OPTIONS'
+                      AND created_at > CURRENT_TIMESTAMP - INTERVAL '10 minutes'
+                    LIMIT 1
+                    """,
+                    (request_id,),
+                )
+                if cursor.fetchone() is not None:
+                    continue
+                cursor.execute(
+                    """
+                    SELECT cr.user_id, cr.vehicle_id, cr.station_id, cr.arrival_time, cr.departure_time,
+                           cr.soc_now, cr.soc_target, cr.hourly_rounding, cr.energy_needed_kwh,
+                           cr.battery_kwh_snapshot, cr.max_kw_snapshot, cr.eta,
+                           st.name AS station_name, st.service_fee_vnd
+                    FROM charging_request cr
+                    LEFT JOIN charging_station st ON st.station_id = cr.station_id
+                    WHERE cr.request_id = %s
+                    """,
+                    (request_id,),
+                )
+                req_row = cursor.fetchone()
+                if req_row is None:
+                    continue
+            opt_req = {
+                "station_id": int(req_row["station_id"]),
+                "connector_type": snap_item["connector_type"],
+                "arrival_time": snap_item["arrival_time"],
+                "departure_time": snap_item["departure_time"],
+                "energy_needed_kwh": float(snap_item["energy_needed_kwh"]),
+                "vehicle_max_kw": float(snap_item["vehicle_max_kw"]),
+                "battery_capacity_kwh": snap_item.get("battery_capacity_kwh"),
+                "current_soc_pct": snap_item.get("current_soc_pct"),
+                "eta": snap_item.get("eta"),
+                "exclude_request_id": request_id,
+            }
+            options_resp = ai_contract.fetch_schedule_options(snapshot, opt_req)
+            station_service_fee = money(req_row.get("service_fee_vnd") or 0)
+            enriched = []
+            ai_energy_dec: Decimal | None = None
+            for opt in options_resp.options:
+                port_id_int = int(opt.port_id) if opt.port_id is not None else None
+                slots_out = []
+                for s in opt.slots:
+                    s_start = s.slot_start.astimezone(VN_TZ)
+                    slots_out.append({
+                        "slot_start": s_start.isoformat(),
+                        "slot_end": (s_start + SLOT).isoformat(),
+                        "port_id": port_id_int,
+                        "port_code": opt.port_code,
+                        "power_kw": float(s.power_kw),
+                        "energy_kwh": round(float(money_dec(s.power_kw) * SLOT_HOURS), 4),
+                        "tariff_tier": s.tariff_tier,
+                        "unit_price_vnd": float(money(s.unit_price_vnd)),
+                        "slot_cost_vnd": float(money(s.slot_cost_vnd)),
+                    })
+                breakdown, energy_cost_dec = idle_policy.build_price_breakdown(slots_out)
+                svc_dec = station_service_fee if (opt.available and slots_out) else Decimal("0")
+                total_dec = money(energy_cost_dec + svc_dec) if opt.available else Decimal("0")
+                if opt.option_kind.value == "AI_RECOMMENDED" and opt.available:
+                    ai_energy_dec = energy_cost_dec
+                enriched.append({
+                    "option_kind": opt.option_kind.value,
+                    "charge_window_start": vn_iso(opt.charge_window_start),
+                    "charge_window_end": vn_iso(opt.charge_window_end),
+                    "port_id": port_id_int,
+                    "port_code": opt.port_code,
+                    "slots": slots_out,
+                    "price_breakdown": breakdown,
+                    "energy_kwh": round(float(opt.energy_kwh), 4),
+                    "expected_soc": round(float(opt.expected_soc), 1),
+                    "shortfall_kwh": round(float(opt.shortfall_kwh), 4),
+                    "energy_cost_vnd": float(energy_cost_dec),
+                    "service_fee_vnd": float(svc_dec),
+                    "total_vnd": float(total_dec),
+                    "idle_policy": idle_policy.policy_summary(total_dec),
+                    "available": bool(opt.available),
+                    "unavailable_reason": opt.unavailable_reason,
+                    "explanation": opt.explanation,
+                })
+            avail_opts = [item for item in enriched if item["available"]][:3]
+            now_vn = datetime.now(VN_TZ)
+            expires_at = now_vn + timedelta(seconds=idle_policy.quote_ttl_seconds())
+            signed_quote = quote_token.sign_quote(
+                user_id=int(req_row["user_id"]),
+                vehicle_id=int(req_row["vehicle_id"]),
+                station_id=int(req_row["station_id"]),
+                cluster_id=cluster_id,
+                arrival_time=req_row["arrival_time"],
+                departure_time=req_row["departure_time"],
+                soc_now=req_row["soc_now"],
+                soc_target=req_row["soc_target"],
+                hourly_rounding=bool(req_row.get("hourly_rounding") or False),
+                expires_at=expires_at,
+                options=enriched,
+                reference_cost_vnd=money(options_resp.reference_cost_vnd) if options_resp.reference_cost_vnd is not None else None,
+                ai_recommended_cost_vnd=ai_energy_dec,
+                exclude_request_id=request_id,
+            )
+            station_name = req_row.get("station_name") or f"trạm #{req_row['station_id']}"
+            title = "Khẩn: cổng đang bị chiếm, hãy chọn phương án mới"
+            body = (
+                f"Cổng đã xếp tại {station_name} hiện không khả dụng và không còn cổng trống trong khung giờ đã xác nhận. "
+                f"Hệ thống không tự dời giờ — vui lòng chọn một trong {len(avail_opts)} phương án mới."
+                if avail_opts
+                else f"Cổng đã xếp tại {station_name} hiện không khả dụng và không còn cổng trống trong khung giờ đã xác nhận. "
+                "Hệ thống không tự dời giờ; bạn có thể đổi khung giờ hoặc hủy lịch."
+            )
+            payload = {
+                "kind": "PORT_OCCUPIED_OPTIONS",
+                "request_id": request_id,
+                "quote_id": signed_quote,
+                "expires_at": expires_at.isoformat(),
+                "options": avail_opts,
+            }
+            with transaction() as connection, connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO notification (user_id, request_id, type, title, body, payload_json)
+                    VALUES (%s, %s, 'PORT_OCCUPIED_OPTIONS', %s, %s, %s::jsonb)
+                    """,
+                    (int(req_row["user_id"]), request_id, title, body, ai_contract._json(payload)),
+                )
+        except Exception:
+            logger.exception("Không gửi được phương án thay thế cho request %s", request_id)
+
+
 def reoptimize_cluster(
     cluster_id: int,
     *,
@@ -418,6 +584,7 @@ def reoptimize_cluster(
         if verdict == "LEASE_LOST":
             return outcome("FAILED", attempt, **_LEASE_LOST)
         if verdict == "COMPLETED":
+            _notify_locked_shortfall_options(cluster_id, snapshot, result, trigger_type)
             return outcome("COMPLETED", attempt, run_id=run_id)
         if verdict == "SUPERSEDED":
             return outcome(

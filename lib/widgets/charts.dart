@@ -13,7 +13,7 @@ TextPainter _tp(
 }) => TextPainter(
   text: TextSpan(
     text: t,
-    style: TextStyle(fontSize: size, color: color, fontWeight: weight),
+    style: AppFonts.body(size: size, color: color, weight: weight),
   ),
   textDirection: TextDirection.ltr,
 )..layout();
@@ -104,10 +104,20 @@ class TariffStrip extends StatelessWidget {
   }
 }
 
-/// Lịch theo slot 15 phút: cột kW mỗi slot + dải giá ở chân.
-///
-/// Dải giá chỉ vẽ từ [tariffBands] do màn gọi truyền vào (lấy từ máy chủ);
-/// khoảng không có dữ liệu giá để trống, không đoán khung giờ.
+Color tariffBandColor(TariffBand band) => switch (band) {
+  TariffBand.offPeak => AppColors.success,
+  TariffBand.normal => AppColors.blue,
+  TariffBand.peak => AppColors.warning,
+};
+
+String formatAxisHour(double hour) {
+  final totalMinutes = (hour * 60).round();
+  final wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  final hh = (wrapped ~/ 60).toString().padLeft(2, '0');
+  final mm = (wrapped % 60).toString().padLeft(2, '0');
+  return '$hh:$mm';
+}
+
 class SlotScheduleChart extends StatelessWidget {
   const SlotScheduleChart({
     super.key,
@@ -115,30 +125,178 @@ class SlotScheduleChart extends StatelessWidget {
     this.from = 8,
     this.to = 17.5,
     this.maxKw = 11,
-    this.height = 160,
+    this.height = 176,
     this.highlightUntil,
     this.tariffBands = const [],
+    this.graceStartHour,
+    this.graceEndHour,
+    this.showParkedTint = true,
+    this.showLegend = true,
   });
   final List<ScheduleSlot> slots;
   final double from;
   final double to;
   final double maxKw;
   final double height;
-
-  /// Slot trước mốc này vẽ đậm hơn (đã sạc / bị khoá).
   final double? highlightUntil;
-
-  /// Khung giá theo giờ trên cùng trục với [slots] (ví dụ 22.5 = 22:30).
   final List<TariffWindow> tariffBands;
+  final double? graceStartHour;
+  final double? graceEndHour;
+  final bool showParkedTint;
+  final bool showLegend;
+
+  static List<double> computeHourTicks(double from, double to) {
+    final span = math.max(0.25, to - from);
+    final step = span <= 5.5
+        ? 1
+        : span <= 11
+        ? 2
+        : span <= 18
+        ? 3
+        : 4;
+    final first = from.ceil();
+    final ticks = <double>[];
+    for (var hr = first; hr <= to + 1e-6; hr += step) {
+      ticks.add(hr.toDouble());
+    }
+    if (ticks.isEmpty || (ticks.first - from) >= step * 0.65) {
+      ticks.insert(0, from);
+    }
+    if (ticks.length < 2) {
+      if ((to - ticks.last).abs() > 1e-6) {
+        ticks.add(to);
+      } else if ((ticks.first - from).abs() > 1e-6) {
+        ticks.insert(0, from);
+      }
+    }
+    return ticks;
+  }
+
+  bool get _hasGrace =>
+      graceStartHour != null &&
+      graceEndHour != null &&
+      graceEndHour! > graceStartHour!;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Biểu đồ cột công suất theo slot 15 phút',
-    child: SizedBox(
-      height: height,
-      child: CustomPaint(size: Size.infinite, painter: _SlotPainter(this)),
-    ),
+  Widget build(BuildContext context) {
+    final ticks = computeHourTicks(from, to);
+    final tickLabels = ticks.map(formatAxisHour).join(', ');
+    return Semantics(
+      label: 'Biểu đồ lịch sạc theo slot 15 phút, trục giờ $tickLabels',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: height,
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _SlotPainter(this),
+            ),
+          ),
+          if (showLegend && (tariffBands.isNotEmpty || _hasGrace)) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              children: [
+                if (tariffBands.any((b) => b.band == TariffBand.offPeak))
+                  const _ChartLegendItem(
+                    color: AppColors.success,
+                    label: 'Thấp điểm',
+                  ),
+                if (tariffBands.any((b) => b.band == TariffBand.normal))
+                  const _ChartLegendItem(
+                    color: AppColors.blue,
+                    label: 'Bình thường',
+                  ),
+                if (tariffBands.any((b) => b.band == TariffBand.peak))
+                  const _ChartLegendItem(
+                    color: AppColors.warning,
+                    label: 'Cao điểm',
+                  ),
+                if (_hasGrace)
+                  const _ChartLegendItem(
+                    color: AppColors.success,
+                    label: 'Thời gian rời cổng miễn phí',
+                    striped: true,
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ChartLegendItem extends StatelessWidget {
+  const _ChartLegendItem({
+    required this.color,
+    required this.label,
+    this.striped = false,
+  });
+
+  final Color color;
+  final String label;
+  final bool striped;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (striped)
+        SizedBox(
+          width: 14,
+          height: 10,
+          child: CustomPaint(painter: _MiniStripePainter(color)),
+        )
+      else
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+      const SizedBox(width: 5),
+      Text(label, style: AppFonts.body(size: 11, color: AppColors.muted)),
+    ],
   );
+}
+
+class _MiniStripePainter extends CustomPainter {
+  const _MiniStripePainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(2.5),
+    );
+    canvas.save();
+    canvas.clipRRect(rrect);
+    canvas.drawRect(Offset.zero & size, Paint()..color = AppColors.successBg);
+    final p = Paint()
+      ..color = color.withValues(alpha: 0.55)
+      ..strokeWidth = 1.3;
+    for (var x = -size.height; x < size.width + size.height; x += 4.5) {
+      canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), p);
+    }
+    canvas.restore();
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = color.withValues(alpha: 0.4)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MiniStripePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _SlotPainter extends CustomPainter {
@@ -147,23 +305,74 @@ class _SlotPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const left = 30.0, bottom = 36.0, top = 12.0;
-    final w = size.width - left - 4;
-    final h = size.height - bottom - top;
+    const left = 38.0, right = 8.0, bottom = 38.0, top = 22.0;
+    final w = math.max(1.0, size.width - left - right);
+    final h = math.max(1.0, size.height - bottom - top);
     final span = math.max(0.25, c.to - c.from);
     double x(double hour) => left + (hour - c.from) / span * w;
-    double y(double kw) => top + h - kw / c.maxKw * h;
+    double y(double kw) => top + h - (kw / math.max(0.1, c.maxKw)) * h;
 
-    final grid = Paint()..color = AppColors.grid;
+    if (c.showParkedTint) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, top, w, h),
+          const Radius.circular(8),
+        ),
+        Paint()..color = AppColors.sky100.withValues(alpha: 0.72),
+      );
+    }
+
+    if (c.graceStartHour != null &&
+        c.graceEndHour != null &&
+        c.graceEndHour! > c.graceStartHour!) {
+      final ga = math.max(c.from, c.graceStartHour!);
+      final gb = math.min(c.to, c.graceEndHour!);
+      if (gb > ga) {
+        final gx1 = x(ga);
+        final gx2 = x(gb);
+        final graceRect = Rect.fromLTRB(gx1, top, gx2, top + h);
+        canvas.save();
+        canvas.clipRect(graceRect);
+        canvas.drawRect(
+          graceRect,
+          Paint()..color = AppColors.successBg.withValues(alpha: 0.85),
+        );
+        final stripe = Paint()
+          ..color = AppColors.success.withValues(alpha: 0.34)
+          ..strokeWidth = 1.4;
+        for (var dx = gx1 - h; dx < gx2 + h; dx += 7) {
+          canvas.drawLine(Offset(dx, top + h), Offset(dx + h, top), stripe);
+        }
+        canvas.restore();
+        canvas.drawLine(
+          Offset(gx2, top),
+          Offset(gx2, top + h),
+          Paint()
+            ..color = AppColors.success.withValues(alpha: 0.5)
+            ..strokeWidth = 1.0,
+        );
+      }
+    }
+
+    final grid = Paint()..color = Colors.white.withValues(alpha: 0.85);
     for (final v in [c.maxKw / 2, c.maxKw]) {
       canvas.drawLine(Offset(left, y(v)), Offset(left + w, y(v)), grid);
       _text(
         canvas,
         vnDec(v, v % 1 == 0 ? 0 : 1),
-        Offset(left - 5, y(v)),
+        Offset(left - 6, y(v)),
         anchor: 1,
+        size: 10,
       );
     }
+    _text(
+      canvas,
+      'kW',
+      Offset(left - 6, 7),
+      anchor: 1,
+      size: 9,
+      color: AppColors.muted,
+    );
     canvas.drawLine(
       Offset(left, top + h),
       Offset(left + w, top + h),
@@ -171,49 +380,166 @@ class _SlotPainter extends CustomPainter {
     );
 
     final slotW = w / (span * 4);
+    final barW = math.max(3.0, math.min(slotW - 2.0, 26.0));
     for (final s in c.slots) {
       final locked = c.highlightUntil != null && s.start < c.highlightUntil!;
+      final center = x(s.start) + slotW / 2;
+      final barTop = y(s.kw).clamp(top, top + h);
+      final barH = math.max(2.0, top + h - barTop);
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            x(s.start) + .6,
-            y(s.kw),
-            slotW - 1.2,
-            top + h - y(s.kw),
-          ),
-          const Radius.circular(2),
+        RRect.fromRectAndCorners(
+          Rect.fromLTWH(center - barW / 2, barTop, barW, barH),
+          topLeft: const Radius.circular(5),
+          topRight: const Radius.circular(5),
         ),
         Paint()..color = locked ? AppColors.blue800 : AppColors.blue,
       );
     }
 
-    // Dải giá ở chân biểu đồ.
     if (c.tariffBands.isNotEmpty) {
-      final bandY = top + h + 8;
+      final bandY = top + h + 6;
       for (final win in c.tariffBands) {
         final a = math.max(win.start, c.from), b = math.min(win.end, c.to);
         if (b <= a) continue;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTRB(x(a) + .5, bandY, x(b) - .5, bandY + 8),
-            const Radius.circular(2),
+            Rect.fromLTRB(x(a) + 0.5, bandY, x(b) - 0.5, bandY + 8),
+            const Radius.circular(3),
           ),
-          Paint()
-            ..color = switch (win.band) {
-              TariffBand.peak => AppColors.peak,
-              TariffBand.offPeak => AppColors.offPeak,
-              TariffBand.normal => AppColors.normal,
-            },
+          Paint()..color = tariffBandColor(win.band),
         );
       }
     }
-    for (var hr = c.from.ceil(); hr <= c.to; hr += 2) {
-      _text(canvas, '${hr % 24}h', Offset(x(hr.toDouble()), size.height - 8));
+
+    final ticks = SlotScheduleChart.computeHourTicks(c.from, c.to);
+    final tickY = size.height - 9;
+    for (var i = 0; i < ticks.length; i++) {
+      final hr = ticks[i];
+      final tx = x(hr);
+      final anchor = i == 0 && (tx - left) < 18
+          ? 0.0
+          : i == ticks.length - 1 && (left + w - tx) < 18
+          ? 1.0
+          : 0.5;
+      _text(
+        canvas,
+        formatAxisHour(hr),
+        Offset(tx, tickY),
+        anchor: anchor,
+        size: 10,
+      );
     }
   }
 
   @override
   bool shouldRepaint(_SlotPainter old) => true;
+}
+
+class MiniTimelineBar extends StatelessWidget {
+  const MiniTimelineBar({
+    super.key,
+    required this.arrivalHour,
+    required this.departureHour,
+    required this.chargeStartHour,
+    required this.chargeEndHour,
+    this.tariffBands = const [],
+    this.available = true,
+  });
+
+  final double arrivalHour;
+  final double departureHour;
+  final double? chargeStartHour;
+  final double? chargeEndHour;
+  final List<TariffWindow> tariffBands;
+  final bool available;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 16,
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: _MiniTimelinePainter(this),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              formatAxisHour(arrivalHour),
+              style: AppFonts.body(size: 10, color: AppColors.muted),
+            ),
+            Text(
+              formatAxisHour(departureHour),
+              style: AppFonts.body(size: 10, color: AppColors.muted),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniTimelinePainter extends CustomPainter {
+  _MiniTimelinePainter(this.bar);
+  final MiniTimelineBar bar;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final span = math.max(0.25, bar.departureHour - bar.arrivalHour);
+    double x(double hr) =>
+        ((hr - bar.arrivalHour) / span).clamp(0.0, 1.0) * size.width;
+    final trackRect = Rect.fromLTWH(0, 8, size.width, 7);
+    final trackRRect = RRect.fromRectAndRadius(
+      trackRect,
+      const Radius.circular(4),
+    );
+    canvas.drawRRect(trackRRect, Paint()..color = AppColors.border);
+    if (bar.tariffBands.isNotEmpty) {
+      canvas.save();
+      canvas.clipRRect(trackRRect);
+      for (final win in bar.tariffBands) {
+        final a = math.max(win.start, bar.arrivalHour);
+        final b = math.min(win.end, bar.departureHour);
+        if (b <= a) continue;
+        canvas.drawRect(
+          Rect.fromLTRB(x(a), trackRect.top, x(b), trackRect.bottom),
+          Paint()..color = tariffBandColor(win.band).withValues(alpha: 0.45),
+        );
+      }
+      canvas.restore();
+    }
+    final cs = bar.chargeStartHour;
+    final ce = bar.chargeEndHour;
+    if (cs != null && ce != null && ce > cs) {
+      final cx1 = x(cs);
+      final cx2 = math.max(cx1 + 6, x(ce));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(cx1, 1, math.min(size.width, cx2), 11),
+          const Radius.circular(4),
+        ),
+        Paint()..color = bar.available ? AppColors.blue : AppColors.chartGrey,
+      );
+      final gx2 = x(math.min(bar.departureHour, ce + 0.25));
+      if (gx2 > cx2 + 1) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTRB(cx2 + 1, 3, gx2, 10),
+            const Radius.circular(2),
+          ),
+          Paint()..color = AppColors.success.withValues(alpha: 0.45),
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MiniTimelinePainter oldDelegate) => true;
 }
 
 /// Một chuỗi số cho biểu đồ đường.

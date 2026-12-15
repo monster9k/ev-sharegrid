@@ -19,8 +19,8 @@ import logging
 import httpx
 from pydantic import ValidationError
 
-from ai_engine.schemas import FeasibilityResponse, OptimizeRequest, OptimizeResponse
-from backend import tariff_book
+from ai_engine.schemas import FeasibilityResponse, OptimizeRequest, OptimizeResponse, OptionsResponse
+from backend import idle_policy, tariff_book
 from backend.clock import SLOT_MINUTES
 from backend.db import connect
 from backend.schedule_diff import schedule_change_notice
@@ -30,6 +30,7 @@ LOG = logging.getLogger(__name__)
 AI_TIMEOUT_SECONDS = 15.0
 # POST /ai/feasibility chạy đồng bộ trong lúc đặt lịch nên chỉ chờ ngắn; quá hạn thì vẫn nhận đơn.
 FEASIBILITY_TIMEOUT_SECONDS = 3.0
+OPTIONS_TIMEOUT_SECONDS = 8.0
 COMMIT_STATUSES = ("CONFIRMED", "CHARGING")
 COMMIT_EPS_KWH = Decimal("0.001")
 DEFAULT_HORIZON_SLOTS = 96
@@ -248,18 +249,34 @@ def build_cluster_snapshot(
     if not station_rows:
         raise ValueError(f"Active stations were not found in cluster {cluster_id}")
 
+    grace_min = idle_policy.idle_grace_minutes()
     port_rows = _fetchall(
         cursor,
         """
         SELECT p.port_id, p.port_code, p.station_id, p.connector_type, p.control_type,
-               p.status, p.min_power_kw, p.max_power_kw
+               p.status, p.min_power_kw, p.max_power_kw,
+               EXISTS (
+                   SELECT 1 FROM charging_session cs
+                   JOIN charging_request cr ON cr.request_id = cs.request_id
+                   WHERE cs.port_id = p.port_id
+                     AND cs.status = 'IN_PROGRESS'
+                     AND cs.end_time IS NULL
+                     AND (
+                         cs.idle_minutes > %s
+                         OR (
+                             cr.charge_window_end IS NOT NULL
+                             AND cr.charge_window_end + make_interval(mins => %s) < %s
+                         )
+                     )
+               ) AS is_overstayed
         FROM port p
         JOIN charging_station s ON s.station_id = p.station_id
         WHERE s.cluster_id = %s AND s.status = 'ACTIVE'
         ORDER BY p.station_id, p.port_id
         """,
-        (cluster_id,),
+        (grace_min, grace_min, now, cluster_id),
     )
+    overstayed_ports = {int(port["port_id"]) for port in port_rows if port.get("is_overstayed")}
 
     request_rows = _fetchall(
         cursor,
@@ -268,6 +285,7 @@ def build_cluster_snapshot(
                cr.battery_kwh_snapshot, cr.max_kw_snapshot, cr.energy_needed_kwh,
                cr.priority_weight, cr.status, vm.connector_type, cr.soc_now, cr.eta,
                cr.committed_kwh, cr.commit_until, cr.hourly_rounding,
+               cr.option_kind, cr.charge_window_start, cr.charge_window_end, cr.window_locked,
                COALESCE(delivered.energy_delivered_kwh, 0) AS energy_delivered_kwh,
                -- Phiên đang mở khóa cổng; walk-in đang được giữ cổng (ticket 19) cũng vậy.
                COALESCE(active_session.port_id, held.port_id) AS locked_port_id
@@ -301,11 +319,19 @@ def build_cluster_snapshot(
         """,
         (now, cluster_id, now, horizon_end),
     )
+    request_rows = [
+        row for row in request_rows
+        if not (
+            str(row["status"]) == "CHARGING"
+            and row["locked_port_id"] is not None
+            and int(row["locked_port_id"]) in overstayed_ports
+        )
+    ]
     request_ids = {int(row["request_id"]) for row in request_rows}
     locked_ports = {
         int(row["locked_port_id"])
         for row in request_rows
-        if row["locked_port_id"] is not None
+        if row["locked_port_id"] is not None and int(row["locked_port_id"]) not in overstayed_ports
     }
     request_payloads = []
     for row in request_rows:
@@ -336,6 +362,18 @@ def build_cluster_snapshot(
             "locked_port_id": int(locked_port) if locked_port is not None else None,
             **_commitment_fields(row, status, tz),
             "hourly_rounding": bool(row.get("hourly_rounding") or False),
+            "option_kind": row.get("option_kind"),
+            "charge_window_start": (
+                row["charge_window_start"].astimezone(tz).isoformat(timespec="seconds")
+                if row.get("charge_window_start") is not None
+                else None
+            ),
+            "charge_window_end": (
+                row["charge_window_end"].astimezone(tz).isoformat(timespec="seconds")
+                if row.get("charge_window_end") is not None
+                else None
+            ),
+            "window_locked": bool(row.get("window_locked") or False),
         })
 
     station_payloads = []
@@ -347,7 +385,9 @@ def build_cluster_snapshot(
             if int(port["station_id"]) != station_id:
                 continue
             raw_status = str(port["status"])
-            if int(port["port_id"]) in locked_ports:
+            if int(port["port_id"]) in overstayed_ports:
+                port_status = "OCCUPIED"
+            elif int(port["port_id"]) in locked_ports:
                 port_status = "ACTIVE"
             elif raw_status in {"ACTIVE", "AVAILABLE"}:
                 port_status = "ACTIVE"
@@ -439,6 +479,11 @@ def build_cluster_snapshot(
             "start_time": interval.start.isoformat(timespec="seconds"),
             "end_time": interval.end.isoformat(timespec="seconds"),
             "price_vnd_kwh": float(interval.price_vnd_kwh),
+            **(
+                {"tariff_tier": interval.band}
+                if interval.band in ("OFF_PEAK", "NORMAL", "PEAK")
+                else {}
+            ),
         }
         for interval in tariff_book.timeline(cursor, cluster_id, now, horizon_end, tz=tz)
     ]
@@ -1005,3 +1050,53 @@ def check_booking_feasibility(
     except Exception as exc:  # Kiểm tra khả thi chỉ để tham khảo, không được chặn đơn.
         LOG.warning("Bỏ qua kiểm tra khả thi cho request %s: %s", request_id, type(exc).__name__)
         return None
+
+
+def fetch_schedule_options(
+    snapshot: Mapping[str, Any],
+    request_input: Mapping[str, Any],
+    *,
+    custom_start: str | None = None,
+) -> OptionsResponse:
+    ai_url = os.getenv("AI_URL", "").strip().rstrip("/")
+    if not ai_url:
+        raise AIUpstreamError(
+            503,
+            "Bộ lập lịch AI tạm thời chưa sẵn sàng để báo giá. Bạn vẫn có thể đặt lịch để hệ thống tự xếp.",
+        )
+    body: dict[str, Any] = {"snapshot": dict(snapshot), "request": dict(request_input)}
+    if custom_start is not None:
+        body["custom_start"] = custom_start
+    try:
+        response = httpx.post(
+            f"{ai_url}/ai/options",
+            json=body,
+            timeout=OPTIONS_TIMEOUT_SECONDS,
+        )
+    except httpx.TimeoutException as exc:
+        raise AIUpstreamError(
+            503,
+            "Bộ lập lịch AI phản hồi quá chậm khi báo giá. Bạn vẫn có thể đặt lịch để hệ thống tự xếp.",
+        ) from exc
+    except httpx.RequestError as exc:
+        raise AIUpstreamError(
+            503,
+            "Không kết nối được tới bộ lập lịch AI để báo giá. Bạn vẫn có thể đặt lịch để hệ thống tự xếp.",
+        ) from exc
+    if response.status_code >= 500 or response.status_code == 429:
+        raise AIUpstreamError(
+            503,
+            f"Bộ lập lịch AI đang tạm gián đoạn (mã {response.status_code}). Bạn vẫn có thể đặt lịch để hệ thống tự xếp.",
+        )
+    if response.status_code >= 400:
+        raise AIUpstreamError(
+            503,
+            f"Bộ lập lịch AI chưa tính được phương án lúc này (mã {response.status_code}).",
+        )
+    try:
+        return OptionsResponse.model_validate(response.json())
+    except (ValueError, ValidationError) as exc:
+        raise AIUpstreamError(
+            503,
+            "Bộ lập lịch AI trả dữ liệu phương án không đúng định dạng.",
+        ) from exc

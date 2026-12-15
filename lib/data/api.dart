@@ -260,6 +260,33 @@ class ApiClient extends ChangeNotifier {
     return user;
   }
 
+  Future<Map<String, dynamic>> quoteBooking({
+    required int userId,
+    required int vehicleId,
+    required int stationId,
+    required String arrivalTime,
+    required String departureTime,
+    required double socNow,
+    required double socTarget,
+    bool hourlyRounding = false,
+    String? customStart,
+    int? excludeRequestId,
+  }) => postJson(
+    '/api/v1/requests/quote',
+    body: {
+      'user_id': userId,
+      'vehicle_id': vehicleId,
+      'station_id': stationId,
+      'arrival_time': arrivalTime,
+      'departure_time': departureTime,
+      'soc_now': socNow,
+      'soc_target': socTarget,
+      'hourly_rounding': hourlyRounding,
+      'custom_start': ?customStart,
+      'exclude_request_id': ?excludeRequestId,
+    },
+  );
+
   Future<Map<String, dynamic>> submitBooking({
     required int userId,
     required int vehicleId,
@@ -270,6 +297,9 @@ class ApiClient extends ChangeNotifier {
     required double socTarget,
     required String idempotencyKey,
     bool hourlyRounding = false,
+    String? quoteId,
+    String? optionKind,
+    String? customStart,
   }) async {
     final token = _accessToken;
     final result = await postJson(
@@ -284,6 +314,9 @@ class ApiClient extends ChangeNotifier {
         'soc_target': socTarget,
         'idempotency_key': idempotencyKey,
         'hourly_rounding': hourlyRounding,
+        'quote_id': ?quoteId,
+        'option_kind': ?optionKind,
+        'custom_start': ?customStart,
       },
     );
     if (token != null && token == _accessToken) {
@@ -291,6 +324,29 @@ class ApiClient extends ChangeNotifier {
     }
     return result;
   }
+
+  Future<Map<String, dynamic>> rescheduleRequest(
+    int requestId, {
+    required String quoteId,
+    required String optionKind,
+    String? customStart,
+  }) => postJson(
+    '/api/v1/requests/$requestId/reschedule',
+    body: {
+      'quote_id': quoteId,
+      'option_kind': optionKind,
+      'custom_start': ?customStart,
+    },
+  );
+
+  Future<Map<String, dynamic>> simulateOverstay(
+    int requestId, {
+    required int overstayMinutes,
+    bool closeSession = false,
+  }) => postJson(
+    '/api/v1/requests/$requestId/simulate-overstay',
+    body: {'overstay_minutes': overstayMinutes, 'close_session': closeSession},
+  );
 
   /// Charging without booking (`POST /requests/walk-in`): the server sets the
   /// arrival to now and queues the request at the station. Same 202 +

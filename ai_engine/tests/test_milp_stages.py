@@ -139,7 +139,7 @@ def test_identical_requests_take_shortfall_in_tie_break_order_without_changing_s
     from ai_engine.normalizer import Solution
     from ai_engine.schemas import Algorithm, SolverStatus
 
-    problem = _identical_requests(("12", "9", "10"))
+    problem = replace(_identical_requests(("12", "9", "10")), turnover_buffer_slots=0)
     solution = Solution({"12": "1", "10": "1"}, {("12", "1", 0): 1.0, ("12", "1", 1): 1.0,
                                                  ("10", "1", 2): 1.0, ("10", "1", 3): 1.0},
                         SolverStatus.FEASIBLE, Algorithm.MASTER_LP, {"12": 0.0, "10": 0.0, "9": 0.5})

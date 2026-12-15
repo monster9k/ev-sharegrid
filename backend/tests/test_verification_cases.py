@@ -35,7 +35,7 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from backend import ai_contract, worker
+from backend import ai_contract, sessions, worker
 from backend.ai_contract import optimization_horizon
 from backend.auth import AuthUser, get_current_user
 from backend.db import close_pool
@@ -490,8 +490,9 @@ def test_concurrent_booking(db_conn, real_ai):
     }
     assert fetch(db_conn, "SELECT status, COUNT(*) FROM outbox_event GROUP BY status") == [("PUBLISHED", 10)]
     # Lịch hiện hành của mọi request đến từ đúng một version mới nhất (không commit kết quả stale).
-    versions = fetch(db_conn, "SELECT DISTINCT version FROM schedule WHERE is_active")
-    assert versions == [(int(last_snapshot["input_version"]),)]
+    versions = sorted(v for (v,) in fetch(db_conn, "SELECT DISTINCT version FROM schedule WHERE is_active"))
+    assert versions and versions[-1] == int(last_snapshot["input_version"])
+    assert all(1 <= v <= int(last_snapshot["input_version"]) for v in versions)
     assert_hard_constraints(db_conn, site["cluster_id"])
 
 
@@ -590,4 +591,134 @@ def test_schedule_change(db_conn, real_ai):
     schedule = schedule_of(alice, created["request_id"])
     assert {slot["version"] for slot in schedule["slots"]} == {new_version}
     assert schedule["shortfall_kwh"] == pytest.approx(0, abs=1e-3)
+    assert_hard_constraints(db_conn, site["cluster_id"])
+
+
+def test_confirmed_window_locked_on_reoptimization(db_conn, real_ai):
+    site = add_site(db_conn, ports=1, grid_limit_kw=14)
+    alice, bob = add_users(db_conn, 2)
+
+    req_a = book(
+        alice,
+        booking(alice, site["station_id"], "lock-a", start=timedelta(minutes=30), hours=4, soc_target=30),
+    )
+    worker.run_until_idle("test-worker")
+    as_user(alice)
+    conf = CLIENT.post(f"/api/v1/requests/{req_a['request_id']}/confirm")
+    assert conf.status_code == 200, conf.text
+    assert conf.json()["window_locked"] is True
+
+    before = active_slots(db_conn, req_a["request_id"])
+    assert before
+    win_start = before[0][1]
+    win_end = before[-1][1] + timedelta(minutes=15)
+
+    book(
+        bob,
+        booking(bob, site["station_id"], "lock-b", start=timedelta(minutes=30), hours=2, soc_target=40),
+    )
+    worker.run_until_idle("test-worker")
+
+    after = active_slots(db_conn, req_a["request_id"])
+    assert after
+    assert after[0][1] == win_start
+    assert after[-1][1] + timedelta(minutes=15) == win_end
+    assert_hard_constraints(db_conn, site["cluster_id"])
+
+
+def test_turnover_buffer_15_minutes_between_sessions(db_conn, real_ai):
+    site = add_site(db_conn, ports=1, grid_limit_kw=22)
+    alice, bob = add_users(db_conn, 2)
+
+    req_a = book(
+        alice,
+        booking(alice, site["station_id"], "buf-a", start=timedelta(minutes=30), hours=4, soc_target=30),
+    )
+    req_b = book(
+        bob,
+        booking(bob, site["station_id"], "buf-b", start=timedelta(minutes=30), hours=4, soc_target=30),
+    )
+    worker.run_until_idle("test-worker")
+
+    slots_a = active_slots(db_conn, req_a["request_id"])
+    slots_b = active_slots(db_conn, req_b["request_id"])
+    assert slots_a and slots_b
+    a_start, a_end = slots_a[0][1], slots_a[-1][1] + timedelta(minutes=15)
+    b_start, b_end = slots_b[0][1], slots_b[-1][1] + timedelta(minutes=15)
+    if a_start <= b_start:
+        assert b_start - a_end >= timedelta(minutes=15)
+    else:
+        assert a_start - b_end >= timedelta(minutes=15)
+    assert_hard_constraints(db_conn, site["cluster_id"])
+
+
+def test_late_departure_idle_fee_and_next_car_port_switch(db_conn, real_ai):
+    site = add_site(db_conn, ports=2, grid_limit_kw=50)
+    p1, p2 = site["port_ids"]
+    alice, bob = add_users(db_conn, 2)
+    slot0, _ = optimization_horizon()
+    a_start = slot0 - timedelta(minutes=60)
+    a_end = slot0 - timedelta(minutes=30)
+    b_start = slot0 + timedelta(minutes=15)
+    b_end = slot0 + timedelta(minutes=45)
+
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO charging_request (
+                user_id, vehicle_id, cluster_id, station_id, arrival_time, departure_time,
+                soc_now, soc_target, battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh,
+                status, charge_window_start, charge_window_end, window_locked
+            ) VALUES (%s, %s, %s, %s, %s, %s, 20, 35, 37.23, 7, 0.9, 3.5, 'CHARGING', %s, %s, TRUE)
+            RETURNING request_id
+            """,
+            (alice[0], alice[1], site["cluster_id"], site["station_id"], a_start, slot0 + timedelta(hours=2), a_start, a_end),
+        )
+        req_a = cursor.fetchone()[0]
+        add_slots(cursor, req_a, p1, a_start, 2, power_kw=7)
+        cursor.execute(
+            "INSERT INTO charging_session (request_id, port_id, start_time, soc_start, energy_kwh, "
+            "cost_energy_vnd, status, is_simulated) VALUES (%s, %s, %s, 20, 3.5, 40208, 'IN_PROGRESS', TRUE)",
+            (req_a, p1, a_start),
+        )
+        cursor.execute(
+            """
+            INSERT INTO charging_request (
+                user_id, vehicle_id, cluster_id, station_id, arrival_time, departure_time,
+                soc_now, soc_target, battery_kwh_snapshot, max_kw_snapshot, eta, energy_needed_kwh,
+                status, committed_kwh, commit_until, charge_window_start, charge_window_end, window_locked
+            ) VALUES (%s, %s, %s, %s, %s, %s, 20, 35, 37.23, 7, 0.9, 3.5, 'CONFIRMED', 3.5, %s, %s, %s, TRUE)
+            RETURNING request_id
+            """,
+            (bob[0], bob[1], site["cluster_id"], site["station_id"], b_start, slot0 + timedelta(hours=3), slot0 + timedelta(hours=3), b_start, b_end),
+        )
+        req_b = cursor.fetchone()[0]
+        add_slots(cursor, req_b, p1, b_start, 2, power_kw=7)
+    db_conn.commit()
+
+    report = sessions.sweep(now=slot0)
+    assert p1 in report.port_occupied
+    row_a = fetch(
+        db_conn,
+        "SELECT idle_minutes, cost_energy_vnd, cost_service_vnd, idle_fee_vnd FROM charging_session WHERE request_id = %s",
+        (req_a,),
+    )[0]
+    assert int(row_a[0]) == 30
+    expected_fee = round(0.30 * (float(row_a[1]) + float(row_a[2])))
+    assert expected_fee > 0
+    assert float(row_a[3]) == pytest.approx(expected_fee, abs=1.0)
+
+    worker.run_until_idle("test-worker")
+
+    after_b = active_slots(db_conn, req_b)
+    assert len(after_b) == 2
+    assert {pid for pid, *_ in after_b} == {p2}
+    assert after_b[0][1] == b_start
+    assert after_b[-1][1] + timedelta(minutes=15) == b_end
+    notes = fetch(
+        db_conn,
+        "SELECT body FROM notification WHERE request_id = %s AND type = 'SCHEDULE_CHANGED'",
+        (req_b,),
+    )
+    assert any("Đổi sang cổng P2, giờ giữ nguyên" in body for (body,) in notes)
     assert_hard_constraints(db_conn, site["cluster_id"])

@@ -229,6 +229,11 @@ CREATE TABLE charging_request (
     commit_until TIMESTAMPTZ,
     -- Tùy chọn "Làm tròn theo giờ" (EV-N06): khối sạc bắt đầu lúc :00, dài bội số 1 giờ.
     hourly_rounding BOOLEAN NOT NULL DEFAULT FALSE,
+    option_kind TEXT,
+    charge_window_start TIMESTAMPTZ,
+    charge_window_end TIMESTAMPTZ,
+    window_locked BOOLEAN NOT NULL DEFAULT FALSE,
+    ai_recommended_cost_vnd NUMERIC(14,2),
     -- Walk-in và hàng chờ ảo theo trạm (migration 190): WAITING → HELD (giữ held_port_id tới
     -- hold_expires_at) → SEATED khi check-in, hoặc EXPIRED khi hết giờ giữ.
     is_walk_in BOOLEAN NOT NULL DEFAULT FALSE,
@@ -249,6 +254,24 @@ CREATE TABLE charging_request (
             AND held_port_id IS NULL AND hold_expires_at IS NULL)
         OR (is_walk_in AND walkin_queued_at IS NOT NULL AND walkin_status IN ('WAITING', 'HELD', 'SEATED', 'EXPIRED')
             AND (walkin_status <> 'HELD' OR (held_port_id IS NOT NULL AND hold_expires_at IS NOT NULL)))
+    ),
+    CONSTRAINT chk_request_option_kind CHECK (
+        option_kind IS NULL OR option_kind IN ('AI_RECOMMENDED', 'CHARGE_NOW', 'EARLIEST_FINISH', 'CUSTOM')
+    ),
+    CONSTRAINT chk_request_charge_window CHECK (
+        (charge_window_start IS NULL AND charge_window_end IS NULL)
+        OR (
+            charge_window_start IS NOT NULL
+            AND charge_window_end IS NOT NULL
+            AND charge_window_start < charge_window_end
+            AND charge_window_start >= arrival_time
+            AND charge_window_end <= departure_time
+            AND mod(extract(epoch FROM charge_window_start), 900) = 0
+            AND mod(extract(epoch FROM charge_window_end), 900) = 0
+        )
+    ),
+    CONSTRAINT chk_request_ai_recommended_cost CHECK (
+        ai_recommended_cost_vnd IS NULL OR ai_recommended_cost_vnd >= 0
     )
 );
 
@@ -334,10 +357,13 @@ CREATE TABLE charging_session (
     soc_end NUMERIC(5,2),
     cost_energy_vnd NUMERIC(14,2) DEFAULT 0.0,
     cost_service_vnd NUMERIC(14,2) DEFAULT 0.0,
+    idle_minutes INT NOT NULL DEFAULT 0,
+    idle_fee_vnd NUMERIC(14,2) NOT NULL DEFAULT 0.0,
     total_vnd NUMERIC(14,2) DEFAULT 0.0,
     stop_reason VARCHAR(50),
     status VARCHAR(20) DEFAULT 'IN_PROGRESS',
-    is_simulated BOOLEAN DEFAULT TRUE
+    is_simulated BOOLEAN DEFAULT TRUE,
+    CONSTRAINT chk_session_idle_non_negative CHECK (idle_minutes >= 0 AND idle_fee_vnd >= 0)
 );
 
 -- 15. notification

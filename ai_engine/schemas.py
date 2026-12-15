@@ -62,6 +62,14 @@ class PortStatus(str, Enum):
     ACTIVE = "ACTIVE"
     MAINTENANCE = "MAINTENANCE"
     OFFLINE = "OFFLINE"
+    OCCUPIED = "OCCUPIED"
+
+
+class OptionKind(str, Enum):
+    AI_RECOMMENDED = "AI_RECOMMENDED"
+    CHARGE_NOW = "CHARGE_NOW"
+    EARLIEST_FINISH = "EARLIEST_FINISH"
+    CUSTOM = "CUSTOM"
 
 
 class RequestStatus(str, Enum):
@@ -264,6 +272,7 @@ class Tariff(APIModel):
     start_time: LocalDatetime | DailyClock = Field(description="Bắt đầu theo ISO-8601 +07:00 hoặc giờ hằng ngày HH:MM tại Việt Nam.")
     end_time: LocalDatetime | DailyClock = Field(description="Kết thúc cùng kiểu với start_time. Giờ hằng ngày được qua đêm, 24:00 là cuối ngày.")
     price_vnd_kwh: NonNegativeFloat = Field(description="Đơn giá điện, VND/kWh.")
+    tariff_tier: Literal["OFF_PEAK", "NORMAL", "PEAK"] | None = Field(default=None, description="Bậc giá điện TOU tương ứng (OFF_PEAK, NORMAL hoặc PEAK).")
 
     @model_validator(mode="after")
     def validate_interval(self) -> Tariff:
@@ -300,6 +309,10 @@ class ChargingRequestIn(APIModel):
     committed_kwh: NonNegativeFloat | None = Field(default=None, description="Điện lưới đã cam kết cho cả phiên, kWh (gồm phần đã nạp), ghi khi người dùng xác nhận lịch (CONFIRMED). Chỉ cam kết số kWh, solver vẫn được dời giờ và cổng. Chỉ áp dụng cho CONFIRMED/CHARGING.")
     commit_until: LocalDatetime | None = Field(default=None, description="Thời điểm cam kết hết hiệu lực (thường là departure_time); null nghĩa là tới giờ rời.")
     hourly_rounding: bool = Field(default=False, description="Tùy chọn làm tròn theo giờ: khối sạc bắt đầu lúc :00, dài bội số 1 giờ, sạc xong xe giữ cổng tối đa 15 phút.")
+    option_kind: OptionKind | None = Field(default=None, description="Loại phương án người dùng chọn khi đặt lịch.")
+    charge_window_start: SlotDatetime | None = Field(default=None, description="Đầu khung giờ sạc đã chọn hoặc đã xác nhận, căn chẵn 15 phút, +07:00.")
+    charge_window_end: SlotDatetime | None = Field(default=None, description="Cuối khung giờ sạc đã chọn hoặc đã xác nhận (không gồm mốc này), căn chẵn 15 phút, +07:00.")
+    window_locked: bool = Field(default=False, description="Khóa cứng khung giờ sạc sau khi xác nhận; solver chỉ được đổi cổng trong đúng khung.")
 
     @model_validator(mode="after")
     def validate_interval(self) -> ChargingRequestIn:
@@ -308,6 +321,15 @@ class ChargingRequestIn(APIModel):
             raise ValueError("departure_time phải > arrival_time")
         if self.committed_kwh is not None and not is_leq(self.committed_kwh, self.energy_needed_kwh):
             raise ValueError("committed_kwh không được vượt energy_needed_kwh")
+        if (self.charge_window_start is None) != (self.charge_window_end is None):
+            raise ValueError("Phải gửi đồng thời charge_window_start và charge_window_end")
+        if self.charge_window_start is not None and self.charge_window_end is not None:
+            if self.charge_window_end <= self.charge_window_start:
+                raise ValueError("charge_window_end phải > charge_window_start")
+            if self.charge_window_start < self.arrival_time or self.charge_window_end > self.departure_time:
+                raise ValueError("Khung sạc phải nằm trong khoảng [arrival_time, departure_time]")
+        if self.window_locked and self.charge_window_start is None:
+            raise ValueError("window_locked yêu cầu có charge_window_start và charge_window_end")
         return self
 
 
@@ -607,9 +629,71 @@ class ForecastTrainResponse(APIModel):
     results: list[ForecastTrainResult] = Field(description="Kết quả từng model.")
 
 
+class OptionsRequestInput(APIModel):
+    station_id: Identifier = Field(validation_alias=AliasChoices("station_id", "station"), description="Mã trạm người dùng chọn để báo giá.")
+    connector_type: ConnectorInput = Field(validation_alias=AliasChoices("connector_type", "connector"), description="Chuẩn đầu nối của xe.")
+    arrival_time: LocalDatetime = Field(validation_alias=AliasChoices("arrival_time", "arrival"), description="Thời điểm xe đến trạm, ISO-8601 +07:00.")
+    departure_time: LocalDatetime = Field(validation_alias=AliasChoices("departure_time", "departure"), description="Thời điểm xe rời trạm, ISO-8601 +07:00.")
+    energy_needed_kwh: NonNegativeFloat = Field(description="Điện năng cần nạp từ lưới cho phiên, kWh.")
+    vehicle_max_kw: PositiveFloat = Field(validation_alias=AliasChoices("vehicle_max_kw", "max_kw"), description="Công suất sạc tối đa xe nhận được, kW.")
+    battery_capacity_kwh: PositiveFloat | None = Field(default=None, description="Dung lượng pin khả dụng của xe, kWh.")
+    current_soc_pct: float | None = Field(default=None, ge=0, le=100, description="Mức pin hiện tại khi đến trạm, phần trăm.")
+    eta: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False, description="Hiệu suất sạc; thiếu thì coi là 1.")
+    exclude_request_id: Identifier | None = Field(default=None, description="Mã request cũ cần bỏ khỏi phần tải đang chiếm khi đổi phương án.")
+
+    @model_validator(mode="after")
+    def validate_times(self) -> OptionsRequestInput:
+        if self.departure_time <= self.arrival_time:
+            raise ValueError("departure_time phải > arrival_time")
+        return self
+
+
+class OptionsRequest(APIModel):
+    snapshot: OptimizeRequest = Field(description="Snapshot cụm hiện hành gồm các yêu cầu, trạm, cổng và biểu giá.")
+    request: OptionsRequestInput = Field(description="Thông số yêu cầu sạc cần dựng phương án.")
+    custom_start: SlotDatetime | None = Field(default=None, description="Giờ bắt đầu tự chọn của người dùng, bước 15 phút, +07:00.")
+
+    @model_validator(mode="after")
+    def validate_station(self) -> OptionsRequest:
+        if all(station.station_id != self.request.station_id for station in self.snapshot.stations):
+            raise ValueError("station_id của request phải tồn tại trong snapshot.stations")
+        return self
+
+
+class OptionSlot(APIModel):
+    slot_start: SlotDatetime = Field(description="Thời điểm bắt đầu slot 15 phút, +07:00.")
+    power_kw: NonNegativeFloat = Field(description="Công suất cấp trong slot, kW.")
+    tariff_tier: Literal["OFF_PEAK", "NORMAL", "PEAK"] = Field(description="Khung giá điện TOU áp dụng cho slot.")
+    unit_price_vnd: NonNegativeFloat = Field(description="Đơn giá điện áp dụng cho slot, VND/kWh.")
+    slot_cost_vnd: NonNegativeFloat = Field(description="Tiền điện của riêng slot, VND.")
+
+
+class ScheduleOption(APIModel):
+    option_kind: OptionKind = Field(description="Loại phương án lịch sạc.")
+    charge_window_start: SlotDatetime | None = Field(default=None, description="Thời điểm bắt đầu khung sạc dự kiến, +07:00.")
+    charge_window_end: SlotDatetime | None = Field(default=None, description="Thời điểm kết thúc khung sạc dự kiến, +07:00.")
+    port_id: Identifier | None = Field(default=None, description="Mã định danh cổng dự kiến.")
+    port_code: str | None = Field(default=None, description="Mã cổng hiển thị dự kiến (P1, P2…).")
+    slots: list[OptionSlot] = Field(default_factory=list, description="Danh sách slot 15 phút cấu thành phương án.")
+    energy_kwh: NonNegativeFloat = Field(description="Tổng điện năng dự kiến nạp được, kWh.")
+    expected_soc: float | None = Field(default=None, ge=0, le=100, description="Mức pin dự kiến sau khi sạc xong, phần trăm.")
+    shortfall_kwh: NonNegativeFloat = Field(description="Điện năng còn thiếu so với nhu cầu, kWh.")
+    energy_cost_vnd: NonNegativeFloat = Field(description="Tổng tiền điện của phương án, VND.")
+    available: bool = Field(description="Phương án có đủ công suất và cổng khả dụng để đặt hay không.")
+    unavailable_reason: str | None = Field(default=None, description="Lý do cụ thể bằng tiếng Việt khi phương án không khả dụng.")
+    explanation: str = Field(min_length=1, description="Giải thích cụ thể dựa trên dữ liệu giá, cổng, khung giờ và trần công suất.")
+
+
+class OptionsResponse(APIModel):
+    options: list[ScheduleOption] = Field(description="Danh sách 3–4 phương án lịch sạc, AI_RECOMMENDED luôn đứng đầu.")
+    reference_cost_vnd: NonNegativeFloat | None = Field(default=None, description="Chi phí điện mốc Sạc ngay để so sánh tiết kiệm, VND.")
+    solve_ms: NonNegativeFloat = Field(description="Thời gian xử lý tính toán các phương án, mili giây.")
+
+
 API_SCHEMAS: tuple[type[APIModel], ...] = (
     OptimizeRequest, OptimizeResponse, BenchmarkRequest, BenchmarkResponse,
-    FeasibilityRequest, FeasibilityResponse, ForecastRequest, ForecastResponse, ForecastTrainRequest, ForecastTrainResponse,
+    FeasibilityRequest, FeasibilityResponse, OptionsRequest, OptionsResponse,
+    ForecastRequest, ForecastResponse, ForecastTrainRequest, ForecastTrainResponse,
 )
 
 

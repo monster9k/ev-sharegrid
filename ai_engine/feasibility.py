@@ -34,31 +34,45 @@ class Leftover:
     grid: list[float]
     station: dict[str, list[float]]
     occupied: dict[str, list[tuple[int, int]]]
+    buffer_slots: int = 1
 
     @classmethod
     def build(cls, p: NormProblem, power: dict[tuple[str, str, int], float]) -> Leftover:
         grid = [p.grid_cap(t) for t in range(p.T)]
         station = {sid: [s.station_power_kw] * p.T for sid, s in p.stations.items()}
+        buf = p.turnover_buffer_slots
         first: dict[str, tuple[int, str]] = {}
+        last: dict[str, int] = {}
         for (rid, pid, t), kw in power.items():
             grid[t] -= kw
             station[p.ports[pid].station_id][t] -= kw
             if rid not in first or t < first[rid][0]:
                 first[rid] = (t, pid)
+            if rid not in last or t > last[rid]:
+                last[rid] = t
         occupied: dict[str, list[tuple[int, int]]] = defaultdict(list)
         # Quy ước LLF: xe giữ cổng từ đầu khối sạc (hoặc đầu cửa sổ nếu cổng đã khóa) tới giờ rời.
         for rid, r in p.requests.items():
             if r.locked_port_id:
                 begin = max(p.first_mutable_slot, r.active_slots.start)
-                occupied[r.locked_port_id].append((min(begin, first.get(rid, (begin,))[0]), r.departure_slot))
+                start_s = min(begin, first.get(rid, (begin,))[0])
+                end_s = (max(r.locked_window[1], last.get(rid, start_s) + 1) + buf
+                         if r.locked_window is not None
+                         else max(r.departure_slot, last.get(rid, start_s) + 1 + buf))
+                occupied[r.locked_port_id].append((start_s, end_s))
             elif rid in first:
-                occupied[first[rid][1]].append((first[rid][0], r.departure_slot))
+                start_s, pid = first[rid]
+                end_s = (max(r.locked_window[1], last[rid] + 1) + buf
+                         if r.locked_window is not None
+                         else max(r.departure_slot, last[rid] + 1 + buf))
+                occupied[pid].append((start_s, end_s))
         for intervals in occupied.values():
             intervals.sort()
-        return cls(grid, station, occupied)
+        return cls(grid, station, occupied, buf)
 
     def port_free(self, port: str, a: int, b: int) -> bool:
-        return all(stop <= a or start >= b for start, stop in self.occupied.get(port, ()))
+        buf = self.buffer_slots
+        return all(stop <= a or start >= b + buf for start, stop in self.occupied.get(port, ()))
 
 
 @dataclass(slots=True)
