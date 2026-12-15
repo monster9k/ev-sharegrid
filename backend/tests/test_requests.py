@@ -11,6 +11,7 @@ from backend import ai_contract, reoptimize
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
 from backend.routes import requests as requests_route
+from backend.services import booking as booking_service
 
 
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -221,7 +222,7 @@ def response_body():
 
 def skip_booking_rules(monkeypatch):
     """Bốn điều kiện đặt lịch đọc DB thật; test trên PostgreSQL ở test_booking_validation.py."""
-    monkeypatch.setattr(requests_route, "check_booking", lambda cursor, **kwargs: None)
+    monkeypatch.setattr(booking_service, "check_booking", lambda cursor, **kwargs: None)
 
 
 def install_fake_services(monkeypatch, *, timeout=False):
@@ -231,7 +232,7 @@ def install_fake_services(monkeypatch, *, timeout=False):
     booking_db = FakeConnection((arrival, departure))
     optimization_db = FakeConnection((arrival, departure))
     connections = iter((booking_db, optimization_db))
-    monkeypatch.setattr(requests_route, "connect", lambda: next(connections))
+    monkeypatch.setattr(booking_service, "connect", lambda: next(connections))
     skip_booking_rules(monkeypatch)
     @contextmanager
     def optimization_transaction():
@@ -284,7 +285,7 @@ def test_overlapping_vehicle_request_returns_409(monkeypatch):
     now = datetime.now(TZ).replace(second=0, microsecond=0)
     booking_db = FakeConnection((now + timedelta(hours=1), now + timedelta(hours=2)))
     connections = iter((booking_db,))
-    monkeypatch.setattr(requests_route, "connect", lambda: next(connections))
+    monkeypatch.setattr(booking_service, "connect", lambda: next(connections))
     skip_booking_rules(monkeypatch)
 
     class OverlapCursor(FakeCursor):
@@ -323,7 +324,7 @@ def test_booking_outside_optimization_horizon_is_rejected_without_saving_or_queu
     monkeypatch, window_kind
 ):
     booking_db, _, calls, payload = install_fake_services(monkeypatch)
-    _, horizon_end = requests_route.optimization_horizon()
+    _, horizon_end = booking_service.optimization_horizon()
     if window_kind == "arrival_after_horizon":
         arrival = horizon_end + timedelta(minutes=15)
         departure = arrival + timedelta(hours=1)

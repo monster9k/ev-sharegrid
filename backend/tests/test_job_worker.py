@@ -376,7 +376,7 @@ def test_two_simultaneous_posts_with_the_same_key_create_one_request(world, db_c
 
 
 def test_late_replay_outside_the_horizon_returns_the_original_request_and_job(world, db_conn, monkeypatch):
-    from backend.routes import requests as requests_route
+    from backend.services import booking as booking_service
 
     alice = world["alice"]
     body = booking(alice, world["station_id"], "a-1")
@@ -385,7 +385,7 @@ def test_late_replay_outside_the_horizon_returns_the_original_request_and_job(wo
     # Giờ đã trôi: khung đặt ban đầu nằm trước horizon mới.
     start, end = optimization_horizon()
     monkeypatch.setattr(
-        requests_route, "optimization_horizon", lambda: (start + timedelta(days=1), end + timedelta(days=1))
+        booking_service, "optimization_horizon", lambda: (start + timedelta(days=1), end + timedelta(days=1))
     )
 
     replay = post_booking(alice, body)
