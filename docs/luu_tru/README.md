@@ -1,6 +1,6 @@
 # Tài liệu lưu trữ
 
-Các tệp trong thư mục này là **tài liệu thiết kế ban đầu**, giữ lại để truy vết, không mô tả trạng thái hiện tại của hệ thống.
+Các tệp PDF dưới đây nằm ở GitHub Release `data-assets-v1` (tải bằng `sh scripts/fetch_large_files.sh docs/`, xem [FILE_LON.md](../FILE_LON.md)). Chúng là **tài liệu thiết kế ban đầu**, giữ lại để truy vết, không mô tả trạng thái hiện tại của hệ thống.
 
 | Tệp | Ngày | Ghi chú |
 |---|---|---|
