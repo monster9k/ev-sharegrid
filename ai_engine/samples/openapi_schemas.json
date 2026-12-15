@@ -184,6 +184,52 @@
               "description": "Tùy chọn làm tròn theo giờ: khối sạc bắt đầu lúc :00, dài bội số 1 giờ, sạc xong xe giữ cổng tối đa 15 phút.",
               "title": "Hourly Rounding",
               "type": "boolean"
+            },
+            "option_kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OptionKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Loại phương án người dùng chọn khi đặt lịch."
+            },
+            "charge_window_start": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Đầu khung giờ sạc đã chọn hoặc đã xác nhận, căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window Start"
+            },
+            "charge_window_end": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Cuối khung giờ sạc đã chọn hoặc đã xác nhận (không gồm mốc này), căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window End"
+            },
+            "window_locked": {
+              "default": false,
+              "description": "Khóa cứng khung giờ sạc sau khi xác nhận; solver chỉ được đổi cổng trong đúng khung.",
+              "title": "Window Locked",
+              "type": "boolean"
             }
           },
           "required": [
@@ -244,6 +290,16 @@
           ],
           "title": "OpenInterval",
           "type": "object"
+        },
+        "OptionKind": {
+          "enum": [
+            "AI_RECOMMENDED",
+            "CHARGE_NOW",
+            "EARLIEST_FINISH",
+            "CUSTOM"
+          ],
+          "title": "OptionKind",
+          "type": "string"
         },
         "Port": {
           "additionalProperties": false,
@@ -317,7 +373,8 @@
           "enum": [
             "ACTIVE",
             "MAINTENANCE",
-            "OFFLINE"
+            "OFFLINE",
+            "OCCUPIED"
           ],
           "title": "PortStatus",
           "type": "string"
@@ -507,6 +564,24 @@
               "minimum": 0,
               "title": "Price Vnd Kwh",
               "type": "number"
+            },
+            "tariff_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OFF_PEAK",
+                    "NORMAL",
+                    "PEAK"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Bậc giá điện TOU tương ứng (OFF_PEAK, NORMAL hoặc PEAK).",
+              "title": "Tariff Tier"
             }
           },
           "required": [
@@ -1184,6 +1259,52 @@
               "description": "Tùy chọn làm tròn theo giờ: khối sạc bắt đầu lúc :00, dài bội số 1 giờ, sạc xong xe giữ cổng tối đa 15 phút.",
               "title": "Hourly Rounding",
               "type": "boolean"
+            },
+            "option_kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OptionKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Loại phương án người dùng chọn khi đặt lịch."
+            },
+            "charge_window_start": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Đầu khung giờ sạc đã chọn hoặc đã xác nhận, căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window Start"
+            },
+            "charge_window_end": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Cuối khung giờ sạc đã chọn hoặc đã xác nhận (không gồm mốc này), căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window End"
+            },
+            "window_locked": {
+              "default": false,
+              "description": "Khóa cứng khung giờ sạc sau khi xác nhận; solver chỉ được đổi cổng trong đúng khung.",
+              "title": "Window Locked",
+              "type": "boolean"
             }
           },
           "required": [
@@ -1355,6 +1476,16 @@
           "title": "OptimizeRequest",
           "type": "object"
         },
+        "OptionKind": {
+          "enum": [
+            "AI_RECOMMENDED",
+            "CHARGE_NOW",
+            "EARLIEST_FINISH",
+            "CUSTOM"
+          ],
+          "title": "OptionKind",
+          "type": "string"
+        },
         "Port": {
           "additionalProperties": false,
           "description": "Thông số và trạng thái một cổng sạc.",
@@ -1427,7 +1558,8 @@
           "enum": [
             "ACTIVE",
             "MAINTENANCE",
-            "OFFLINE"
+            "OFFLINE",
+            "OCCUPIED"
           ],
           "title": "PortStatus",
           "type": "string"
@@ -1617,6 +1749,24 @@
               "minimum": 0,
               "title": "Price Vnd Kwh",
               "type": "number"
+            },
+            "tariff_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OFF_PEAK",
+                    "NORMAL",
+                    "PEAK"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Bậc giá điện TOU tương ứng (OFF_PEAK, NORMAL hoặc PEAK).",
+              "title": "Tariff Tier"
             }
           },
           "required": [
@@ -2381,6 +2531,52 @@
               "description": "Tùy chọn làm tròn theo giờ: khối sạc bắt đầu lúc :00, dài bội số 1 giờ, sạc xong xe giữ cổng tối đa 15 phút.",
               "title": "Hourly Rounding",
               "type": "boolean"
+            },
+            "option_kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OptionKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Loại phương án người dùng chọn khi đặt lịch."
+            },
+            "charge_window_start": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Đầu khung giờ sạc đã chọn hoặc đã xác nhận, căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window Start"
+            },
+            "charge_window_end": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Cuối khung giờ sạc đã chọn hoặc đã xác nhận (không gồm mốc này), căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window End"
+            },
+            "window_locked": {
+              "default": false,
+              "description": "Khóa cứng khung giờ sạc sau khi xác nhận; solver chỉ được đổi cổng trong đúng khung.",
+              "title": "Window Locked",
+              "type": "boolean"
             }
           },
           "required": [
@@ -2552,6 +2748,16 @@
           "title": "OptimizeRequest",
           "type": "object"
         },
+        "OptionKind": {
+          "enum": [
+            "AI_RECOMMENDED",
+            "CHARGE_NOW",
+            "EARLIEST_FINISH",
+            "CUSTOM"
+          ],
+          "title": "OptionKind",
+          "type": "string"
+        },
         "Port": {
           "additionalProperties": false,
           "description": "Thông số và trạng thái một cổng sạc.",
@@ -2624,7 +2830,8 @@
           "enum": [
             "ACTIVE",
             "MAINTENANCE",
-            "OFFLINE"
+            "OFFLINE",
+            "OCCUPIED"
           ],
           "title": "PortStatus",
           "type": "string"
@@ -2814,6 +3021,24 @@
               "minimum": 0,
               "title": "Price Vnd Kwh",
               "type": "number"
+            },
+            "tariff_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OFF_PEAK",
+                    "NORMAL",
+                    "PEAK"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Bậc giá điện TOU tương ứng (OFF_PEAK, NORMAL hoặc PEAK).",
+              "title": "Tariff Tier"
             }
           },
           "required": [
@@ -3063,6 +3288,1095 @@
         "solve_ms"
       ],
       "title": "FeasibilityResponse",
+      "type": "object"
+    },
+    "OptionsRequest": {
+      "$defs": {
+        "ChargingRequestIn": {
+          "additionalProperties": false,
+          "description": "Nhu cầu sạc của một xe, không chứa đặc quyền theo tuổi tài khoản.",
+          "properties": {
+            "request_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã yêu cầu sạc duy nhất trong snapshot.",
+              "title": "Request Id"
+            },
+            "station_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã trạm xe đăng ký sạc.",
+              "title": "Station Id"
+            },
+            "connector_type": {
+              "$ref": "#/$defs/ConnectorType",
+              "description": "Chuẩn đầu nối xe yêu cầu."
+            },
+            "battery_capacity_kwh": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Dung lượng pin sử dụng được, kWh.",
+              "title": "Battery Capacity Kwh"
+            },
+            "current_soc_pct": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "SOC tại thời điểm snapshot, phần trăm (đã gồm điện nạp trước snapshot).",
+              "title": "Current Soc Pct"
+            },
+            "eta": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Hiệu suất sạc: kWh vào pin = kWh lưới × eta. Thiếu thì coi là 1.",
+              "title": "Eta"
+            },
+            "previous_port_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Cổng trước khi Backend chuyển phiên sang cổng hiện tại.",
+              "title": "Previous Port Id"
+            },
+            "vehicle_max_kw": {
+              "description": "Công suất sạc tối đa xe nhận được, kW.",
+              "exclusiveMinimum": 0,
+              "title": "Vehicle Max Kw",
+              "type": "number"
+            },
+            "arrival_time": {
+              "description": "Thời điểm xe đến, ISO-8601 +07:00.",
+              "format": "date-time",
+              "title": "Arrival Time",
+              "type": "string"
+            },
+            "departure_time": {
+              "description": "Thời điểm xe rời đi, ISO-8601 +07:00; phải sau khi đến.",
+              "format": "date-time",
+              "title": "Departure Time",
+              "type": "string"
+            },
+            "energy_needed_kwh": {
+              "description": "Tổng điện năng xe yêu cầu cho phiên, kWh.",
+              "minimum": 0,
+              "title": "Energy Needed Kwh",
+              "type": "number"
+            },
+            "energy_delivered_kwh": {
+              "description": "Điện năng đã cấp trước snapshot, kWh.",
+              "minimum": 0,
+              "title": "Energy Delivered Kwh",
+              "type": "number"
+            },
+            "priority_weight": {
+              "description": "Trọng số ưu tiên dương; không dựa vào tuổi tài khoản.",
+              "exclusiveMinimum": 0,
+              "title": "Priority Weight",
+              "type": "number"
+            },
+            "status": {
+              "$ref": "#/$defs/RequestStatus",
+              "description": "Trạng thái hiện tại của yêu cầu sạc."
+            },
+            "locked_port_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Cổng đã khóa cho phiên; CHARGING có khóa phải giữ nguyên cổng.",
+              "title": "Locked Port Id"
+            },
+            "committed_kwh": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Điện lưới đã cam kết cho cả phiên, kWh (gồm phần đã nạp), ghi khi người dùng xác nhận lịch (CONFIRMED). Chỉ cam kết số kWh, solver vẫn được dời giờ và cổng. Chỉ áp dụng cho CONFIRMED/CHARGING.",
+              "title": "Committed Kwh"
+            },
+            "commit_until": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Thời điểm cam kết hết hiệu lực (thường là departure_time); null nghĩa là tới giờ rời.",
+              "title": "Commit Until"
+            },
+            "hourly_rounding": {
+              "default": false,
+              "description": "Tùy chọn làm tròn theo giờ: khối sạc bắt đầu lúc :00, dài bội số 1 giờ, sạc xong xe giữ cổng tối đa 15 phút.",
+              "title": "Hourly Rounding",
+              "type": "boolean"
+            },
+            "option_kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OptionKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Loại phương án người dùng chọn khi đặt lịch."
+            },
+            "charge_window_start": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Đầu khung giờ sạc đã chọn hoặc đã xác nhận, căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window Start"
+            },
+            "charge_window_end": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Cuối khung giờ sạc đã chọn hoặc đã xác nhận (không gồm mốc này), căn chẵn 15 phút, +07:00.",
+              "title": "Charge Window End"
+            },
+            "window_locked": {
+              "default": false,
+              "description": "Khóa cứng khung giờ sạc sau khi xác nhận; solver chỉ được đổi cổng trong đúng khung.",
+              "title": "Window Locked",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "request_id",
+            "station_id",
+            "connector_type",
+            "vehicle_max_kw",
+            "arrival_time",
+            "departure_time",
+            "energy_needed_kwh",
+            "energy_delivered_kwh",
+            "priority_weight",
+            "status"
+          ],
+          "title": "ChargingRequestIn",
+          "type": "object"
+        },
+        "ConnectorType": {
+          "description": "Chuẩn đầu nối giữa xe và cổng sạc.",
+          "enum": [
+            "CCS2",
+            "Type2",
+            "CHAdeMO",
+            "AC_HOME"
+          ],
+          "title": "ConnectorType",
+          "type": "string"
+        },
+        "ControlType": {
+          "description": "Khả năng điều khiển công suất của cổng.",
+          "enum": [
+            "CONTINUOUS",
+            "ON_OFF_SWITCH"
+          ],
+          "title": "ControlType",
+          "type": "string"
+        },
+        "OpenInterval": {
+          "additionalProperties": false,
+          "description": "Một khoảng mở cửa tuyệt đối [start_time, end_time).",
+          "properties": {
+            "start_time": {
+              "description": "Thời điểm mở cửa ISO-8601 +07:00.",
+              "format": "date-time",
+              "title": "Start Time",
+              "type": "string"
+            },
+            "end_time": {
+              "description": "Thời điểm đóng cửa, không bao gồm mốc này; +07:00.",
+              "format": "date-time",
+              "title": "End Time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "start_time",
+            "end_time"
+          ],
+          "title": "OpenInterval",
+          "type": "object"
+        },
+        "OptimizeRequest": {
+          "additionalProperties": false,
+          "description": "Snapshot đầu vào của POST /ai/optimize.",
+          "properties": {
+            "cluster_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã cụm trạm cần điều phối.",
+              "title": "Cluster Id"
+            },
+            "input_version": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              ],
+              "description": "Phiên bản snapshot do Backend cấp, chuỗi hoặc số nguyên không âm.",
+              "title": "Input Version"
+            },
+            "snapshot_time": {
+              "description": "Thời điểm chụp trạng thái ISO-8601 +07:00; có thể nằm giữa slot.",
+              "format": "date-time",
+              "title": "Snapshot Time",
+              "type": "string"
+            },
+            "slot_minutes": {
+              "const": 15,
+              "description": "Độ dài slot cố định 15 phút, tương đương 0,25 giờ.",
+              "title": "Slot Minutes",
+              "type": "integer"
+            },
+            "horizon_slots": {
+              "description": "Số slot trong khoảng lập lịch.",
+              "exclusiveMinimum": 0,
+              "title": "Horizon Slots",
+              "type": "integer"
+            },
+            "previous_schedule": {
+              "description": "Lịch MPC cũ: slot đã chạy, slot hiện tại (đóng băng) và lịch tương lai đã công bố. Công suất ở slot đóng băng phải được tính đủ trong nhu cầu còn lại của snapshot; lịch tương lai chỉ dùng để phạt thay đổi và được giữ nguyên khi lịch mới không tốt hơn theo thứ tự mục tiêu.",
+              "items": {
+                "$ref": "#/$defs/ScheduleItem"
+              },
+              "title": "Previous Schedule",
+              "type": "array"
+            },
+            "grid_limit_kw": {
+              "description": "Giới hạn công suất cụm áp dụng cho mọi slot, kW.",
+              "minimum": 0,
+              "title": "Grid Limit Kw",
+              "type": "number"
+            },
+            "time_budget_ms": {
+              "default": 10000,
+              "description": "Ngân sách thời gian giải tối đa, mili giây. Không gửi thì dùng mặc định theo quy mô (DEFAULT_TIME_BUDGET_MS, hoặc LARGE_SCENARIO_TIME_BUDGET_MS từ SMALL_SCENARIO_REQUEST_LIMIT request); giá trị gửi lên được giữ nguyên.",
+              "exclusiveMinimum": 0,
+              "title": "Time Budget Ms",
+              "type": "integer"
+            },
+            "stations": {
+              "description": "Danh sách trạm và cổng thuộc cụm.",
+              "items": {
+                "$ref": "#/$defs/Station"
+              },
+              "title": "Stations",
+              "type": "array"
+            },
+            "tariffs": {
+              "description": "Các khoảng giá điện không chồng lấn; phủ thời gian cần tính phí.",
+              "items": {
+                "$ref": "#/$defs/Tariff"
+              },
+              "title": "Tariffs",
+              "type": "array"
+            },
+            "requests": {
+              "description": "Các yêu cầu sạc trong snapshot, mã không trùng.",
+              "items": {
+                "$ref": "#/$defs/ChargingRequestIn"
+              },
+              "title": "Requests",
+              "type": "array"
+            }
+          },
+          "required": [
+            "cluster_id",
+            "input_version",
+            "snapshot_time",
+            "slot_minutes",
+            "horizon_slots",
+            "grid_limit_kw",
+            "stations",
+            "tariffs",
+            "requests"
+          ],
+          "title": "OptimizeRequest",
+          "type": "object"
+        },
+        "OptionKind": {
+          "enum": [
+            "AI_RECOMMENDED",
+            "CHARGE_NOW",
+            "EARLIEST_FINISH",
+            "CUSTOM"
+          ],
+          "title": "OptionKind",
+          "type": "string"
+        },
+        "OptionsRequestInput": {
+          "additionalProperties": false,
+          "properties": {
+            "station_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã trạm người dùng chọn để báo giá.",
+              "title": "Station Id"
+            },
+            "connector_type": {
+              "$ref": "#/$defs/ConnectorType",
+              "description": "Chuẩn đầu nối của xe."
+            },
+            "arrival_time": {
+              "description": "Thời điểm xe đến trạm, ISO-8601 +07:00.",
+              "format": "date-time",
+              "title": "Arrival Time",
+              "type": "string"
+            },
+            "departure_time": {
+              "description": "Thời điểm xe rời trạm, ISO-8601 +07:00.",
+              "format": "date-time",
+              "title": "Departure Time",
+              "type": "string"
+            },
+            "energy_needed_kwh": {
+              "description": "Điện năng cần nạp từ lưới cho phiên, kWh.",
+              "minimum": 0,
+              "title": "Energy Needed Kwh",
+              "type": "number"
+            },
+            "vehicle_max_kw": {
+              "description": "Công suất sạc tối đa xe nhận được, kW.",
+              "exclusiveMinimum": 0,
+              "title": "Vehicle Max Kw",
+              "type": "number"
+            },
+            "battery_capacity_kwh": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Dung lượng pin khả dụng của xe, kWh.",
+              "title": "Battery Capacity Kwh"
+            },
+            "current_soc_pct": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mức pin hiện tại khi đến trạm, phần trăm.",
+              "title": "Current Soc Pct"
+            },
+            "eta": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Hiệu suất sạc; thiếu thì coi là 1.",
+              "title": "Eta"
+            },
+            "exclude_request_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã request cũ cần bỏ khỏi phần tải đang chiếm khi đổi phương án.",
+              "title": "Exclude Request Id"
+            }
+          },
+          "required": [
+            "station_id",
+            "connector_type",
+            "arrival_time",
+            "departure_time",
+            "energy_needed_kwh",
+            "vehicle_max_kw"
+          ],
+          "title": "OptionsRequestInput",
+          "type": "object"
+        },
+        "Port": {
+          "additionalProperties": false,
+          "description": "Thông số và trạng thái một cổng sạc.",
+          "properties": {
+            "port_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã cổng duy nhất trong toàn cụm.",
+              "title": "Port Id"
+            },
+            "port_code": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã cổng hiển thị cho người dùng (P1, P2…); thiếu thì lời giải thích dùng port_id.",
+              "title": "Port Code"
+            },
+            "connector_type": {
+              "$ref": "#/$defs/ConnectorType",
+              "description": "Chuẩn đầu nối của cổng."
+            },
+            "control_type": {
+              "$ref": "#/$defs/ControlType",
+              "description": "Kiểu điều khiển công suất."
+            },
+            "min_power_kw": {
+              "description": "Công suất nhỏ nhất khi bật, kW.",
+              "minimum": 0,
+              "title": "Min Power Kw",
+              "type": "number"
+            },
+            "max_power_kw": {
+              "description": "Công suất định mức lớn nhất, kW.",
+              "exclusiveMinimum": 0,
+              "title": "Max Power Kw",
+              "type": "number"
+            },
+            "status": {
+              "$ref": "#/$defs/PortStatus",
+              "description": "Trạng thái hoạt động của cổng."
+            }
+          },
+          "required": [
+            "port_id",
+            "connector_type",
+            "control_type",
+            "min_power_kw",
+            "max_power_kw",
+            "status"
+          ],
+          "title": "Port",
+          "type": "object"
+        },
+        "PortStatus": {
+          "description": "Trạng thái vận hành cổng sạc.",
+          "enum": [
+            "ACTIVE",
+            "MAINTENANCE",
+            "OFFLINE",
+            "OCCUPIED"
+          ],
+          "title": "PortStatus",
+          "type": "string"
+        },
+        "RequestStatus": {
+          "description": "Trạng thái vòng đời yêu cầu sạc.",
+          "enum": [
+            "PENDING",
+            "SCHEDULED",
+            "CONFIRMED",
+            "CHARGING",
+            "DONE",
+            "CANCELLED",
+            "NO_SHOW",
+            "FAILED"
+          ],
+          "title": "RequestStatus",
+          "type": "string"
+        },
+        "ScheduleItem": {
+          "additionalProperties": false,
+          "description": "Công suất một xe tại một cổng trong một slot 15 phút.",
+          "properties": {
+            "request_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã yêu cầu được cấp điện.",
+              "title": "Request Id"
+            },
+            "port_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã cổng được giữ cố định trong phiên.",
+              "title": "Port Id"
+            },
+            "slot_start": {
+              "description": "Đầu slot ISO-8601 +07:00, căn :00, :15, :30 hoặc :45.",
+              "format": "date-time",
+              "title": "Slot Start",
+              "type": "string"
+            },
+            "power_kw": {
+              "description": "Công suất cấp trong toàn slot, kW; cho phép 0.",
+              "minimum": 0,
+              "title": "Power Kw",
+              "type": "number"
+            }
+          },
+          "required": [
+            "request_id",
+            "port_id",
+            "slot_start",
+            "power_kw"
+          ],
+          "title": "ScheduleItem",
+          "type": "object"
+        },
+        "Station": {
+          "additionalProperties": false,
+          "description": "Trạm sạc với một hoặc nhiều khoảng mở cửa tuyệt đối trong snapshot.\n\nGửi cặp open_time/close_time (một khoảng) hoặc open_intervals (giờ mở cửa\nlặp theo ngày trong horizon, ví dụ 06:00-22:00 hôm nay và 06:00-22:00 ngày mai).",
+          "properties": {
+            "station_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã trạm duy nhất trong cụm.",
+              "title": "Station Id"
+            },
+            "station_power_kw": {
+              "description": "Giới hạn tổng công suất trạm, kW.",
+              "minimum": 0,
+              "title": "Station Power Kw",
+              "type": "number"
+            },
+            "open_time": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Thời điểm mở cửa ISO-8601 +07:00; dùng cùng close_time khi trạm chỉ có một khoảng mở.",
+              "title": "Open Time"
+            },
+            "close_time": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Thời điểm đóng cửa, không bao gồm mốc này; +07:00.",
+              "title": "Close Time"
+            },
+            "open_intervals": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/OpenInterval"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Các khoảng mở cửa không chồng lấn trong horizon; danh sách rỗng nghĩa là trạm đóng cửa suốt horizon.",
+              "title": "Open Intervals"
+            },
+            "ports": {
+              "description": "Danh sách cổng thuộc trạm.",
+              "items": {
+                "$ref": "#/$defs/Port"
+              },
+              "title": "Ports",
+              "type": "array"
+            }
+          },
+          "required": [
+            "station_id",
+            "station_power_kw",
+            "ports"
+          ],
+          "title": "Station",
+          "type": "object"
+        },
+        "Tariff": {
+          "additionalProperties": false,
+          "description": "Giá điện trong khoảng thời gian nửa kín [bắt đầu, kết thúc).",
+          "properties": {
+            "start_time": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "pattern": "^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$",
+                  "type": "string"
+                }
+              ],
+              "description": "Bắt đầu theo ISO-8601 +07:00 hoặc giờ hằng ngày HH:MM tại Việt Nam.",
+              "title": "Start Time"
+            },
+            "end_time": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "pattern": "^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$",
+                  "type": "string"
+                }
+              ],
+              "description": "Kết thúc cùng kiểu với start_time. Giờ hằng ngày được qua đêm, 24:00 là cuối ngày.",
+              "title": "End Time"
+            },
+            "price_vnd_kwh": {
+              "description": "Đơn giá điện, VND/kWh.",
+              "minimum": 0,
+              "title": "Price Vnd Kwh",
+              "type": "number"
+            },
+            "tariff_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OFF_PEAK",
+                    "NORMAL",
+                    "PEAK"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Bậc giá điện TOU tương ứng (OFF_PEAK, NORMAL hoặc PEAK).",
+              "title": "Tariff Tier"
+            }
+          },
+          "required": [
+            "start_time",
+            "end_time",
+            "price_vnd_kwh"
+          ],
+          "title": "Tariff",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/OptimizeRequest",
+          "description": "Snapshot cụm hiện hành gồm các yêu cầu, trạm, cổng và biểu giá."
+        },
+        "request": {
+          "$ref": "#/$defs/OptionsRequestInput",
+          "description": "Thông số yêu cầu sạc cần dựng phương án."
+        },
+        "custom_start": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Giờ bắt đầu tự chọn của người dùng, bước 15 phút, +07:00.",
+          "title": "Custom Start"
+        }
+      },
+      "required": [
+        "snapshot",
+        "request"
+      ],
+      "title": "OptionsRequest",
+      "type": "object"
+    },
+    "OptionsResponse": {
+      "$defs": {
+        "OptionKind": {
+          "enum": [
+            "AI_RECOMMENDED",
+            "CHARGE_NOW",
+            "EARLIEST_FINISH",
+            "CUSTOM"
+          ],
+          "title": "OptionKind",
+          "type": "string"
+        },
+        "OptionSlot": {
+          "additionalProperties": false,
+          "properties": {
+            "slot_start": {
+              "description": "Thời điểm bắt đầu slot 15 phút, +07:00.",
+              "format": "date-time",
+              "title": "Slot Start",
+              "type": "string"
+            },
+            "power_kw": {
+              "description": "Công suất cấp trong slot, kW.",
+              "minimum": 0,
+              "title": "Power Kw",
+              "type": "number"
+            },
+            "tariff_tier": {
+              "description": "Khung giá điện TOU áp dụng cho slot.",
+              "enum": [
+                "OFF_PEAK",
+                "NORMAL",
+                "PEAK"
+              ],
+              "title": "Tariff Tier",
+              "type": "string"
+            },
+            "unit_price_vnd": {
+              "description": "Đơn giá điện áp dụng cho slot, VND/kWh.",
+              "minimum": 0,
+              "title": "Unit Price Vnd",
+              "type": "number"
+            },
+            "slot_cost_vnd": {
+              "description": "Tiền điện của riêng slot, VND.",
+              "minimum": 0,
+              "title": "Slot Cost Vnd",
+              "type": "number"
+            }
+          },
+          "required": [
+            "slot_start",
+            "power_kw",
+            "tariff_tier",
+            "unit_price_vnd",
+            "slot_cost_vnd"
+          ],
+          "title": "OptionSlot",
+          "type": "object"
+        },
+        "ScheduleOption": {
+          "additionalProperties": false,
+          "properties": {
+            "option_kind": {
+              "$ref": "#/$defs/OptionKind",
+              "description": "Loại phương án lịch sạc."
+            },
+            "charge_window_start": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Thời điểm bắt đầu khung sạc dự kiến, +07:00.",
+              "title": "Charge Window Start"
+            },
+            "charge_window_end": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Thời điểm kết thúc khung sạc dự kiến, +07:00.",
+              "title": "Charge Window End"
+            },
+            "port_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã định danh cổng dự kiến.",
+              "title": "Port Id"
+            },
+            "port_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mã cổng hiển thị dự kiến (P1, P2…).",
+              "title": "Port Code"
+            },
+            "slots": {
+              "description": "Danh sách slot 15 phút cấu thành phương án.",
+              "items": {
+                "$ref": "#/$defs/OptionSlot"
+              },
+              "title": "Slots",
+              "type": "array"
+            },
+            "energy_kwh": {
+              "description": "Tổng điện năng dự kiến nạp được, kWh.",
+              "minimum": 0,
+              "title": "Energy Kwh",
+              "type": "number"
+            },
+            "expected_soc": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Mức pin dự kiến sau khi sạc xong, phần trăm.",
+              "title": "Expected Soc"
+            },
+            "shortfall_kwh": {
+              "description": "Điện năng còn thiếu so với nhu cầu, kWh.",
+              "minimum": 0,
+              "title": "Shortfall Kwh",
+              "type": "number"
+            },
+            "energy_cost_vnd": {
+              "description": "Tổng tiền điện của phương án, VND.",
+              "minimum": 0,
+              "title": "Energy Cost Vnd",
+              "type": "number"
+            },
+            "available": {
+              "description": "Phương án có đủ công suất và cổng khả dụng để đặt hay không.",
+              "title": "Available",
+              "type": "boolean"
+            },
+            "unavailable_reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Lý do cụ thể bằng tiếng Việt khi phương án không khả dụng.",
+              "title": "Unavailable Reason"
+            },
+            "explanation": {
+              "description": "Giải thích cụ thể dựa trên dữ liệu giá, cổng, khung giờ và trần công suất.",
+              "minLength": 1,
+              "title": "Explanation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "option_kind",
+            "energy_kwh",
+            "shortfall_kwh",
+            "energy_cost_vnd",
+            "available",
+            "explanation"
+          ],
+          "title": "ScheduleOption",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "options": {
+          "description": "Danh sách 3–4 phương án lịch sạc, AI_RECOMMENDED luôn đứng đầu.",
+          "items": {
+            "$ref": "#/$defs/ScheduleOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "reference_cost_vnd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chi phí điện mốc Sạc ngay để so sánh tiết kiệm, VND.",
+          "title": "Reference Cost Vnd"
+        },
+        "solve_ms": {
+          "description": "Thời gian xử lý tính toán các phương án, mili giây.",
+          "minimum": 0,
+          "title": "Solve Ms",
+          "type": "number"
+        }
+      },
+      "required": [
+        "options",
+        "solve_ms"
+      ],
+      "title": "OptionsResponse",
       "type": "object"
     },
     "ForecastRequest": {

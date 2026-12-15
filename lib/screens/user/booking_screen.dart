@@ -6,16 +6,16 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
-import '../../data/labels.dart';
 import '../../data/charging_time.dart';
 import '../../data/idempotency.dart';
 import '../../data/job_poller.dart';
+import '../../data/labels.dart';
+import '../../data/models.dart';
 import '../../theme.dart';
+import '../../widgets/charts.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 
-/// U5 – Form đặt lịch: chọn xe, giờ đến/lấy xe, SOC hiện tại/mục tiêu,
-/// kiểm tra 4 điều kiện trước khi gửi vào hàng đợi cụm.
 class BookingScreen extends StatefulWidget {
   const BookingScreen({
     super.key,
@@ -23,17 +23,15 @@ class BookingScreen extends StatefulWidget {
     this.prefill,
     this.client,
     this.quick = false,
+    this.rescheduleRequestId,
   });
+
   final int? stationId;
-
-  /// Mở ở luồng 1 bước "Rời lúc mấy giờ, cần bao nhiêu %": cắm sạc từ slot
-  /// 15 phút kế tiếp, chỉ hỏi giờ rời và mức pin cần.
   final bool quick;
-
-  /// Giá trị điền sẵn khi "Hủy & đặt lại" từ màn kết quả: `vehicle_id`,
-  /// `arrival_time`, `departure_time` (ISO 8601), `soc_now`, `soc_target`.
+  final int? rescheduleRequestId;
   final Map<String, dynamic>? prefill;
   final ApiClient? client;
+
   @override
   State<BookingScreen> createState() => _BookingScreenState();
 }
@@ -43,6 +41,7 @@ class _BookingScreenState extends State<BookingScreen> {
   static const _eta = 0.90;
   static const _slot = Duration(minutes: 15);
   static const _horizon = Duration(hours: 24);
+
   List<Map<String, dynamic>> _vehicles = [];
   List<Map<String, dynamic>> _stations = [];
   Map<String, dynamic>? _vehicle;
@@ -53,33 +52,39 @@ class _BookingScreenState extends State<BookingScreen> {
   double _socNow = 30;
   double _socTarget = 80;
   late bool _quick = widget.quick;
-  // Tùy chọn "Làm tròn theo giờ" (EV-N06), mặc định tắt.
   bool _hourlyRounding = false;
   bool _loadingData = false;
   bool _loadingStation = false;
+  bool _loadingQuote = false;
   bool _submitting = false;
   String? _loadError;
   String? _submitError;
+  bool _quoteFallbackAvailable = false;
   int? _conflictingRequestId;
   final _scroll = ScrollController();
 
-  /// `detail.suggestions` of the last rejected booking (ticket 13):
-  /// `TIME_WINDOW` refills the times, `STATION` switches station.
   List<Map<String, dynamic>> _suggestions = const [];
 
-  /// One `idempotency_key` per form payload: resending the same booking
-  /// (after a network error or a double tap) reuses it, so the server never
-  /// creates a duplicate request; a changed payload gets a new key.
+  int _step = 1;
+  String? _quoteId;
+  DateTime? _quoteExpiresAt;
+  List<Map<String, dynamic>> _options = const [];
+  String? _selectedKind;
+  String? _customStartIso;
+  int _remainingQuoteSeconds = 0;
+  Timer? _quoteTimer;
+  Timer? _customDebounce;
+
   String? _idempotencyKey;
   String? _keyedPayload;
 
-  /// Set after `202 Accepted`: the form is replaced by the "Đang tối ưu" view
-  /// that polls `GET /jobs/{job_id}` until the schedule exists or fails.
   int? _pendingRequestId;
   int? _pendingJobId;
   String? _jobStatus;
   String? _pollNotice;
   JobPoller? _poller;
+
+  bool get _isReschedule => widget.rescheduleRequestId != null;
 
   @override
   void initState() {
@@ -88,18 +93,19 @@ class _BookingScreenState extends State<BookingScreen> {
     _arrival = quickChargeArrival(now);
     _departure = quickChargeDeparture(now);
     _applyPrefillTimes();
+    _applyPrefillQuote();
     _loadUserData();
   }
 
   @override
   void dispose() {
     _poller?.cancel();
+    _quoteTimer?.cancel();
+    _customDebounce?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
-  /// Giữ giờ cũ nếu giờ đến chưa qua; nếu đã qua thì giữ độ dài đỗ xe cũ,
-  /// bắt đầu từ slot kế tiếp.
   void _applyPrefillTimes() {
     final prefill = widget.prefill;
     final arrival = DateTime.tryParse(
@@ -111,11 +117,20 @@ class _BookingScreenState extends State<BookingScreen> {
     if (arrival == null || departure == null || !departure.isAfter(arrival)) {
       return;
     }
-    if (arrival.isBefore(_arrival)) {
+    if (arrival.isBefore(_arrival) && !_isReschedule) {
       _departure = _arrival.add(departure.difference(arrival));
     } else {
       _arrival = arrival.toUtc();
       _departure = departure.toUtc();
+    }
+  }
+
+  void _applyPrefillQuote() {
+    final prefill = widget.prefill;
+    final quote = prefill?['quote'];
+    if (quote is Map) {
+      _applyQuotePayload(Map<String, dynamic>.from(quote));
+      _step = 2;
     }
   }
 
@@ -163,10 +178,12 @@ class _BookingScreenState extends State<BookingScreen> {
           'Chưa có trạm nào đang hoạt động để đặt lịch.',
         );
       }
+      final wantedStation =
+          widget.stationId ?? (prefill?['station_id'] as num?)?.toInt();
       final selected = stations
-          .where((station) => station['station_id'] == widget.stationId)
+          .where((station) => station['station_id'] == wantedStation)
           .firstOrNull;
-      if (widget.stationId != null && selected == null) {
+      if (wantedStation != null && selected == null) {
         if (!mounted) return;
         setState(() {
           _stations = stations;
@@ -184,6 +201,9 @@ class _BookingScreenState extends State<BookingScreen> {
         _station = station;
         _stationDetail = detail;
       });
+      if (_isReschedule && _quoteId == null) {
+        await _requestQuote();
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _loadError = _errorMessage(error));
@@ -201,6 +221,7 @@ class _BookingScreenState extends State<BookingScreen> {
       _stationDetail = null;
       _loadingStation = true;
       _loadError = null;
+      _clearQuote();
     });
     try {
       final detail = await _api.getStation(stationId);
@@ -218,21 +239,121 @@ class _BookingScreenState extends State<BookingScreen> {
     }
   }
 
-  /// Luồng 1 bước: xe cắm từ slot 15 phút kế tiếp và rời sau [hours] giờ.
+  void _clearQuote() {
+    _quoteTimer?.cancel();
+    _quoteId = null;
+    _quoteExpiresAt = null;
+    _options = const [];
+    _selectedKind = null;
+    _remainingQuoteSeconds = 0;
+  }
+
   void _leaveAfter(int hours) => setState(() {
     _arrival = _horizonStart().add(_slot);
     _departure = _arrival.add(Duration(hours: hours));
     _submitError = null;
+    _quoteFallbackAvailable = false;
+    _clearQuote();
   });
 
   void _setTarget(double target) => setState(() {
     _socTarget = target;
     if (_socNow >= target) _socNow = max(0, target - 10);
+    _clearQuote();
   });
 
-  Future<void> _submit() async {
+  void _startQuoteTimer() {
+    _quoteTimer?.cancel();
+    void tick() {
+      final exp = _quoteExpiresAt;
+      if (exp == null) {
+        _remainingQuoteSeconds = 0;
+        return;
+      }
+      final diff = exp.difference(DateTime.now().toUtc()).inSeconds;
+      _remainingQuoteSeconds = diff > 0 ? diff : 0;
+      if (_remainingQuoteSeconds == 0) {
+        _quoteTimer?.cancel();
+      }
+    }
+
+    tick();
+    if (_remainingQuoteSeconds > 0) {
+      _quoteTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) {
+          _quoteTimer?.cancel();
+          return;
+        }
+        setState(tick);
+      });
+    }
+  }
+
+  void _applyQuotePayload(Map<String, dynamic> quote, {String? preferredKind}) {
+    final rawOptions = quote['options'];
+    final options = rawOptions is List
+        ? rawOptions.whereType<Map>().map(Map<String, dynamic>.from).toList()
+        : <Map<String, dynamic>>[];
+    options.sort((a, b) {
+      final ak = a['option_kind']?.toString() ?? '';
+      final bk = b['option_kind']?.toString() ?? '';
+      if (ak == 'AI_RECOMMENDED' && bk != 'AI_RECOMMENDED') return -1;
+      if (bk == 'AI_RECOMMENDED' && ak != 'AI_RECOMMENDED') return 1;
+      return 0;
+    });
+    _quoteId = quote['quote_id']?.toString();
+    _quoteExpiresAt = DateTime.tryParse(
+      quote['expires_at']?.toString() ?? '',
+    )?.toUtc();
+    _options = options;
+
+    String? nextSelected;
+    if (preferredKind != null &&
+        options.any(
+          (o) =>
+              o['option_kind']?.toString() == preferredKind &&
+              o['available'] != false,
+        )) {
+      nextSelected = preferredKind;
+    } else if (_selectedKind != null &&
+        options.any(
+          (o) =>
+              o['option_kind']?.toString() == _selectedKind &&
+              o['available'] != false,
+        )) {
+      nextSelected = _selectedKind;
+    } else {
+      final firstAvailable = options
+          .where((o) => o['available'] != false)
+          .firstOrNull;
+      nextSelected = firstAvailable?['option_kind']?.toString();
+    }
+    _selectedKind = nextSelected;
+    _startQuoteTimer();
+  }
+
+  Map<String, dynamic>? get _selectedOption {
+    if (_selectedKind == null) return null;
+    return _options
+        .where((o) => o['option_kind']?.toString() == _selectedKind)
+        .firstOrNull;
+  }
+
+  num? get _aiCostVnd {
+    final ai = _options
+        .where((o) => o['option_kind']?.toString() == 'AI_RECOMMENDED')
+        .firstOrNull;
+    return asNum(ai?['total_vnd'] ?? ai?['energy_cost_vnd']);
+  }
+
+  bool get _quoteExpired =>
+      _quoteExpiresAt != null && _remainingQuoteSeconds <= 0;
+
+  Future<void> _requestQuote({
+    String? customStart,
+    String? selectKindAfter,
+  }) async {
     if (_quick && _arrival.isBefore(_horizonStart())) {
-      // Slot "cắm từ" đã trôi qua khi form còn mở: dời cả khung, giữ độ dài.
       final parked = _departure.difference(_arrival);
       _arrival = _horizonStart().add(_slot);
       _departure = _arrival.add(parked);
@@ -252,20 +373,98 @@ class _BookingScreenState extends State<BookingScreen> {
       );
       return;
     }
+    setState(() {
+      _loadingQuote = true;
+      _submitError = null;
+      _quoteFallbackAvailable = false;
+      _conflictingRequestId = null;
+      _suggestions = const [];
+    });
+    try {
+      final quote = await _api.quoteBooking(
+        userId: (profile['user_id'] as num).toInt(),
+        vehicleId: vehicleId.toInt(),
+        stationId: stationId.toInt(),
+        arrivalTime: formatVietnamIso(_arrival),
+        departureTime: formatVietnamIso(_departure),
+        socNow: _socNow,
+        socTarget: _socTarget,
+        hourlyRounding: _hourlyRounding,
+        customStart: customStart ?? _customStartIso,
+        excludeRequestId: widget.rescheduleRequestId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _applyQuotePayload(quote, preferredKind: selectKindAfter);
+        _step = 2;
+      });
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final isServiceDown =
+          error is ApiException &&
+          (error.statusCode == 503 || error.statusCode == 502);
+      setState(() {
+        _submitError = _errorMessage(error);
+        _quoteFallbackAvailable = isServiceDown && !_isReschedule;
+        _suggestions = error is ApiException ? error.suggestions : const [];
+        _conflictingRequestId = error is ApiException
+            ? asNum(error.details['conflicting_request_id'])?.toInt()
+            : null;
+      });
+      _revealSubmitError();
+    } finally {
+      if (mounted) setState(() => _loadingQuote = false);
+    }
+  }
+
+  Future<void> _submit({bool legacy = false}) async {
+    if (_quick && _arrival.isBefore(_horizonStart())) {
+      final parked = _departure.difference(_arrival);
+      _arrival = _horizonStart().add(_slot);
+      _departure = _arrival.add(parked);
+    }
+    final timeError = _validateTimes();
+    if (timeError != null) {
+      setState(() => _submitError = timeError);
+      return;
+    }
+    final profile = _api.currentUser;
+    final vehicleId = _vehicle?['vehicle_id'];
+    final stationId = _station?['station_id'];
+    if (profile == null || vehicleId is! num || stationId is! num) {
+      setState(
+        () => _submitError =
+            'Thiếu thông tin tài khoản, xe hoặc trạm từ máy chủ.',
+      );
+      return;
+    }
+    if (!legacy && (_quoteId == null || _selectedOption == null)) {
+      await _requestQuote();
+      return;
+    }
+    if (!legacy && _quoteExpired) {
+      setState(
+        () => _submitError = 'Báo giá đã hết hạn. Vui lòng làm mới báo giá.',
+      );
+      return;
+    }
+
     final userId = (profile['user_id'] as num).toInt();
-    final arrivalTime = _arrival.toIso8601String();
-    final departureTime = _departure.toIso8601String();
-    final idempotencyKey = _keyFor(
-      jsonEncode([
-        userId,
-        vehicleId,
-        stationId,
-        arrivalTime,
-        departureTime,
-        _socNow,
-        _socTarget,
-      ]),
-    );
+    final arrivalTime = formatVietnamIso(_arrival);
+    final departureTime = formatVietnamIso(_departure);
+    final selectedKind = legacy ? null : _selectedKind;
+    final customStart = selectedKind == 'CUSTOM'
+        ? (_customStartIso ??
+              _selectedOption?['charge_window_start']?.toString())
+        : null;
+
     setState(() {
       _submitting = true;
       _submitError = null;
@@ -273,6 +472,38 @@ class _BookingScreenState extends State<BookingScreen> {
       _suggestions = const [];
     });
     try {
+      if (_isReschedule && !legacy) {
+        final result = await _api.rescheduleRequest(
+          widget.rescheduleRequestId!,
+          quoteId: _quoteId!,
+          optionKind: selectedKind!,
+          customStart: customStart,
+        );
+        if (!mounted) return;
+        final requestId =
+            (result['request_id'] as num?)?.toInt() ??
+            widget.rescheduleRequestId!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Đã đổi sang phương án lịch sạc mới.')),
+        );
+        context.go('/schedule?requestId=$requestId', extra: result);
+        return;
+      }
+
+      final idempotencyKey = _keyFor(
+        jsonEncode([
+          userId,
+          vehicleId,
+          stationId,
+          arrivalTime,
+          departureTime,
+          _socNow,
+          _socTarget,
+          if (!legacy) selectedKind,
+          if (!legacy) _selectedOption?['charge_window_start'],
+          if (!legacy) _selectedOption?['charge_window_end'],
+        ]),
+      );
       final result = await _api.submitBooking(
         userId: userId,
         vehicleId: vehicleId.toInt(),
@@ -283,6 +514,9 @@ class _BookingScreenState extends State<BookingScreen> {
         socTarget: _socTarget,
         hourlyRounding: _hourlyRounding,
         idempotencyKey: idempotencyKey,
+        quoteId: legacy ? null : _quoteId,
+        optionKind: selectedKind,
+        customStart: customStart,
       );
       if (!mounted) return;
       final requestId = (result['request_id'] as num?)?.toInt();
@@ -301,17 +535,166 @@ class _BookingScreenState extends State<BookingScreen> {
       _startPolling(jobId);
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _submitError = _errorMessage(error);
-        _suggestions = error is ApiException ? error.suggestions : const [];
-        _conflictingRequestId = error is ApiException
-            ? asNum(error.details['conflicting_request_id'])?.toInt()
-            : null;
-      });
+      if (error is ApiException && error.code == 'QUOTE_EXPIRED') {
+        _quoteTimer?.cancel();
+        setState(() {
+          _remainingQuoteSeconds = 0;
+          _submitError =
+              'Báo giá đã hết hạn 2 phút. Hãy bấm Làm mới báo giá để cập nhật.';
+        });
+      } else {
+        setState(() {
+          _submitError = _errorMessage(error);
+          _suggestions = error is ApiException ? error.suggestions : const [];
+          _conflictingRequestId = error is ApiException
+              ? asNum(error.details['conflicting_request_id'])?.toInt()
+              : null;
+        });
+      }
       _revealSubmitError();
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  Future<void> _openCustomTimeSheet() async {
+    final slots = <DateTime>[];
+    var cursor = _arrival;
+    while (cursor.isBefore(_departure)) {
+      slots.add(cursor);
+      cursor = cursor.add(_slot);
+    }
+    if (slots.isEmpty) return;
+
+    String? pickedIso =
+        _customStartIso ??
+        _options
+            .where((o) => o['option_kind'] == 'CUSTOM')
+            .firstOrNull?['charge_window_start']
+            ?.toString();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.border,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const Gap(14),
+                  Text(
+                    'Tự chọn giờ bắt đầu sạc',
+                    style: AppFonts.display(size: 20),
+                  ),
+                  const Gap(4),
+                  MutedText(
+                    'Bước 15 phút trong khoảng xe đỗ '
+                    '${formatVietnamTime(_arrival)}–${formatVietnamTime(_departure)}. '
+                    'Báo giá tự cập nhật khi bạn chọn.',
+                    size: 13,
+                  ),
+                  const Gap(14),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final t in slots)
+                            Builder(
+                              builder: (context) {
+                                final iso = formatVietnamIso(t);
+                                final selected = pickedIso == iso;
+                                return ChoiceChip(
+                                  key: ValueKey(
+                                    'custom-slot-${formatVietnamTime(t)}',
+                                  ),
+                                  label: Text(
+                                    formatVietnamTime(t),
+                                    style: AppFonts.body(
+                                      size: 13,
+                                      weight: FontWeight.w700,
+                                      color: selected
+                                          ? AppColors.skyInk
+                                          : AppColors.ink,
+                                    ),
+                                  ),
+                                  selected: selected,
+                                  selectedColor: AppColors.sky200,
+                                  checkmarkColor: AppColors.skyInk,
+                                  backgroundColor: AppColors.bg,
+                                  side: BorderSide(
+                                    color: selected
+                                        ? AppColors.skyInk
+                                        : AppColors.border,
+                                  ),
+                                  onSelected: (_) {
+                                    setSheetState(() => pickedIso = iso);
+                                    setState(() => _customStartIso = iso);
+                                    _customDebounce?.cancel();
+                                    _customDebounce = Timer(
+                                      const Duration(milliseconds: 400),
+                                      () {
+                                        if (mounted) {
+                                          _requestQuote(
+                                            customStart: iso,
+                                            selectKindAfter: 'CUSTOM',
+                                          );
+                                        }
+                                      },
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Gap(16),
+                  AppButton(
+                    label: 'Xong',
+                    radius: 999,
+                    height: 48,
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      if (pickedIso != null &&
+                          (_customDebounce?.isActive ?? false)) {
+                        _customDebounce?.cancel();
+                        _requestQuote(
+                          customStart: pickedIso,
+                          selectKindAfter: 'CUSTOM',
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _revealSubmitError() async {
@@ -340,6 +723,7 @@ class _BookingScreenState extends State<BookingScreen> {
       _departure = departure.toUtc();
       _submitError = null;
       _suggestions = const [];
+      _clearQuote();
     });
     final stationId = (suggestion['station_id'] as num?)?.toInt();
     if (stationId != null && stationId != _station?['station_id']) {
@@ -433,7 +817,8 @@ class _BookingScreenState extends State<BookingScreen> {
     }
     final start = _horizonStart();
     final end = start.add(_horizon);
-    if (_arrival.isBefore(start) || _departure.isAfter(end)) {
+    if (!_isReschedule &&
+        (_arrival.isBefore(start) || _departure.isAfter(end))) {
       return 'Chọn giờ trong 24 giờ xếp lịch, đến ${_dateTimeLabel(end)}.';
     }
     return null;
@@ -518,14 +903,46 @@ class _BookingScreenState extends State<BookingScreen> {
         _departure = instant;
       }
       _submitError = null;
+      _clearQuote();
     });
   }
 
   static const _leaveHours = [1, 2, 4, 8];
   static const _targets = [50, 80, 90, 100];
 
-  /// Luồng 1 bước: "Rời lúc mấy giờ, cần bao nhiêu %". Pin lúc cắm và số kWh
-  /// là ước tính (chưa đọc được pin từ xe), có nhãn trên màn.
+  Widget _stepIndicator() {
+    return Row(
+      children: [
+        Expanded(
+          child: _StepPill(
+            stepNumber: '1',
+            label: 'Thông tin',
+            active: _step == 1,
+            done: _step == 2,
+            onTap: _step == 2 && !_isReschedule
+                ? () => setState(() => _step = 1)
+                : null,
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 6),
+          child: Text('·', style: TextStyle(color: AppColors.muted)),
+        ),
+        Expanded(
+          child: _StepPill(
+            stepNumber: '2',
+            label: 'Chọn lịch',
+            active: _step == 2,
+            done: false,
+            onTap: _step == 1 && _options.isNotEmpty
+                ? () => setState(() => _step = 2)
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _quickSection({required String? timeError, required bool socOk}) {
     final parked = _departure.difference(_arrival);
     return _Section(
@@ -535,7 +952,7 @@ class _BookingScreenState extends State<BookingScreen> {
           'Cắm sạc từ ${_dateTimeLabel(_arrival)} (slot 15 phút kế tiếp).',
           size: 12,
         ),
-        BoldText('Rời lúc', size: 13),
+        const BoldText('Rời lúc', size: 13),
         Wrap(
           spacing: 6,
           runSpacing: 6,
@@ -560,7 +977,7 @@ class _BookingScreenState extends State<BookingScreen> {
         MutedText('Giờ rời: ${_dateTimeLabel(_departure)}', size: 12),
         if (timeError != null)
           MutedText(timeError, color: AppColors.red, size: 12),
-        BoldText('Cần sạc tới', size: 13),
+        const BoldText('Cần sạc tới', size: 13),
         Wrap(
           spacing: 6,
           runSpacing: 6,
@@ -577,7 +994,10 @@ class _BookingScreenState extends State<BookingScreen> {
         _SocSlider(
           label: 'Pin lúc cắm (ước tính)',
           value: _socNow,
-          onChanged: (v) => setState(() => _socNow = v),
+          onChanged: (v) => setState(() {
+            _socNow = v;
+            _clearQuote();
+          }),
         ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -594,7 +1014,7 @@ class _BookingScreenState extends State<BookingScreen> {
                 : 'Mức cần sạc phải lớn hơn pin lúc cắm.',
             style: AppFonts.body(
               size: 13,
-              color: socOk ? AppColors.ink : AppColors.red,
+              color: socOk ? AppColors.skyInk : AppColors.red,
             ),
           ),
         ),
@@ -659,12 +1079,247 @@ class _BookingScreenState extends State<BookingScreen> {
                 MutedText(_pollNotice!, size: 12, color: AppColors.red),
               ],
               const Gap(8),
-              MutedText(
+              const MutedText(
                 'Lịch được xếp chung với các yêu cầu đang hoạt động trong cụm; '
                 'màn kết quả mở khi máy chủ có lịch.',
                 size: 12,
               ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildStepTwoChildren() {
+    final selected = _selectedOption;
+    final policy = selected?['idle_policy'] is Map
+        ? Map<String, dynamic>.from(selected!['idle_policy'] as Map)
+        : const <String, dynamic>{};
+    final graceMinutes = (asNum(policy['grace_minutes']) ?? 15).round();
+    final ratePct = ((asNum(policy['rate']) ?? 0.30) * 100).round();
+    final feePerBlock = asNum(policy['fee_per_block_vnd']);
+
+    final arrivalHour = _vietnamHour(_arrival);
+    final departureHour =
+        arrivalHour + _departure.difference(_arrival).inMinutes / 60.0;
+    final hasCustomCard = _options.any((o) => o['option_kind'] == 'CUSTOM');
+
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Chọn lịch sạc', style: AppFonts.display(size: 22)),
+                const Gap(2),
+                MutedText(
+                  '${_station?['name'] ?? 'Trạm sạc'} · '
+                  '${formatVietnamWeekdayDate(_arrival)} · '
+                  'Đỗ ${formatVietnamTime(_arrival)}–${formatVietnamTime(_departure)}',
+                  size: 12,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      Container(
+        key: const ValueKey('quote-countdown-bar'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: _quoteExpired ? AppColors.redBg : AppColors.bg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _quoteExpired ? AppColors.red : AppColors.border,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              _quoteExpired ? Icons.timer_off_outlined : Icons.timer_outlined,
+              size: 18,
+              color: _quoteExpired ? AppColors.red : AppColors.muted,
+            ),
+            const Gap(8),
+            Expanded(
+              child: Text(
+                _quoteExpired
+                    ? 'Báo giá đã hết hạn'
+                    : 'Báo giá còn hiệu lực ${formatCountdownMmSs(_remainingQuoteSeconds)}',
+                style: AppFonts.body(
+                  size: 13,
+                  weight: FontWeight.w600,
+                  color: _quoteExpired ? AppColors.red : AppColors.ink,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              key: const ValueKey('refresh-quote-button'),
+              onPressed: _loadingQuote ? null : () => _requestQuote(),
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Làm mới báo giá'),
+            ),
+          ],
+        ),
+      ),
+      if (_loadingQuote) const LinearProgressIndicator(minHeight: 3),
+      for (final option in _options)
+        ScheduleOptionCard(
+          key: ValueKey('option-${option['option_kind']}'),
+          option: option,
+          arrivalTime: _arrival,
+          departureTime: _departure,
+          arrivalHour: arrivalHour,
+          departureHour: departureHour,
+          selected: option['option_kind']?.toString() == _selectedKind,
+          aiCostVnd: _aiCostVnd,
+          onSelect: option['available'] == false
+              ? null
+              : () => setState(() {
+                  _selectedKind = option['option_kind']?.toString();
+                  _submitError = null;
+                }),
+          onEditCustom: option['option_kind']?.toString() == 'CUSTOM'
+              ? _openCustomTimeSheet
+              : null,
+        ),
+      if (!hasCustomCard)
+        AppCard(
+          key: const ValueKey('custom-time-trigger'),
+          onTap: _openCustomTimeSheet,
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const IconBox(AppIcons.clock, size: 42),
+              const Gap(12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    BoldText('Tự chọn giờ', size: 15),
+                    Gap(2),
+                    MutedText(
+                      'Chọn giờ bắt đầu bước 15 phút trong khoảng xe đỗ',
+                      size: 12,
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+            ],
+          ),
+        ),
+      Container(
+        key: const ValueKey('booking-policy-box'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.sky100,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.verified_user_outlined,
+              size: 20,
+              color: AppColors.skyInk,
+            ),
+            const Gap(10),
+            Expanded(
+              child: Text(
+                feePerBlock != null
+                    ? 'Sau khi xác nhận, giờ sạc được giữ cố định. Sạc xong có '
+                          '$graceMinutes phút để rời cổng; quá $graceMinutes phút '
+                          'tính $ratePct% phí sạc (≈ ${formatVnd(feePerBlock)}) mỗi 15 phút.'
+                    : 'Sau khi xác nhận, giờ sạc được giữ cố định. Sạc xong có '
+                          '$graceMinutes phút để rời cổng; quá $graceMinutes phút '
+                          'tính $ratePct% phí sạc mỗi 15 phút.',
+                style: AppFonts.body(
+                  size: 13,
+                  color: AppColors.skyInk,
+                  height: 1.45,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (_submitError != null) ErrorBanner(_submitError!),
+    ];
+  }
+
+  static double _vietnamHour(DateTime instant) {
+    final wall = vietnamWallTime(instant);
+    return wall.hour + wall.minute / 60.0;
+  }
+
+  Widget _buildActionBar({required bool userIsSignedIn, required bool allOk}) {
+    if (_step == 2) {
+      final selected = _selectedOption;
+      final selectedTotal = asNum(
+        selected?['total_vnd'] ?? selected?['energy_cost_vnd'],
+      );
+      final canSubmit =
+          !_submitting &&
+          !_loadingQuote &&
+          !_quoteExpired &&
+          selected != null &&
+          selected['available'] != false;
+      final verb = _isReschedule ? 'Đổi sang lịch này' : 'Đặt lịch này';
+      final label = _submitting
+          ? 'Đang gửi…'
+          : selectedTotal != null
+          ? '$verb · ${formatVnd(selectedTotal)}'
+          : verb;
+      return GlassActionBar(
+        children: [
+          Expanded(
+            child: AppButton(
+              key: const ValueKey('book-selected-option-btn'),
+              label: label,
+              icon: AppIcons.ai,
+              radius: 999,
+              height: 54,
+              fontSize: 15,
+              kind: canSubmit ? AppButtonKind.primary : AppButtonKind.outline,
+              onPressed: canSubmit ? () => _submit() : null,
+            ),
+          ),
+        ],
+      );
+    }
+
+    final buttonLabel = _loadingQuote
+        ? 'Đang tìm lịch phù hợp…'
+        : userIsSignedIn
+        ? 'Xem lịch sạc phù hợp'
+        : 'Đăng nhập để đặt lịch';
+    return GlassActionBar(
+      children: [
+        Expanded(
+          child: AppButton(
+            key: const ValueKey('view-options-btn'),
+            label: buttonLabel,
+            icon: AppIcons.ai,
+            radius: 999,
+            height: 54,
+            kind: allOk ? AppButtonKind.primary : AppButtonKind.outline,
+            onPressed: _loadingQuote || _submitting
+                ? null
+                : !userIsSignedIn
+                ? () => context.go(
+                    Uri(
+                      path: '/login',
+                      queryParameters: {
+                        'next': GoRouterState.of(context).uri.toString(),
+                      },
+                    ).toString(),
+                  )
+                : allOk
+                ? () => _requestQuote()
+                : null,
           ),
         ),
       ],
@@ -689,325 +1344,694 @@ class _BookingScreenState extends State<BookingScreen> {
     final stationHours = _stationDetail?['is_24h'] == true
         ? 'mở 24/7'
         : '${_stationDetail?['open_time'] ?? '—'}–${_stationDetail?['close_time'] ?? '—'}';
-    final buttonLabel = _submitting
-        ? 'Đang gửi và xếp lịch…'
-        : userIsSignedIn
-        ? 'Gửi yêu cầu & Xếp lịch'
-        : 'Đăng nhập để gửi yêu cầu';
 
     return UserScaffold(
       scrollController: _scroll,
       showSimulationTag: false,
       gap: 14,
-      actionBar: GlassActionBar(
-        children: [
-          Expanded(
-            child: AppButton(
-              label: buttonLabel,
-              icon: AppIcons.ai,
-              radius: 999,
-              height: 54,
-              kind: allOk ? AppButtonKind.primary : AppButtonKind.outline,
-              onPressed: _submitting
-                  ? null
-                  : !userIsSignedIn
-                  ? () => context.go(
-                      Uri(
-                        path: '/login',
-                        queryParameters: {
-                          'next': GoRouterState.of(context).uri.toString(),
-                        },
-                      ).toString(),
-                    )
-                  : allOk
-                  ? _submit
-                  : null,
-            ),
-          ),
-        ],
-      ),
+      actionBar: _buildActionBar(userIsSignedIn: userIsSignedIn, allOk: allOk),
       children: [
         MobileHeader(
-          title: 'Đặt lịch sạc',
-          onBack: () => context.go(
-            widget.stationId == null ? '/home' : '/station/${widget.stationId}',
-          ),
+          title: _isReschedule ? 'Đổi phương án lịch' : 'Đặt lịch sạc',
+          onBack: () {
+            if (_step == 2 && !_isReschedule) {
+              setState(() => _step = 1);
+            } else if (_isReschedule) {
+              context.go('/schedule?requestId=${widget.rescheduleRequestId}');
+            } else {
+              context.go(
+                widget.stationId == null
+                    ? '/home'
+                    : '/station/${widget.stationId}',
+              );
+            }
+          },
         ),
+        _stepIndicator(),
         if (_loadingData || _loadingStation || _submitting)
           const LinearProgressIndicator(minHeight: 3),
         if (_loadError != null) ErrorBanner(_loadError!),
-        SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: true, label: Text('Nhanh 1 bước')),
-            ButtonSegment(value: false, label: Text('Chi tiết')),
-          ],
-          selected: {_quick},
-          showSelectedIcon: false,
-          onSelectionChanged: (selection) => setState(() {
-            _quick = selection.first;
-            if (_quick && _arrival.isBefore(_horizonStart().add(_slot))) {
-              final parked = _departure.difference(_arrival);
-              _arrival = _horizonStart().add(_slot);
-              _departure = _arrival.add(parked);
-            }
-          }),
-        ),
-        AppCard(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const IconBox(AppIcons.station, size: 48),
-                  const Gap(12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: _step == 2
+              ? Column(
+                  key: const ValueKey('booking-step-2'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (
+                      var i = 0;
+                      i < _buildStepTwoChildren().length;
+                      i++
+                    ) ...[if (i > 0) const Gap(14), _buildStepTwoChildren()[i]],
+                  ],
+                )
+              : Column(
+                  key: const ValueKey('booking-step-1'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: true, label: Text('Nhanh 1 bước')),
+                        ButtonSegment(value: false, label: Text('Chi tiết')),
+                      ],
+                      selected: {_quick},
+                      showSelectedIcon: false,
+                      onSelectionChanged: (selection) => setState(() {
+                        _quick = selection.first;
+                        if (_quick &&
+                            _arrival.isBefore(_horizonStart().add(_slot))) {
+                          final parked = _departure.difference(_arrival);
+                          _arrival = _horizonStart().add(_slot);
+                          _departure = _arrival.add(parked);
+                        }
+                        _clearQuote();
+                      }),
+                    ),
+                    const Gap(14),
+                    AppCard(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const IconBox(AppIcons.station, size: 48),
+                              const Gap(12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    BoldText(
+                                      _station?['name']?.toString() ??
+                                          'Chưa chọn trạm',
+                                    ),
+                                    MutedText(
+                                      _station == null
+                                          ? 'Đang tải danh sách trạm từ máy chủ.'
+                                          : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
+                                      size: 12,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_stations.isNotEmpty &&
+                              (_stations.length > 1 || _station == null)) ...[
+                            const Gap(10),
+                            DropdownButtonFormField<int>(
+                              key: const Key('booking-station-picker'),
+                              initialValue: (_station?['station_id'] as num?)
+                                  ?.toInt(),
+                              isExpanded: true,
+                              isDense: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Đổi trạm',
+                              ),
+                              items: [
+                                for (final station in _stations)
+                                  DropdownMenuItem(
+                                    value: (station['station_id'] as num)
+                                        .toInt(),
+                                    child: Text(
+                                      '${station['name'] ?? 'Trạm'} · #${station['station_id']}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (id) {
+                                if (id != null) _selectStation(id);
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Gap(14),
+                    _Section(
+                      label: '1. Chọn xe',
                       children: [
-                        BoldText(
-                          _station?['name']?.toString() ?? 'Chưa chọn trạm',
+                        if (_vehicles.isEmpty) ...[
+                          const MutedText(
+                            'Bạn chưa đăng ký xe nào. Thêm xe để đặt lịch sạc.',
+                            size: 13,
+                          ),
+                          const Gap(8),
+                          AppButton(
+                            label: 'Thêm xe',
+                            kind: AppButtonKind.soft,
+                            height: 44,
+                            onPressed: () => context.go('/garage'),
+                          ),
+                        ] else
+                          DropdownButtonFormField<int>(
+                            initialValue: (_vehicle?['vehicle_id'] as num?)
+                                ?.toInt(),
+                            isExpanded: true,
+                            style: AppFonts.body(
+                              size: 14,
+                              weight: FontWeight.w600,
+                            ),
+                            items: [
+                              for (final vehicle in _vehicles)
+                                DropdownMenuItem(
+                                  value: (vehicle['vehicle_id'] as num).toInt(),
+                                  child: Text(
+                                    '${vehicle['nickname'] ?? vehicle['model_name']} · ${vehicle['plate_number']}${vehicle['is_default'] == true ? ' (mặc định)' : ''}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (id) => setState(() {
+                              _vehicle = _vehicles.firstWhere(
+                                (vehicle) =>
+                                    (vehicle['vehicle_id'] as num).toInt() ==
+                                    id,
+                              );
+                              _socTarget =
+                                  (_vehicle!['default_soc_target'] as num?)
+                                      ?.toDouble() ??
+                                  80;
+                              if (_socNow >= _socTarget) {
+                                _socNow = _socTarget - 10;
+                              }
+                              _clearQuote();
+                            }),
+                          ),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (_vehicle != null) ...[
+                              if (_vehicleTypeLabel case final type?)
+                                Pill.sky(type),
+                              Pill.neutral(vehicleName),
+                              Pill.neutral(_connector),
+                              Pill.neutral('Pin ${vnDec(_batteryKwh, 1)} kWh'),
+                              Pill.neutral('Tối đa ${vnDec(_maxKw, 1)} kW'),
+                            ],
+                          ],
                         ),
-                        MutedText(
-                          _station == null
-                              ? 'Đang tải danh sách trạm từ máy chủ.'
-                              : 'Cụm ${_station?['cluster_id']} · $stationHours · trần trạm ${stationPower == null ? '—' : vnDec(stationPower, 1)} kW',
-                          size: 12,
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const MutedText(
+                              'Xe và thông số được tải từ tài khoản máy chủ. ',
+                              size: 12,
+                            ),
+                            LinkText(
+                              'Quản lý xe',
+                              size: 12,
+                              onTap: () => context.go('/garage'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-              if (_stations.isNotEmpty &&
-                  (_stations.length > 1 || _station == null)) ...[
-                const Gap(10),
-                DropdownButtonFormField<int>(
-                  key: const Key('booking-station-picker'),
-                  initialValue: (_station?['station_id'] as num?)?.toInt(),
-                  isExpanded: true,
-                  isDense: true,
-                  decoration: const InputDecoration(labelText: 'Đổi trạm'),
-                  items: [
-                    for (final station in _stations)
-                      DropdownMenuItem(
-                        value: (station['station_id'] as num).toInt(),
-                        child: Text(
-                          '${station['name'] ?? 'Trạm'} · #${station['station_id']}',
-                          overflow: TextOverflow.ellipsis,
+                    const Gap(14),
+                    if (_quick)
+                      _quickSection(timeError: timeError, socOk: socOk),
+                    if (!_quick) ...[
+                      _Section(
+                        label: '2. Thời gian xe ở trạm',
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _TimeTile(
+                                  key: const Key('time-arrival'),
+                                  label: 'Giờ đến',
+                                  instant: _arrival,
+                                  onTap: () => _pick(true),
+                                ),
+                              ),
+                              const Gap(8),
+                              Expanded(
+                                child: _TimeTile(
+                                  key: const Key('time-departure'),
+                                  label: 'Giờ lấy xe',
+                                  instant: _departure,
+                                  onTap: () => _pick(false),
+                                  error: !timeOk,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (timeError != null)
+                            MutedText(
+                              timeError,
+                              color: AppColors.red,
+                              size: 12,
+                            ),
+                          SwitchListTile(
+                            key: const Key('hourly-rounding'),
+                            contentPadding: EdgeInsets.zero,
+                            value: _hourlyRounding,
+                            onChanged: (value) => setState(() {
+                              _hourlyRounding = value;
+                              _clearQuote();
+                            }),
+                            title: const BoldText(
+                              'Làm tròn theo giờ',
+                              size: 14,
+                            ),
+                            subtitle: const MutedText(
+                              'Khối sạc bắt đầu lúc :00 và dài tròn giờ. Sau khi sạc xong có 15 phút rời cổng miễn phí.',
+                              size: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Gap(14),
+                      _Section(
+                        label: '3. Mức pin',
+                        children: [
+                          _SocSlider(
+                            label: 'Pin hiện tại',
+                            value: _socNow,
+                            onChanged: (v) => setState(() {
+                              _socNow = v;
+                              _clearQuote();
+                            }),
+                          ),
+                          _SocSlider(
+                            label: 'Pin mục tiêu',
+                            value: _socTarget,
+                            onChanged: (v) => setState(() {
+                              _socTarget = v;
+                              _clearQuote();
+                            }),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.bg,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const MutedText('Năng lượng cần nạp', size: 12),
+                                Text(
+                                  socOk
+                                      ? 'Ước tính (${_socTarget.round()} − ${_socNow.round()})% × ${vnDec(_batteryKwh, 1)} kWh ÷ ${vnDec(_eta, 2)} = ${vnDec(_energy, 2)} kWh'
+                                      : 'Pin mục tiêu phải lớn hơn pin hiện tại',
+                                  style: AppFonts.numbers(
+                                    size: 16,
+                                    color: socOk
+                                        ? AppColors.ink
+                                        : AppColors.red,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const Gap(14),
+                    _Section(
+                      label: 'Kiểm tra trước khi xem lịch',
+                      children: [
+                        _Check(
+                          ok: connectorOk,
+                          title: 'Đầu nối khớp',
+                          body: connectorOk
+                              ? 'Xe $_connector – trạm có ${_compatible.length} cổng $_connector đang hoạt động ($codes).'
+                              : 'Máy chủ chưa xác nhận cổng $_connector đang hoạt động tại trạm này.',
+                        ),
+                        _Check(
+                          ok: socOk && timeOk,
+                          title: 'SOC & giờ hợp lệ',
+                          body: socOk && timeOk
+                              ? '${_socNow.round()}% < ${_socTarget.round()}% ≤ 100%, giờ lấy xe sau giờ đến.'
+                              : 'Cần pin hiện tại < pin mục tiêu ≤ 100% và giờ lấy xe sau giờ đến.',
+                        ),
+                      ],
+                    ),
+                    if (_submitError != null) ...[
+                      const Gap(14),
+                      ErrorBanner(
+                        _submitError!,
+                        actions: [
+                          if (_conflictingRequestId case final id?)
+                            TextButton(
+                              key: const Key('open-conflicting-request'),
+                              onPressed: () =>
+                                  context.go('/schedule?requestId=$id'),
+                              child: Text(
+                                'Xem ${requestRef(id).toLowerCase()} đang trùng',
+                              ),
+                            ),
+                          if (_quoteFallbackAvailable)
+                            TextButton(
+                              key: const Key('legacy-fallback-submit'),
+                              onPressed: _submitting
+                                  ? null
+                                  : () => _submit(legacy: true),
+                              child: const Text('Đặt lịch để hệ thống tự xếp'),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (_suggestions.isNotEmpty) ...[
+                      const Gap(14),
+                      _Suggestions(
+                        suggestions: _suggestions,
+                        onTimeWindow: _applyTimeWindow,
+                        onStation: _applyStation,
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class ScheduleOptionCard extends StatelessWidget {
+  const ScheduleOptionCard({
+    super.key,
+    required this.option,
+    required this.arrivalTime,
+    required this.departureTime,
+    required this.arrivalHour,
+    required this.departureHour,
+    required this.selected,
+    this.aiCostVnd,
+    this.onSelect,
+    this.onEditCustom,
+  });
+
+  final Map<String, dynamic> option;
+  final DateTime arrivalTime;
+  final DateTime departureTime;
+  final double arrivalHour;
+  final double departureHour;
+  final bool selected;
+  final num? aiCostVnd;
+  final VoidCallback? onSelect;
+  final VoidCallback? onEditCustom;
+
+  static TariffBand? _band(String? tier) => switch (tier?.toUpperCase()) {
+    'OFF_PEAK' => TariffBand.offPeak,
+    'NORMAL' => TariffBand.normal,
+    'PEAK' => TariffBand.peak,
+    _ => null,
+  };
+
+  List<TariffWindow> _tariffBands() {
+    final raw = option['slots'];
+    if (raw is! List) return const [];
+    final bands = <TariffWindow>[];
+    for (final item in raw.whereType<Map>()) {
+      final band = _band(item['tariff_tier']?.toString());
+      final dt = DateTime.tryParse(item['slot_start']?.toString() ?? '');
+      if (band == null || dt == null) continue;
+      final start = arrivalHour + dt.difference(arrivalTime).inMinutes / 60.0;
+      final price = (asNum(item['unit_price_vnd']) ?? 0).round();
+      final last = bands.lastOrNull;
+      if (last != null &&
+          last.band == band &&
+          (last.end - start).abs() < 0.01) {
+        bands[bands.length - 1] = TariffWindow(
+          last.start,
+          start + 0.25,
+          band,
+          last.price,
+        );
+      } else {
+        bands.add(TariffWindow(start, start + 0.25, band, price));
+      }
+    }
+    return bands;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = option['option_kind']?.toString() ?? 'AI_RECOMMENDED';
+    final isAi = kind == 'AI_RECOMMENDED';
+    final available = option['available'] != false;
+    final startDt = DateTime.tryParse(
+      option['charge_window_start']?.toString() ?? '',
+    );
+    final endDt = DateTime.tryParse(
+      option['charge_window_end']?.toString() ?? '',
+    );
+    final durationMin = startDt != null && endDt != null
+        ? endDt.difference(startDt).inMinutes
+        : 0;
+    final portCode = option['port_code']?.toString();
+    final energyKwh = asNum(option['energy_kwh']);
+    final expectedSoc = asNum(option['expected_soc']);
+    final shortfallKwh = asNum(option['shortfall_kwh']) ?? 0;
+    final totalVnd = asNum(option['total_vnd'] ?? option['energy_cost_vnd']);
+    final reason = option['unavailable_reason']?.toString();
+
+    final chargeStartHour = startDt == null
+        ? null
+        : arrivalHour + startDt.difference(arrivalTime).inMinutes / 60.0;
+    final chargeEndHour = endDt == null
+        ? null
+        : arrivalHour + endDt.difference(arrivalTime).inMinutes / 60.0;
+
+    final delta = !isAi && totalVnd != null && aiCostVnd != null
+        ? (totalVnd - aiCostVnd!).round()
+        : null;
+
+    final borderColor = !available
+        ? AppColors.border
+        : selected
+        ? AppColors.blue
+        : AppColors.border;
+    final bgColor = !available
+        ? AppColors.bg
+        : selected
+        ? AppColors.sky100.withValues(alpha: 0.45)
+        : Colors.white;
+
+    return Opacity(
+      opacity: available ? 1.0 : 0.62,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: borderColor,
+            width: selected && available ? 2.0 : 1.0,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: available ? onSelect : null,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (isAi)
+                              Pill.sky(optionCardBadge(kind), icon: AppIcons.ai)
+                            else
+                              Pill.neutral(optionCardBadge(kind)),
+                            if (!available) Pill.danger('Không khả dụng'),
+                            if (available && shortfallKwh > 0.001)
+                              Pill.danger('Thiếu ${vnNum(shortfallKwh)} kWh'),
+                          ],
                         ),
                       ),
+                      if (available)
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked_rounded
+                              : Icons.radio_button_off_rounded,
+                          color: selected ? AppColors.blue : AppColors.muted,
+                          size: 22,
+                        ),
+                    ],
+                  ),
+                  const Gap(10),
+                  Text(
+                    startDt != null && endDt != null
+                        ? 'Sạc ${formatVietnamTime(startDt)} → ${formatVietnamTime(endDt)}'
+                        : optionKindLabel(kind),
+                    style: AppFonts.display(
+                      size: 22,
+                      color: available ? AppColors.ink : AppColors.muted,
+                    ),
+                  ),
+                  const Gap(2),
+                  MutedText(
+                    [
+                      if (startDt != null) formatVietnamWeekdayDate(startDt),
+                      if (durationMin > 0) formatDurationVi(durationMin),
+                      if (portCode != null && portCode.isNotEmpty)
+                        'Cổng $portCode',
+                    ].join(' · '),
+                    size: 12,
+                  ),
+                  if (startDt != null && endDt != null) ...[
+                    const Gap(10),
+                    MiniTimelineBar(
+                      arrivalHour: arrivalHour,
+                      departureHour: departureHour,
+                      chargeStartHour: chargeStartHour,
+                      chargeEndHour: chargeEndHour,
+                      tariffBands: _tariffBands(),
+                      available: available,
+                    ),
                   ],
-                  onChanged: (id) {
-                    if (id != null) _selectStation(id);
-                  },
-                ),
-              ],
-            ],
-          ),
-        ),
-        _Section(
-          label: '1. Chọn xe',
-          children: [
-            if (_vehicles.isEmpty) ...[
-              const MutedText(
-                'Bạn chưa đăng ký xe nào. Thêm xe để đặt lịch sạc.',
-                size: 13,
-              ),
-              const Gap(8),
-              AppButton(
-                label: 'Thêm xe',
-                kind: AppButtonKind.soft,
-                height: 44,
-                onPressed: () => context.go('/garage'),
-              ),
-            ] else
-              DropdownButtonFormField<int>(
-                initialValue: (_vehicle?['vehicle_id'] as num?)?.toInt(),
-                isExpanded: true,
-                style: AppFonts.body(size: 14, weight: FontWeight.w600),
-                items: [
-                  for (final vehicle in _vehicles)
-                    DropdownMenuItem(
-                      value: (vehicle['vehicle_id'] as num).toInt(),
-                      child: Text(
-                        '${vehicle['nickname'] ?? vehicle['model_name']} · ${vehicle['plate_number']}${vehicle['is_default'] == true ? ' (mặc định)' : ''}',
-                        overflow: TextOverflow.ellipsis,
+                  if (available) ...[
+                    const Gap(10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            [
+                              if (energyKwh != null) '${vnNum(energyKwh)} kWh',
+                              if (expectedSoc != null)
+                                'Pin ${expectedSoc.round()}%',
+                            ].join(' · '),
+                            style: AppFonts.body(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              color: AppColors.body,
+                            ),
+                          ),
+                        ),
+                        if (totalVnd != null)
+                          Text(
+                            formatVnd(totalVnd),
+                            style: AppFonts.numbers(
+                              size: 18,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (delta != null && delta > 0) ...[
+                      const Gap(4),
+                      MutedText(
+                        '+${formatVnd(delta)} so với AI đề xuất',
+                        size: 12,
+                        color: AppColors.warning,
+                        weight: FontWeight.w600,
                       ),
-                    ),
-                ],
-                onChanged: (id) => setState(() {
-                  _vehicle = _vehicles.firstWhere(
-                    (vehicle) => (vehicle['vehicle_id'] as num).toInt() == id,
-                  );
-                  _socTarget =
-                      (_vehicle!['default_soc_target'] as num?)?.toDouble() ??
-                      80;
-                  if (_socNow >= _socTarget) _socNow = _socTarget - 10;
-                }),
-              ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                if (_vehicle != null) ...[
-                  if (_vehicleTypeLabel case final type?) Pill.sky(type),
-                  Pill.neutral(vehicleName),
-                  Pill.neutral(_connector),
-                  Pill.neutral('Pin ${vnDec(_batteryKwh, 1)} kWh'),
-                  Pill.neutral('Tối đa ${vnDec(_maxKw, 1)} kW'),
-                ],
-              ],
-            ),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                MutedText(
-                  'Xe và thông số được tải từ tài khoản máy chủ. ',
-                  size: 12,
-                ),
-                LinkText(
-                  'Quản lý xe',
-                  size: 12,
-                  onTap: () => context.go('/garage'),
-                ),
-              ],
-            ),
-          ],
-        ),
-        if (_quick) _quickSection(timeError: timeError, socOk: socOk),
-        if (!_quick)
-          _Section(
-            label: '2. Thời gian xe ở trạm',
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: _TimeTile(
-                      key: const Key('time-arrival'),
-                      label: 'Giờ đến',
-                      instant: _arrival,
-                      onTap: () => _pick(true),
-                    ),
-                  ),
-                  const Gap(8),
-                  Expanded(
-                    child: _TimeTile(
-                      key: const Key('time-departure'),
-                      label: 'Giờ lấy xe',
-                      instant: _departure,
-                      onTap: () => _pick(false),
-                      error: !timeOk,
-                    ),
-                  ),
-                ],
-              ),
-              if (timeError != null)
-                MutedText(timeError, color: AppColors.red, size: 12),
-              SwitchListTile(
-                key: const Key('hourly-rounding'),
-                contentPadding: EdgeInsets.zero,
-                value: _hourlyRounding,
-                onChanged: (value) => setState(() => _hourlyRounding = value),
-                title: const BoldText('Làm tròn theo giờ', size: 14),
-                subtitle: const MutedText(
-                  'Khối sạc bắt đầu lúc :00 và dài tròn giờ. Sạc xong vui lòng '
-                  'rời cổng trong 15 phút.',
-                  size: 12,
-                ),
-              ),
-            ],
-          ),
-        if (!_quick)
-          _Section(
-            label: '3. Mức pin',
-            children: [
-              _SocSlider(
-                label: 'Pin hiện tại',
-                value: _socNow,
-                onChanged: (v) => setState(() => _socNow = v),
-              ),
-              _SocSlider(
-                label: 'Pin mục tiêu',
-                value: _socTarget,
-                onChanged: (v) => setState(() => _socTarget = v),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.bg,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    MutedText('Năng lượng cần nạp', size: 12),
+                    ],
+                  ],
+                  if (!available && reason != null && reason.isNotEmpty) ...[
+                    const Gap(8),
                     Text(
-                      socOk
-                          ? 'Ước tính (${_socTarget.round()} − ${_socNow.round()})% × ${vnDec(_batteryKwh, 1)} kWh ÷ ${vnDec(_eta, 2)} = ${vnDec(_energy, 2)} kWh'
-                          : 'Pin mục tiêu phải lớn hơn pin hiện tại',
-                      style: AppFonts.numbers(
-                        size: 16,
-                        color: socOk ? AppColors.ink : AppColors.red,
+                      reason,
+                      style: AppFonts.body(
+                        size: 12,
+                        color: AppColors.red,
+                        weight: FontWeight.w600,
                       ),
                     ),
                   ],
+                  if (onEditCustom != null) ...[
+                    const Gap(8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: onEditCustom,
+                        icon: const Icon(AppIcons.clock, size: 16),
+                        label: const Text('Đổi giờ bắt đầu'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StepPill extends StatelessWidget {
+  const _StepPill({
+    required this.stepNumber,
+    required this.label,
+    required this.active,
+    required this.done,
+    this.onTap,
+  });
+
+  final String stepNumber;
+  final String label;
+  final bool active;
+  final bool done;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = active
+        ? AppColors.sky200
+        : done
+        ? AppColors.successBg
+        : AppColors.bg;
+    final fg = active
+        ? AppColors.skyInk
+        : done
+        ? AppColors.success
+        : AppColors.muted;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (done)
+                Icon(Icons.check_circle_rounded, size: 15, color: fg)
+              else
+                Text(
+                  stepNumber,
+                  style: AppFonts.body(
+                    size: 12,
+                    weight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+              const Gap(6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppFonts.body(
+                    size: 12,
+                    weight: FontWeight.w700,
+                    color: fg,
+                  ),
                 ),
               ),
             ],
           ),
-        _Section(
-          label: 'Kiểm tra trước khi gửi',
-          children: [
-            _Check(
-              ok: connectorOk,
-              title: 'Đầu nối khớp',
-              body: connectorOk
-                  ? 'Xe $_connector – trạm có ${_compatible.length} cổng $_connector đang hoạt động ($codes). Máy chủ sẽ xếp cổng.'
-                  : 'Máy chủ chưa xác nhận cổng $_connector đang hoạt động tại trạm này.',
-            ),
-            _Check(
-              ok: socOk && timeOk,
-              title: 'SOC & giờ hợp lệ',
-              body: socOk && timeOk
-                  ? '${_socNow.round()}% < ${_socTarget.round()}% ≤ 100%, giờ lấy xe sau giờ đến.'
-                  : 'cần pin hiện tại < pin mục tiêu ≤ 100% và giờ lấy xe sau giờ đến.',
-            ),
-            _Check(
-              ok: allOk,
-              title: 'Đưa vào hàng đợi',
-              body: allOk
-                  ? 'Yêu cầu sẽ được gửi tới máy chủ để xếp cùng các yêu cầu đang hoạt động.'
-                  : 'Đăng nhập, chọn xe/trạm hợp lệ và sửa các mục chưa đạt.',
-            ),
-            MutedText(
-              'Lịch trùng của xe, giờ mở cửa và độ dài phiên do máy chủ kiểm khi nhận yêu cầu.',
-              size: 12,
-            ),
-          ],
         ),
-        if (_submitError != null)
-          ErrorBanner(
-            _submitError!,
-            actions: [
-              if (_conflictingRequestId case final id?)
-                TextButton(
-                  key: const Key('open-conflicting-request'),
-                  onPressed: () => context.go('/schedule?requestId=$id'),
-                  child: Text('Xem ${requestRef(id).toLowerCase()} đang trùng'),
-                ),
-            ],
-          ),
-        if (_suggestions.isNotEmpty)
-          _Suggestions(
-            suggestions: _suggestions,
-            onTimeWindow: _applyTimeWindow,
-            onStation: _applyStation,
-          ),
-      ],
+      ),
     );
   }
 }
@@ -1068,7 +2092,7 @@ class _Suggestions extends StatelessWidget {
           ],
           if (stations.isNotEmpty) ...[
             const Gap(10),
-            MutedText('Trạm khác phù hợp (giữ nguyên giờ):', size: 12),
+            const MutedText('Trạm khác phù hợp (giữ nguyên giờ):', size: 12),
             const Gap(6),
             Wrap(
               spacing: 6,

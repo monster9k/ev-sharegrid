@@ -54,22 +54,31 @@ def test_confirm_promises_the_energy_the_current_schedule_delivers_until_departu
     response = CLIENT.post(f"/api/v1/requests/{request_id}/confirm")
 
     assert response.status_code == 200, response.text
-    assert response.json() == {
-        "request_id": request_id,
-        "status": "CONFIRMED",
-        "committed_kwh": 8.75,
-        "commit_until": "2026-12-20T22:00:00+07:00",
-    }
+    body = response.json()
+    assert body["request_id"] == request_id
+    assert body["status"] == "CONFIRMED"
+    assert body["committed_kwh"] == 8.75
+    assert body["commit_until"] == "2026-12-20T22:00:00+07:00"
+    assert body["window_locked"] is True
+    assert body["charge_window_start"] == "2026-12-20T20:00:00+07:00"
+    assert body["charge_window_end"] == "2026-12-20T22:00:00+07:00"
+    assert "Giữ khung 20:00–22:00 ngày 20/12" in body["commitment_text"]
+    assert "không đổi giờ" in body["commitment_text"]
+    assert "dời giờ" not in body["commitment_text"]
     with db_conn.cursor() as cursor:
         cursor.execute(
-            "SELECT status, committed_kwh, commit_until FROM charging_request WHERE request_id = %s",
+            "SELECT status, committed_kwh, commit_until, window_locked, charge_window_start, charge_window_end "
+            "FROM charging_request WHERE request_id = %s",
             (request_id,),
         )
-        status, committed_kwh, commit_until = cursor.fetchone()
+        status, committed_kwh, commit_until, window_locked, win_start, win_end = cursor.fetchone()
     db_conn.commit()
     assert status == "CONFIRMED"
     assert float(committed_kwh) == 8.75
     assert commit_until == datetime(2026, 12, 20, 22, 0, tzinfo=TZ)
+    assert window_locked is True
+    assert win_start == datetime(2026, 12, 20, 20, 0, tzinfo=TZ)
+    assert win_end == datetime(2026, 12, 20, 22, 0, tzinfo=TZ)
 
     # Xác nhận lại không đổi cam kết đang có, kể cả khi lịch đã khác.
     with db_conn.cursor() as cursor:

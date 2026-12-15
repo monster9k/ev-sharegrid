@@ -44,6 +44,41 @@ String formatVietnamTime(DateTime instant) {
 String formatChargingDate(DateTime date) =>
     '${_twoDigits(date.day)}/${_twoDigits(date.month)}/${date.year}';
 
+String formatVietnamShortDate(DateTime instant) {
+  final d = vietnamWallTime(instant);
+  return '${_twoDigits(d.day)}/${_twoDigits(d.month)}';
+}
+
+String formatVietnamWeekdayDate(DateTime instant) {
+  final d = vietnamWallTime(instant);
+  const names = {
+    DateTime.monday: 'Thứ Hai',
+    DateTime.tuesday: 'Thứ Ba',
+    DateTime.wednesday: 'Thứ Tư',
+    DateTime.thursday: 'Thứ Năm',
+    DateTime.friday: 'Thứ Sáu',
+    DateTime.saturday: 'Thứ Bảy',
+    DateTime.sunday: 'Chủ Nhật',
+  };
+  return '${names[d.weekday] ?? ''} ${_twoDigits(d.day)}/${_twoDigits(d.month)}';
+}
+
+String formatDurationVi(int minutes) {
+  if (minutes <= 0) return '0 phút';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m phút';
+  if (m == 0) return '$h giờ';
+  return '$h giờ $m phút';
+}
+
+String formatCountdownMmSs(int totalSeconds) {
+  final clamped = totalSeconds < 0 ? 0 : totalSeconds;
+  final m = clamped ~/ 60;
+  final s = clamped % 60;
+  return '$m:${_twoDigits(s)}';
+}
+
 /// ISO 8601 in Vietnam time with an explicit offset, e.g.
 /// `2026-12-10T17:30:00+07:00`, as the API expects.
 String formatVietnamIso(DateTime instant) {

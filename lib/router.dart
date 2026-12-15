@@ -58,18 +58,25 @@ List<RouteBase> _userRoutes(ApiClient client) => [
   ),
   GoRoute(
     path: '/booking',
-    pageBuilder: (context, state) => NoTransitionPage(
-      key: state.pageKey,
-      child: BookingScreen(
-        key: ValueKey(state.uri.toString()),
-        stationId: int.tryParse(state.uri.queryParameters['stationId'] ?? ''),
-        quick: state.uri.queryParameters['mode'] == 'quick',
-        prefill: state.extra is Map<String, dynamic>
-            ? state.extra as Map<String, dynamic>
-            : null,
-        client: client,
-      ),
-    ),
+    pageBuilder: (context, state) {
+      final extra = state.extra is Map<String, dynamic>
+          ? state.extra as Map<String, dynamic>
+          : null;
+      final rescheduleId =
+          int.tryParse(state.uri.queryParameters['rescheduleId'] ?? '') ??
+          (extra?['reschedule_request_id'] as num?)?.toInt();
+      return NoTransitionPage(
+        key: state.pageKey,
+        child: BookingScreen(
+          key: ValueKey(state.uri.toString()),
+          stationId: int.tryParse(state.uri.queryParameters['stationId'] ?? ''),
+          quick: state.uri.queryParameters['mode'] == 'quick',
+          rescheduleRequestId: rescheduleId,
+          prefill: extra,
+          client: client,
+        ),
+      );
+    },
   ),
   GoRoute(
     path: '/schedule',

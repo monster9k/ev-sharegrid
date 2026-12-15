@@ -181,6 +181,22 @@ class _SessionsScreenState extends State<SessionsScreen> {
     );
   }
 
+  Future<void> _simulateOverstay(int id, int minutes) => _act(
+    id,
+    () => _api.simulateOverstay(id, overstayMinutes: minutes),
+    notice: (result) {
+      final fee = asNum(result['idle_fee_vnd']) ?? 0;
+      return [
+        'Mô phỏng rời trễ $minutes phút (#$id)',
+        fee > 0
+            ? 'phí chiếm cổng ${formatVnd(fee)}'
+            : 'trong thời gian ân hạn miễn phí',
+        if (result['port_occupied_triggered'] == true)
+          'đã điều phối lại xe kế tiếp',
+      ].join(' · ');
+    },
+  );
+
   String _time(Object? value) {
     final time = DateTime.tryParse(value?.toString() ?? '');
     return time == null
@@ -296,14 +312,14 @@ class _SessionsScreenState extends State<SessionsScreen> {
                             label: Text(filter.label),
                             selected: _filter == filter,
                             selectedColor: AppColors.sky200,
-                            checkmarkColor: AppColors.blue,
+                            checkmarkColor: AppColors.skyInk,
                             labelStyle: AppFonts.body(
                               size: 13,
                               weight: _filter == filter
                                   ? FontWeight.w600
                                   : FontWeight.w400,
                               color: _filter == filter
-                                  ? AppColors.blue800
+                                  ? AppColors.skyInk
                                   : AppColors.body,
                             ),
                             onSelected: (_) => setState(() => _filter = filter),
@@ -378,7 +394,24 @@ class _SessionsScreenState extends State<SessionsScreen> {
         row['port_id'] != null ||
         response?['session_id'] != null;
     final hasEnergyOrCost =
-        row['energy_needed_kwh'] != null || row['estimated_cost_vnd'] != null;
+        row['energy_needed_kwh'] != null ||
+        row['estimated_cost_vnd'] != null ||
+        row['total_vnd'] != null;
+    final chargeStart = DateTime.tryParse(
+      (row['charge_start'] ?? row['charge_window_start'])?.toString() ?? '',
+    );
+    final chargeEnd = DateTime.tryParse(
+      (row['charge_end'] ?? row['charge_window_end'])?.toString() ?? '',
+    );
+    final displayCost = asNum(row['total_vnd'] ?? row['estimated_cost_vnd']);
+    final chargeSummary = chargeStart != null && chargeEnd != null
+        ? [
+            'Sạc ${formatVietnamTime(chargeStart)}–${formatVietnamTime(chargeEnd)}',
+            formatVietnamShortDate(chargeStart),
+            if (row['port_code'] != null) 'Cổng ${row['port_code']}',
+            if (displayCost != null) formatVnd(displayCost),
+          ].join(' · ')
+        : null;
 
     return SizedBox(
       width: double.infinity,
@@ -386,7 +419,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Hàng 1: Tên trạm bên trái + Pill trạng thái bên phải
             Row(
               children: [
                 Expanded(
@@ -404,8 +436,40 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 ),
               ],
             ),
+            if (chargeSummary != null) ...[
+              const Gap(8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.sky100,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.bolt_rounded,
+                      size: 16,
+                      color: AppColors.skyInk,
+                    ),
+                    const Gap(6),
+                    Expanded(
+                      child: Text(
+                        chargeSummary,
+                        style: AppFonts.body(
+                          size: 13,
+                          weight: FontWeight.w700,
+                          color: AppColors.skyInk,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const Gap(10),
-            // Hàng 2: Thời gian Đến - Rời kèm icon, cổng/phiên sạc, năng lượng/chi phí
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
@@ -431,7 +495,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                       ),
                     ],
                   ),
-                  if (hasPortOrSession) ...[
+                  if (hasPortOrSession && chargeSummary == null) ...[
                     const Gap(6),
                     Row(
                       children: [
@@ -475,8 +539,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
                             [
                               if (row['energy_needed_kwh'] != null)
                                 'Nhu cầu: ${vnNum(row['energy_needed_kwh'])} kWh',
-                              if (row['estimated_cost_vnd'] != null)
-                                'Chi phí: ${formatVnd(row['estimated_cost_vnd'])}',
+                              if (displayCost != null && chargeSummary == null)
+                                'Chi phí: ${formatVnd(displayCost)}',
+                              if ((asNum(row['idle_fee_vnd']) ?? 0) > 0)
+                                'Phí chiếm cổng: ${formatVnd(row['idle_fee_vnd'] as num)}',
                             ].join(' · '),
                             style: AppFonts.body(
                               size: 12,
@@ -492,7 +558,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
             ),
             if (charging) ...[const Gap(10), _progressPanel(id)],
             const Gap(12),
-            // Hàng 3: Cụm nút hành động căn đều ngang nhau
             Row(
               children: [
                 Expanded(
@@ -547,6 +612,64 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   ),
                 ],
               ),
+              const Gap(10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.bg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Row(
+                      children: [
+                        Expanded(
+                          child: MutedText(
+                            'Trình diễn rời trễ & phí chiếm cổng',
+                            size: 11.5,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        SimTag(text: 'Mô phỏng rời trễ'),
+                      ],
+                    ),
+                    const Gap(8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: AppButton(
+                            key: ValueKey('demo-overstay-20-$id'),
+                            label: 'Rời trễ 20 phút',
+                            kind: AppButtonKind.outline,
+                            height: 40,
+                            radius: 999,
+                            fontSize: 12,
+                            onPressed: busy
+                                ? null
+                                : () => _simulateOverstay(id, 20),
+                          ),
+                        ),
+                        const Gap(8),
+                        Expanded(
+                          child: AppButton(
+                            key: ValueKey('demo-overstay-40-$id'),
+                            label: 'Rời trễ 40 phút',
+                            kind: AppButtonKind.danger,
+                            height: 40,
+                            radius: 999,
+                            fontSize: 12,
+                            onPressed: busy
+                                ? null
+                                : () => _simulateOverstay(id, 40),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ],
             if (canReportLate)
               Align(
@@ -568,8 +691,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
     );
   }
 
-  /// Live numbers come from `GET /progress`, an estimate from the committed
-  /// schedule (no telemetry), so they always carry the "Mô phỏng" label.
   Widget _progressPanel(int id) => FutureBuilder<Map<String, dynamic>>(
     future: _progress.putIfAbsent(id, () => _api.getRequestProgress(id)),
     builder: (context, snapshot) {
@@ -585,18 +706,33 @@ class _SessionsScreenState extends State<SessionsScreen> {
       final target = progress['soc_target'];
       final delivered = progress['energy_delivered_kwh'];
       final minutes = progress['time_remaining_minutes'];
+      final isOverstaying = progress['is_overstaying'] == true;
+      final isChargingIdle = progress['is_charging_idle_fee'] == true;
+      final graceRemaining = (asNum(progress['grace_remaining_seconds']) ?? 0)
+          .round();
+      final feePerBlock = asNum(progress['fee_per_block_vnd']) ?? 0;
+      final idleFee = asNum(progress['idle_fee_vnd']) ?? 0;
+      final showIdleBanner =
+          isOverstaying || isChargingIdle || idleFee > 0 || graceRemaining > 0;
+
       return Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: AppColors.sky100,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Expanded(child: BoldText('Tiến độ phiên sạc', size: 13)),
+                const Expanded(
+                  child: BoldText(
+                    'Tiến độ phiên sạc',
+                    size: 13,
+                    color: AppColors.skyInk,
+                  ),
+                ),
                 if (progress['is_simulated'] != false) Pill.warning('Mô phỏng'),
               ],
             ),
@@ -606,7 +742,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 target is num
                     ? 'Pin ~${soc.round()}% / ${target.round()}%'
                     : 'Pin ~${soc.round()}%',
-                style: AppFonts.body(size: 13, color: AppColors.navy),
+                style: AppFonts.body(size: 13, color: AppColors.skyInk),
               ),
             if (soc is num && target is num && target > 0) ...[
               const Gap(4),
@@ -620,15 +756,127 @@ class _SessionsScreenState extends State<SessionsScreen> {
               children: [
                 if (delivered is num)
                   MutedText('Đã nạp ${vnDec(delivered)} kWh', size: 12),
-                if (minutes is num)
+                if (minutes is num && !isOverstaying)
                   MutedText('Còn ${minutes.round()} phút', size: 12),
                 if (progress['port_code'] case final Object port)
                   MutedText('Cổng $port', size: 12),
               ],
             ),
+            if (showIdleBanner) ...[
+              const Gap(8),
+              IdleExitBanner(
+                graceRemainingSeconds: graceRemaining,
+                isChargingIdleFee: isChargingIdle || idleFee > 0,
+                feePerBlockVnd: feePerBlock,
+                idleFeeVnd: idleFee,
+              ),
+            ],
           ],
         ),
       );
     },
   );
+}
+
+class IdleExitBanner extends StatefulWidget {
+  const IdleExitBanner({
+    super.key,
+    required this.graceRemainingSeconds,
+    required this.isChargingIdleFee,
+    required this.feePerBlockVnd,
+    required this.idleFeeVnd,
+  });
+
+  final int graceRemainingSeconds;
+  final bool isChargingIdleFee;
+  final num feePerBlockVnd;
+  final num idleFeeVnd;
+
+  @override
+  State<IdleExitBanner> createState() => _IdleExitBannerState();
+}
+
+class _IdleExitBannerState extends State<IdleExitBanner> {
+  late int _remaining = widget.graceRemainingSeconds;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _armTimer();
+  }
+
+  @override
+  void didUpdateWidget(IdleExitBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.graceRemainingSeconds != widget.graceRemainingSeconds ||
+        oldWidget.isChargingIdleFee != widget.isChargingIdleFee) {
+      _remaining = widget.graceRemainingSeconds;
+      _armTimer();
+    }
+  }
+
+  void _armTimer() {
+    _timer?.cancel();
+    if (!widget.isChargingIdleFee && _remaining > 0) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) {
+          _timer?.cancel();
+          return;
+        }
+        setState(() {
+          if (_remaining > 0) _remaining--;
+          if (_remaining <= 0) _timer?.cancel();
+        });
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final overLimit = widget.isChargingIdleFee || _remaining <= 0;
+    return AnimatedContainer(
+      key: const ValueKey('idle-exit-banner'),
+      duration: const Duration(milliseconds: 220),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: overLimit ? AppColors.redBg : AppColors.successBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: overLimit
+              ? AppColors.red.withValues(alpha: 0.5)
+              : AppColors.success.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            overLimit ? Icons.warning_amber_rounded : Icons.timer_outlined,
+            size: 17,
+            color: overLimit ? AppColors.red : AppColors.success,
+          ),
+          const Gap(8),
+          Expanded(
+            child: Text(
+              overLimit
+                  ? 'Đang tính phí chiếm cổng: ${formatVnd(widget.feePerBlockVnd)} / 15 phút · đã tính ${formatVnd(widget.idleFeeVnd)}'
+                  : 'Còn ${formatCountdownMmSs(_remaining)} để rời cổng miễn phí',
+              style: AppFonts.body(
+                size: 12.5,
+                weight: FontWeight.w700,
+                color: overLimit ? AppColors.red : AppColors.success,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

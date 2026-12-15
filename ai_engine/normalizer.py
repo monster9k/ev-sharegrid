@@ -6,9 +6,10 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Iterator, Literal
 
+from . import settings
 from .settings import COMMIT_EPS_KWH, EPS_KW, is_zero, snap
 from .schemas import (
-    ConnectorType, ControlType, OptimizeRequest, PortStatus, RequestStatus,
+    ConnectorType, ControlType, OptionKind, OptimizeRequest, PortStatus, RequestStatus,
     ScheduleItem, Tariff, Algorithm, FallbackReason, SolverStatus, ChargingRequestIn,
 )
 
@@ -162,6 +163,10 @@ class NormRequest:
     commit_soft: bool = False
     # Tùy chọn làm tròn theo giờ: khối bắt đầu lúc :00, dài bội số 1 giờ, giữ cổng tối đa 1 slot sau khi sạc xong.
     hourly_rounding: bool = False
+    option_kind: OptionKind | None = None
+    window_locked: bool = False
+    locked_window: tuple[int, int] | None = None
+    preferred_window: tuple[int, int] | None = None
 
 
 def hour_slot(p: "NormProblem", t: int) -> bool:
@@ -194,6 +199,8 @@ class NormProblem:
     prior_on_slot: dict[str, int] = field(default_factory=dict)
     # Trần riêng từng slot cho bài toán con của Master LP; None nghĩa là dùng grid_limit_kw.
     grid_limit_by_slot: tuple[float, ...] | None = None
+    tariff_tier: tuple[str, ...] = ()
+    turnover_buffer_slots: int = 1
 
     def grid_cap(self, t: int) -> float:
         """Trần công suất cụm (hoặc ngân sách trạm do Master LP cấp) tại slot t."""
@@ -206,27 +213,38 @@ def _minutes(clock: str) -> int:
     return hour * 60 + minute
 
 
-def _prices(tariffs: list[Tariff], t0: datetime, count: int) -> tuple[float, ...]:
-    """Tính giá bình quân theo thời lượng và phát hiện thiếu hoặc trùng giá."""
+def _infer_tier(price: float) -> str:
+    if price <= 1800:
+        return "OFF_PEAK"
+    if price >= 3500:
+        return "PEAK"
+    return "NORMAL"
+
+
+def _prices_and_tiers(tariffs: list[Tariff], t0: datetime, count: int) -> tuple[tuple[float, ...], tuple[str, ...]]:
     end = t0 + count * STEP
-    periods: list[tuple[datetime, datetime, float]] = []
+    periods: list[tuple[datetime, datetime, float, str | None]] = []
     for tariff in tariffs:
         start, stop = tariff.start_time, tariff.end_time
         if isinstance(start, datetime) and isinstance(stop, datetime):
-            periods.append((start, stop, tariff.price_vnd_kwh))
+            periods.append((start, stop, tariff.price_vnd_kwh, tariff.tariff_tier))
         elif isinstance(start, str) and isinstance(stop, str):
             a, b = _minutes(start), _minutes(stop)
             if b <= a:
                 b += 1440
             day = t0.replace(hour=0, minute=0) - timedelta(days=1)
             while day < end:
-                periods.append((day + timedelta(minutes=a), day + timedelta(minutes=b), tariff.price_vnd_kwh))
+                periods.append((day + timedelta(minutes=a), day + timedelta(minutes=b),
+                                tariff.price_vnd_kwh, tariff.tariff_tier))
                 day += timedelta(days=1)
     periods.sort()
     values: list[float] = []
+    tiers: list[str] = []
     cursor = t0
     cost = 0.0
-    for start, stop, rate in periods:
+    slot_tier: str | None = None
+    best_share = -1.0
+    for start, stop, rate, band in periods:
         start, stop = max(t0, start), min(end, stop)
         if stop <= start:
             continue
@@ -237,14 +255,26 @@ def _prices(tariffs: list[Tariff], t0: datetime, count: int) -> tuple[float, ...
         while cursor < stop:
             boundary = t0 + (len(values) + 1) * STEP
             until = min(stop, boundary)
-            cost += rate * ((until - cursor) / STEP)
+            share = (until - cursor) / STEP
+            cost += rate * share
+            if share > best_share:
+                best_share = share
+                slot_tier = band
             cursor = until
             if cursor == boundary:
                 values.append(cost)
+                tiers.append(slot_tier or _infer_tier(cost))
                 cost = 0.0
+                slot_tier = None
+                best_share = -1.0
     if cursor < end:
         raise ValueError(f"Thiếu giá tại slot {len(values)} ({cursor.isoformat()})")
-    return tuple(values)
+    return tuple(values), tuple(tiers)
+
+
+def _prices(tariffs: list[Tariff], t0: datetime, count: int) -> tuple[float, ...]:
+    """Tính giá bình quân theo thời lượng và phát hiện thiếu hoặc trùng giá."""
+    return _prices_and_tiers(tariffs, t0, count)[0]
 
 
 def normalize(req: OptimizeRequest) -> NormProblem:
@@ -301,6 +331,18 @@ def normalize(req: OptimizeRequest) -> NormProblem:
         opened = stations[r.station_id].open_slots
         window = (range(max(arrival, opened.start), min(departure, opened.stop)) if isinstance(opened, range)
                   else make_slots(t for t in opened if arrival <= t < departure))
+        is_locked = r.window_locked or (r.status in COMMIT_STATUSES and r.charge_window_start is not None)
+        locked_window: tuple[int, int] | None = None
+        preferred_window: tuple[int, int] | None = None
+        if r.charge_window_start is not None and r.charge_window_end is not None:
+            w_start = clipped(r.charge_window_start, "ceil")
+            w_end = clipped(r.charge_window_end, "floor")
+            if is_locked:
+                locked_window = (w_start, w_end)
+                window = (range(max(w_start, window.start), min(w_end, window.stop)) if isinstance(window, range)
+                          else make_slots(t for t in window if w_start <= t < w_end))
+            else:
+                preferred_window = (w_start, w_end)
         commit = 0.0
         if (r.committed_kwh and r.status in COMMIT_STATUSES and now < r.departure_time
                 and (r.commit_until is None or now < r.commit_until)):
@@ -310,7 +352,8 @@ def normalize(req: OptimizeRequest) -> NormProblem:
             r.departure_time, arrival, departure, window,
             remaining, r.priority_weight, r.status, r.locked_port_id, ids, replacements,
             lost, min(r.vehicle_max_kw, maximum), commit,
-            bool(commit) and (lost or not ids or key in faulty), r.hourly_rounding)
+            bool(commit) and (lost or not ids or key in faulty), r.hourly_rounding,
+            r.option_kind, is_locked, locked_window, preferred_window)
     previous: dict[tuple[str, str, int], float] = {}
     continuing: dict[str, str] = {}
     for row in req.previous_schedule:
@@ -348,10 +391,12 @@ def normalize(req: OptimizeRequest) -> NormProblem:
                 1 for t in r.active_slots if t >= first_mutable)
             if reach + COMMIT_EPS_KWH < r.commit_kwh:
                 requests[rid] = replace(r, commit_soft=True)
-    return NormProblem(t0, now, count, 0.25, _prices(req.tariffs, t0, count), req.grid_limit_kw,
+    prices, tiers = _prices_and_tiers(req.tariffs, t0, count)
+    return NormProblem(t0, now, count, 0.25, prices, req.grid_limit_kw,
                        req.time_budget_ms, stations, ports, requests, skipped,
                        first_mutable_slot=first_mutable, previous_schedule=previous,
-                       source_requests={r.request_id: r for r in req.requests}, prior_on_slot=prior_on_slot)
+                       source_requests={r.request_id: r for r in req.requests}, prior_on_slot=prior_on_slot,
+                       tariff_tier=tiers, turnover_buffer_slots=settings.TURNOVER_BUFFER_SLOTS)
 
 
 def to_response_slots(problem: NormProblem,

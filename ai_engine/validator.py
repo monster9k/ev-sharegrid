@@ -111,6 +111,10 @@ def validate_solution(problem: NormProblem, solution: Solution, strict: bool = F
         if r:
             if not r.arrival_slot <= t < r.departure_slot:
                 add("PARKING_WINDOW", "Slot nằm ngoài thời gian đỗ xe.", rid, pid, t)
+            if r.locked_window is not None:
+                w_start, w_end = r.locked_window
+                if not w_start <= t < w_end:
+                    add("LOCKED_WINDOW", "Slot nằm ngoài khung giờ sạc đã xác nhận.", rid, pid, t)
             if not is_leq(kw, r.vehicle_max_kw, EPS_KW):
                 add("VEHICLE_MAX", "Vượt công suất tối đa của xe.", rid, pid, t)
         if port:
@@ -134,6 +138,26 @@ def validate_solution(problem: NormProblem, solution: Solution, strict: bool = F
     for (rid, pid, t), kw in problem.previous_schedule.items():
         if t < problem.first_mutable_slot and not is_zero(solution.power.get((rid, pid, t), 0) - kw, EPS_KW):
             add("FROZEN_SLOT", "Nghiệm bỏ hoặc sửa công suất đã khóa.", rid, pid, t)
+    buf = problem.turnover_buffer_slots
+    if buf > 0:
+        by_port: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        for (pid, t), rid in port_owner.items():
+            by_port[pid].append((t, rid))
+        for (rid, pid, t), kw in problem.previous_schedule.items():
+            if t < problem.first_mutable_slot and not is_zero(kw, EPS_KW) and (pid, t) not in port_owner:
+                by_port[pid].append((t, rid))
+        for pid, entries in by_port.items():
+            entries.sort()
+            label = problem.ports[pid].label if pid in problem.ports else pid
+            for (t1, r1), (t2, r2) in zip(entries, entries[1:]):
+                if r1 != r2 and t2 - t1 <= buf:
+                    add(
+                        "TURNOVER_BUFFER",
+                        f"Cổng {label} cần trống ít nhất {buf} slot đệm chuyển xe giữa {r1} và {r2}.",
+                        r2,
+                        pid,
+                        t2,
+                    )
     for t, total in grid.items():
         if not is_leq(total, problem.grid_cap(t), EPS_KW):
             add("GRID_CAP", f"Cụm dùng {total:g} kW, vượt trần {problem.grid_cap(t):g} kW.", t=t)

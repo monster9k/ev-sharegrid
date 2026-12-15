@@ -43,6 +43,16 @@ def positive(name: str, default: int) -> int:
     return value
 
 
+def non_negative(name: str, default: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if value < 0:
+        raise ValueError(f"{name} phải không âm")
+    return value
+
+
+TURNOVER_BUFFER_SLOTS = non_negative("TURNOVER_BUFFER_SLOTS", 1)
+
+
 WORKERS = positive("WORKERS", 1)
 # Số tiến trình giải nạp sẵn OR-Tools trong mỗi worker uvicorn (pool của /ai/optimize).
 SOLVER_PROCESSES = positive("SOLVER_PROCESSES", 2)
