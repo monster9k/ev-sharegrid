@@ -70,3 +70,27 @@ devtools_options.yaml
 /CLAUDE.md
 /AGENTS.md
 /.claude/
+
+# File lớn tải từ GitHub Release (scripts/fetch_large_files.sh)
+*.part
+/data/app_user_100k.csv
+/data/vehicle_100k.csv
+/data/scenario_1000_requests.csv
+/data/scenario_2500_requests.csv
+/data/scenario_5000_requests.csv
+/data/scenario_10000_requests.csv
+/docs/Danh_gia_luong_app_2026-12-13.pdf
+/docs/Danh_gia_toan_dien_app_2026-12-13.pdf
+/docs/luu_tru/EV_ShareGrid_Bao_cao_tong_the_10k.pdf
+/docs/luu_tru/EV_ShareGrid_Dac_ta_AI.pdf
+/docs/luu_tru/EV_ShareGrid_Mo_ta_du_an.pdf
+/docs/source/QD_963_QD-BCT_2026-04-22_khung_gio.pdf
+/docs/benchmark/benchmark_before.json
+/docs/benchmark/benchmark_final.json
+/docs/benchmark/benchmark_t15.json
+/docs/benchmark/lap_44886ed/lap1.json
+/docs/benchmark/lap_44886ed/lap2.json
+/docs/benchmark/lap_44886ed/lap3.json
+/docs/benchmark/lap_44886ed/lap4.json
+/docs/benchmark/lap_44886ed/lap5.json
+/ai_engine/benchmark_mpc_sweep.json

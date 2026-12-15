@@ -1,3 +1,4 @@
 .githooks/* text eol=lf
 *.sh text eol=lf
 docs/tien_do/*.patch -text
+scripts/large_files.sha256 text eol=lf

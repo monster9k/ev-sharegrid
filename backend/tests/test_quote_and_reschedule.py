@@ -95,7 +95,7 @@ def quote_world(db_conn, monkeypatch):
         port2_id = cursor.fetchone()[0]
         user_id, vehicle_id = add_user_with_vehicle(cursor, "quote@sharegrid.vn", "43A-555.55")
     db_conn.commit()
-    monkeypatch.setattr("backend.routes.requests.fetch_schedule_options", _local_options)
+    monkeypatch.setattr("backend.services.quote.fetch_schedule_options", _local_options)
     monkeypatch.setattr("backend.routes.requests.check_booking_feasibility", lambda *a, **k: None)
     slot0, _ = optimization_horizon()
     arrival = slot0 + timedelta(hours=1)
@@ -160,7 +160,7 @@ def test_quote_returns_503_vietnamese_when_ai_fails(quote_world, monkeypatch):
     def broken(_snapshot, _req, **_kw):
         raise AIUpstreamError(503, "Bộ lập lịch AI phản hồi quá chậm khi báo giá.")
 
-    monkeypatch.setattr("backend.routes.requests.fetch_schedule_options", broken)
+    monkeypatch.setattr("backend.services.quote.fetch_schedule_options", broken)
     _as_user(quote_world["user_id"])
     response = CLIENT.post("/api/v1/requests/quote", json=_quote_body(quote_world))
 

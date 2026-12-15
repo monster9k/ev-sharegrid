@@ -144,7 +144,7 @@ Toàn bộ số dưới đây là **số đo thật trên dữ liệu mô phỏn
 
 **Bộ số chính thức** (TOU, tổng 22 kịch bản, làm tròn đến kWh):
 
-- MASTER_LP và LP_MPC phụ thuộc thời gian giải nên lấy **trung bình ± độ lệch chuẩn của 5 lần đo** riêng hai thuật toán (`code_version` 44886ed, 14/12/2026, [lap1–lap5](docs/benchmark/lap_44886ed/)).
+- MASTER_LP và LP_MPC phụ thuộc thời gian giải nên lấy **trung bình ± độ lệch chuẩn của 5 lần đo** riêng hai thuật toán (`code_version` 44886ed, 14/12/2026, [lap1–lap5](docs/FILE_LON.md), tải bằng `sh scripts/fetch_large_files.sh docs/benchmark/`).
 - Các thuật toán còn lại cho cùng kết quả mỗi lần chạy, lấy từ lượt đo `68503e4` ngày 14/12/2026 ([benchmark_real.json](ai_engine/benchmark_real.json)). MILP_MPC cũng phụ thuộc thời gian giải nhưng chỉ có một lượt đo.
 
 | Thuật toán | Thiếu (kWh) | Cấp (kWh) | Giá bình quân (đ/kWh) | Vượt trần (slot) |
