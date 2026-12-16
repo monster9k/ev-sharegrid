@@ -9,14 +9,11 @@ import '../../data/api.dart';
 import '../../data/charging_time.dart';
 import '../../data/idempotency.dart';
 import '../../data/job_poller.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 
-/// Sạc không đặt trước (walk-in): người dùng đang ở trạm nhập mã trạm (in
-/// trên trạm / mã QR mở `/walk-in?stationId=`), chọn giờ rời và % pin; máy
-/// chủ đặt giờ đến = bây giờ và xếp vào hàng chờ ảo của trạm. Màn theo dõi
-/// vị trí, ETA ước tính, cổng được giữ; lịch đi đúng đường 202 + `job_id`.
 class WalkInScreen extends StatefulWidget {
   const WalkInScreen({super.key, this.stationId, this.client});
 
@@ -90,18 +87,18 @@ class _WalkInScreenState extends State<WalkInScreen> {
   static String _message(Object error) => describeError(error);
 
   Future<void> _submit() async {
+    final l10n = context.l10n;
     final stationId = int.tryParse(_stationCode.text.trim());
     final userId = (_api.currentUser?['user_id'] as num?)?.toInt();
     final vehicleId = (_vehicle?['vehicle_id'] as num?)?.toInt();
     if (stationId == null) {
-      setState(() => _error = 'Nhập mã trạm là số in trên trạm hoặc mã QR.');
+      setState(() => _error = l10n.walkInErrStationCode);
       return;
     }
     if (userId == null || vehicleId == null) {
-      setState(() => _error = 'Cần đăng nhập và có ít nhất một xe.');
+      setState(() => _error = l10n.walkInErrSignInVehicle);
       return;
     }
-    // The departure was picked a while ago: keep the same parked time.
     if (_departure.isBefore(DateTime.now().add(const Duration(minutes: 15)))) {
       _departure = _departureIn(_hours);
     }
@@ -133,9 +130,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
       final requestId = (result['request_id'] as num?)?.toInt();
       final jobId = (result['job_id'] as num?)?.toInt();
       if (requestId == null || jobId == null) {
-        throw const FormatException(
-          'Máy chủ không trả request_id/job_id cho yêu cầu sạc.',
-        );
+        throw FormatException(currentL10n.walkInErrMissingIds);
       }
       if (!mounted) return;
       setState(() {
@@ -156,8 +151,6 @@ class _WalkInScreenState extends State<WalkInScreen> {
   static Map<String, dynamic>? _asMap(Object? value) =>
       value is Map ? Map<String, dynamic>.from(value) : null;
 
-  /// Job polling (same [JobPoller] as booking) plus the queue state every
-  /// [_queuePoll].
   void _follow(int requestId, int jobId) {
     _poller?.cancel();
     _poller = JobPoller(
@@ -168,7 +161,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
       },
       onStopped: (reason, message) {
         if (!mounted || reason == JobStop.timedOut) return;
-        setState(() => _notice = message ?? 'Bộ lập lịch chưa xếp được lịch.');
+        setState(() => _notice = message ?? context.l10n.walkInSchedulerFailed);
       },
       onProgress: (_, notice) {
         if (mounted) setState(() => _notice = notice);
@@ -203,51 +196,55 @@ class _WalkInScreenState extends State<WalkInScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => UserScaffold(
-    tab: UserTab.map,
-    showSimulationTag: false,
-    actionBar: _requestId == null
-        ? GlassActionBar(
-            children: [
-              Expanded(
-                child: AppButton(
-                  label: _submitting ? 'Đang gửi…' : 'Vào hàng chờ',
-                  radius: 999,
-                  onPressed: _submitting || _vehicles.isEmpty ? null : _submit,
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return UserScaffold(
+      tab: UserTab.map,
+      showSimulationTag: false,
+      actionBar: _requestId == null
+          ? GlassActionBar(
+              children: [
+                Expanded(
+                  child: AppButton(
+                    label: _submitting
+                        ? l10n.loginSubmitting
+                        : l10n.walkInJoinQueue,
+                    radius: 999,
+                    onPressed: _submitting || _vehicles.isEmpty
+                        ? null
+                        : _submit,
+                  ),
                 ),
-              ),
-            ],
-          )
-        : null,
-    children: [
-      MobileHeader(
-        title: 'Sạc không đặt trước',
-        onBack: () => context.go(
-          widget.stationId == null ? '/map' : '/station/${widget.stationId}',
+              ],
+            )
+          : null,
+      children: [
+        MobileHeader(
+          title: l10n.walkInTitle,
+          onBack: () => context.go(
+            widget.stationId == null ? '/map' : '/station/${widget.stationId}',
+          ),
         ),
-      ),
-      if (_error != null) ErrorBanner(_error!),
-      if (_requestId == null) ..._form() else ..._queue(),
-    ],
-  );
+        if (_error != null) ErrorBanner(_error!),
+        if (_requestId == null) ..._form(l10n) else ..._queue(l10n),
+      ],
+    );
+  }
 
-  List<Widget> _form() => [
-    const MutedText(
-      'Đang ở trạm? Nhập mã trạm in trên trụ sạc (hoặc mở bằng mã QR). '
-      'Giờ đến tính từ bây giờ; bạn vào hàng chờ của trạm.',
-    ),
+  List<Widget> _form(AppLocalizations l10n) => [
+    MutedText(l10n.walkInIntro),
     TextFormField(
       controller: _stationCode,
       keyboardType: TextInputType.number,
-      decoration: const InputDecoration(labelText: 'Mã trạm (in trên trạm/QR)'),
+      decoration: InputDecoration(labelText: l10n.walkInStationCodeLabel),
     ),
     if (_vehicles.isEmpty)
-      const MutedText('Tài khoản chưa có xe. Thêm xe ở Garage trước khi sạc.')
+      MutedText(l10n.walkInNoVehicles)
     else
       DropdownButtonFormField<int>(
         initialValue: (_vehicle?['vehicle_id'] as num?)?.toInt(),
         isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Xe'),
+        decoration: InputDecoration(labelText: l10n.walkInVehicleLabel),
         items: [
           for (final vehicle in _vehicles)
             DropdownMenuItem(
@@ -263,13 +260,13 @@ class _WalkInScreenState extends State<WalkInScreen> {
           () => _vehicle = _vehicles.firstWhere((v) => v['vehicle_id'] == id),
         ),
       ),
-    const BoldText('Rời trạm sau'),
+    BoldText(l10n.walkInLeaveAfter),
     Wrap(
       spacing: 8,
       children: [
         for (final hours in const [1, 2, 3, 4])
           ChoiceChip(
-            label: Text('$hours giờ'),
+            label: Text(l10n.walkInHoursChip(hours)),
             selected: _hours == hours,
             onSelected: (_) => setState(() {
               _hours = hours;
@@ -278,8 +275,8 @@ class _WalkInScreenState extends State<WalkInScreen> {
           ),
       ],
     ),
-    MutedText('Rời lúc khoảng ${formatVietnamTime(_departure)}'),
-    BoldText('Pin hiện tại ${_socNow.round()}%'),
+    MutedText(l10n.walkInLeaveApprox(formatVietnamTime(_departure))),
+    BoldText(l10n.walkInCurrentSoc(_socNow.round())),
     Slider(
       value: _socNow,
       max: 95,
@@ -289,7 +286,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
         if (_socTarget <= value) _socTarget = min(100, value + 5);
       }),
     ),
-    BoldText('Pin cần đạt ${_socTarget.round()}%'),
+    BoldText(l10n.walkInTargetSoc(_socTarget.round())),
     Slider(
       value: _socTarget,
       min: 5,
@@ -302,7 +299,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
     ),
   ];
 
-  List<Widget> _queue() {
+  List<Widget> _queue(AppLocalizations l10n) {
     final walkIn = _walkIn ?? const <String, dynamic>{};
     final state = walkIn['state'];
     final eta = DateTime.tryParse('${walkIn['eta']}');
@@ -313,42 +310,47 @@ class _WalkInScreenState extends State<WalkInScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            MutedText('Yêu cầu #$_requestId · trạm #${walkIn['station_id']}'),
+            MutedText(
+              l10n.walkInRequestHeader(
+                _requestId ?? '—',
+                walkIn['station_id'] ?? '—',
+              ),
+            ),
             const Gap(8),
             ...switch (state) {
               'WAITING' => [
                 BoldText(
-                  'Vị trí ${walkIn['position'] ?? '?'} / '
-                  '${walkIn['queue_length'] ?? '?'}',
+                  l10n.walkInQueuePosition(
+                    walkIn['position'] ?? '?',
+                    walkIn['queue_length'] ?? '?',
+                  ),
                 ),
                 MutedText(
                   eta == null
-                      ? 'Chưa ước tính được giờ tới lượt trước giờ rời.'
-                      : 'Tới lượt khoảng ${formatVietnamTime(eta)} (ước tính)',
+                      ? l10n.walkInEtaUnavailable
+                      : l10n.walkInEtaApprox(formatVietnamTime(eta)),
                 ),
-                const MutedText(
-                  'Giờ tới lượt là ước tính từ lịch đã xếp, không phải cam kết.',
-                  size: 12,
-                ),
+                MutedText(l10n.walkInEtaDisclaimer, size: 12),
               ],
               'HELD' => [
                 BoldText(
-                  'Đã giữ cổng $port cho bạn tới '
-                  '${holdUntil == null ? '?' : formatVietnamTime(holdUntil)}',
+                  l10n.walkInPortHeld(
+                    port,
+                    holdUntil == null ? '?' : formatVietnamTime(holdUntil),
+                  ),
                 ),
-                MutedText(
-                  'Check-in trong ${walkIn['hold_minutes'] ?? 15} phút; quá '
-                  'hạn cổng chuyển cho người kế tiếp.',
-                ),
+                MutedText(l10n.walkInHoldWarning(walkIn['hold_minutes'] ?? 15)),
               ],
-              'SEATED' => [BoldText('Đã nhận cổng $port')],
+              'SEATED' => [BoldText(l10n.walkInPortSeated(port))],
               'EXPIRED' => [
-                const BoldText('Đã hết giờ giữ cổng'),
-                const MutedText(
-                  'Yêu cầu được đóng (không đến). Có thể vào hàng chờ lại.',
+                BoldText(l10n.walkInHoldExpiredTitle),
+                MutedText(l10n.walkInHoldExpiredBody),
+              ],
+              _ => [
+                MutedText(
+                  l10n.walkInQueueState(state ?? l10n.walkInStateUnknown),
                 ),
               ],
-              _ => [MutedText('Trạng thái hàng chờ: ${state ?? 'chưa rõ'}')],
             },
           ],
         ),
@@ -356,24 +358,24 @@ class _WalkInScreenState extends State<WalkInScreen> {
       if (_notice != null) MutedText(_notice!, size: 12, color: AppColors.red),
       if (_scheduleReady)
         AppButton(
-          label: 'Xem lịch sạc',
+          label: l10n.notificationsViewSchedule,
           onPressed: () => context.go(
             '/schedule',
             extra: {'request_id': _requestId, 'job_id': _jobId},
           ),
         )
       else
-        const MutedText('Đang xếp lịch cho cụm…', size: 12),
+        MutedText(l10n.walkInSchedulingCluster, size: 12),
       if (state == 'HELD')
         AppButton(
-          label: 'Check-in',
+          label: l10n.walkInCheckIn,
           kind: AppButtonKind.outline,
           onPressed: () => _act(_api.checkinRequest),
         ),
       if (state == 'WAITING' || state == 'HELD')
         TextButton(
           onPressed: () => _act(_api.cancelRequest),
-          child: const Text('Rời hàng chờ'),
+          child: Text(l10n.walkInLeaveQueue),
         ),
       if (state == 'EXPIRED')
         TextButton(
@@ -385,7 +387,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
             _walkIn = null;
             _idempotencyKey = null;
           }),
-          child: const Text('Vào hàng chờ lại'),
+          child: Text(l10n.walkInRejoinQueue),
         ),
     ];
   }

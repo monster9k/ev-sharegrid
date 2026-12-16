@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/labels.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -25,50 +26,56 @@ class _AdminClustersScreenState extends PortalRowsState<AdminClustersScreen> {
   Future<List<PortalRow>> loadRows() => _api.getAdminClusters();
 
   Future<void> _edit(PortalRow cluster) async {
+    final l10n = context.l10n;
     final id = (cluster['cluster_id'] as num).toInt();
-    final form = await askPortalFields(context, 'Trần công suất cụm #$id', {
-      'grid_limit_kw': PortalField(
-        'Trần công suất cụm (kW)',
-        initial: vnNum(cluster['grid_limit_kw']),
-        isNumber: true,
-        min: 0,
-        minInclusive: false,
-        max: 1000000,
-      ),
-    });
+    final form =
+        await askPortalFields(context, l10n.adminClustersEditTitle('$id'), {
+          'grid_limit_kw': PortalField(
+            l10n.adminClustersFieldGridLimit,
+            initial: vnNum(cluster['grid_limit_kw']),
+            isNumber: true,
+            min: 0,
+            minInclusive: false,
+            max: 1000000,
+          ),
+        });
     if (!mounted || form == null) return;
     await perform(
       () => _api.updateClusterLimit(id, double.parse(form['grid_limit_kw']!)),
-      (result) =>
-          'Đã đặt trần cụm #$id là ${vnNum(result['grid_limit_kw'])} kW · '
-          '${optimizationLabel(result)}',
+      (result) => currentL10n.adminClustersUpdatedMsg(
+        '$id',
+        vnNum(result['grid_limit_kw']),
+        optimizationLabel(result),
+      ),
     );
   }
 
-  /// Set after a cluster is created: it has no tariff, so bookings and
-  /// station approval there fail until the ADMIN configures one.
   bool _needsTariff = false;
 
   Future<void> _create() async {
-    final form = await askPortalFields(context, 'Tạo cụm điều phối', const {
-      'name': PortalField('Tên cụm'),
-      'province': PortalField('Tỉnh/thành', initial: 'Đà Nẵng'),
+    final l10n = context.l10n;
+    final form = await askPortalFields(context, l10n.adminClustersCreateTitle, {
+      'name': PortalField(l10n.adminClustersFieldName),
+      'province': PortalField(
+        l10n.hostStationFormFieldProvince,
+        initial: 'Đà Nẵng',
+      ),
       'grid_limit_kw': PortalField(
-        'Trần công suất cụm (kW)',
+        l10n.adminClustersFieldGridLimit,
         isNumber: true,
         min: 0,
         minInclusive: false,
         max: 1000000,
       ),
       'centroid_lat': PortalField(
-        'Vĩ độ tâm cụm (tùy chọn)',
+        l10n.adminClustersFieldLat,
         isNumber: true,
         optional: true,
         min: -90,
         max: 90,
       ),
       'centroid_lng': PortalField(
-        'Kinh độ tâm cụm (tùy chọn)',
+        l10n.adminClustersFieldLng,
         isNumber: true,
         optional: true,
         min: -180,
@@ -91,71 +98,82 @@ class _AdminClustersScreenState extends PortalRowsState<AdminClustersScreen> {
         }
         return result;
       },
-      (result) =>
-          'Đã tạo cụm #${result['cluster_id']} ${result['name']} · '
-          'trần ${vnNum(result['grid_limit_kw'])} kW'
-          '${result['tariff_configured'] == true ? '' : ' · chưa có biểu giá'}',
+      (result) => result['tariff_configured'] == true
+          ? currentL10n.adminClustersCreatedMsg(
+              '${result['cluster_id'] ?? ''}',
+              '${result['name'] ?? ''}',
+              vnNum(result['grid_limit_kw']),
+            )
+          : currentL10n.adminClustersCreatedNoTariff(
+              '${result['cluster_id'] ?? ''}',
+              '${result['name'] ?? ''}',
+              vnNum(result['grid_limit_kw']),
+            ),
     );
   }
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.admin,
-    route: '/admin/clusters',
-    title: 'Cụm điều phối',
-    eyebrow: 'Quản trị',
-    simulationLabel: null,
-    actions: [
-      WebBtn('Tạo cụm', primary: true, onTap: working ? null : _create),
-    ],
-    children: [
-      ...operationFeedback,
-      if (_needsTariff)
-        AppCard(
-          child: Row(
-            children: [
-              const Expanded(
-                child: MutedText(
-                  'Cụm mới chưa có biểu giá: chưa duyệt trạm hay đặt lịch '
-                  'được trong cụm này.',
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.admin,
+      route: '/admin/clusters',
+      title: l10n.adminNavClusters,
+      eyebrow: l10n.portalAdminTitle,
+      simulationLabel: null,
+      actions: [
+        WebBtn(
+          l10n.adminClustersCreateButton,
+          primary: true,
+          onTap: working ? null : _create,
+        ),
+      ],
+      children: [
+        ...operationFeedback,
+        if (_needsTariff)
+          AppCard(
+            child: Row(
+              children: [
+                Expanded(child: MutedText(l10n.adminClustersNeedsTariffNote)),
+                TextButton(
+                  onPressed: () => context.go('/admin/tariff'),
+                  child: Text(l10n.adminClustersConfigureTariff),
                 ),
-              ),
-              TextButton(
-                onPressed: () => context.go('/admin/tariff'),
-                child: const Text('Cấu hình biểu giá'),
-              ),
+              ],
+            ),
+          ),
+        dataPane(
+          (rows) => Column(
+            children: [
+              if (rows.isEmpty)
+                AppCard(child: MutedText(l10n.adminClustersEmpty)),
+              for (final row in rows)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: AppCard(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: BoldText('#${row['cluster_id']} · ${row['name']}'),
+                      subtitle: SourcedValue(
+                        l10n.adminClustersRowSubtitle(
+                          clusterStatusLabel(row['status']),
+                          vnNum(row['grid_limit_kw']),
+                        ),
+                        row['grid_limit_source'] ?? 'CONFIG',
+                      ),
+                      trailing: row['status'] == 'ACTIVE'
+                          ? TextButton(
+                              onPressed: working ? null : () => _edit(row),
+                              child: Text(l10n.adminClustersEditPower),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
-      dataPane(
-        (rows) => Column(
-          children: [
-            if (rows.isEmpty)
-              const AppCard(child: MutedText('Chưa có cụm điều phối.')),
-            for (final row in rows)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: AppCard(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: BoldText('#${row['cluster_id']} · ${row['name']}'),
-                    subtitle: SourcedValue(
-                      '${clusterStatusLabel(row['status'])} · Trần cụm ${vnNum(row['grid_limit_kw'])} kW',
-                      // Trần cụm là cấu hình dự án, không phải số đo của EVN.
-                      row['grid_limit_source'] ?? 'CONFIG',
-                    ),
-                    trailing: row['status'] == 'ACTIVE'
-                        ? TextButton(
-                            onPressed: working ? null : () => _edit(row),
-                            child: const Text('Chỉnh công suất'),
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }

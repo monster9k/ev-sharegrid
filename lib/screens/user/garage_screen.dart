@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/plates.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -50,7 +51,6 @@ class _GarageScreenState extends State<GarageScreen> {
       try {
         list = await _api.getVehicles();
       } catch (_) {
-        // Fallback to getMe if getVehicles is unavailable
         final me = await _api.refreshMe();
         list =
             (me['vehicles'] as List?)
@@ -77,44 +77,42 @@ class _GarageScreenState extends State<GarageScreen> {
       await _api.updateVehicle(id, isDefault: true);
       await _api.refreshMe();
       if (!mounted) return;
+      final label = vehicle['nickname'] ?? vehicle['plate_number'] ?? '';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Đã đặt ${vehicle['nickname'] ?? vehicle['plate_number']} làm xe mặc định.',
-          ),
-        ),
+        SnackBar(content: Text(context.l10n.garageDefaultSet(label))),
       );
       await _loadVehicles();
     } catch (err) {
       if (!mounted) return;
       final msg = describeError(err);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Không thể đặt mặc định: $msg')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.garageDefaultSetError(msg))),
+      );
     }
   }
 
   Future<void> _confirmDelete(Map<String, dynamic> vehicle) async {
+    final l10n = context.l10n;
     final id = (vehicle['vehicle_id'] as num).toInt();
     final plate =
-        vehicle['plate_number'] ?? vehicle['license_plate'] ?? 'xe này';
+        vehicle['plate_number'] ??
+        vehicle['license_plate'] ??
+        l10n.garageThisVehicle;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Xóa xe $plate?'),
-        content: const Text(
-          'Hành động này sẽ xóa xe khỏi tài khoản của bạn. Không thể hoàn tác.',
-        ),
+        title: Text(ctx.l10n.garageDeleteTitle(plate)),
+        content: Text(ctx.l10n.garageDeleteBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Hủy'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: TextButton.styleFrom(foregroundColor: AppColors.red),
-            child: const Text('Xác nhận xóa'),
+            child: Text(ctx.l10n.garageDeleteConfirm),
           ),
         ],
       ),
@@ -126,16 +124,16 @@ class _GarageScreenState extends State<GarageScreen> {
       await _api.deleteVehicle(id);
       await _api.refreshMe();
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Đã xóa xe $plate thành công.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.garageDeleted(plate))),
+      );
       await _loadVehicles();
     } catch (err) {
       if (!mounted) return;
       final msg = describeError(err);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Lỗi khi xóa xe: $msg')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.garageDeleteError(msg))),
+      );
     }
   }
 
@@ -174,6 +172,7 @@ class _GarageScreenState extends State<GarageScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final profile = _api.currentUser;
     final vehicles =
         _vehicles ??
@@ -188,11 +187,11 @@ class _GarageScreenState extends State<GarageScreen> {
       showSimulationTag: false,
       children: [
         MobileHeader(
-          title: 'Xe của tôi',
+          title: l10n.garageTitle,
           onBack: () => context.go('/profile'),
           trailing: profile != null
               ? AppButton(
-                  label: '+ Thêm xe',
+                  label: l10n.garageAddButton,
                   expand: false,
                   height: 38,
                   radius: 999,
@@ -205,7 +204,7 @@ class _GarageScreenState extends State<GarageScreen> {
         if (_error != null)
           ApiErrorCard(error: _error!, onRetry: _loadVehicles),
         if (profile == null)
-          const SignInCard('Đăng nhập để xem xe đã đăng ký.')
+          SignInCard(l10n.garageSignInPrompt)
         else if (vehicles.isEmpty && !_loading)
           AppCard(
             child: Center(
@@ -219,15 +218,12 @@ class _GarageScreenState extends State<GarageScreen> {
                       color: AppColors.muted,
                     ),
                     const Gap(10),
-                    const BoldText('Tài khoản chưa có xe đăng ký.', size: 15),
+                    BoldText(l10n.garageEmptyTitle, size: 15),
                     const Gap(4),
-                    const MutedText(
-                      'Thêm phương tiện để bắt đầu đặt lịch sạc tại các trạm.',
-                      size: 13,
-                    ),
+                    MutedText(l10n.garageEmptyBody, size: 13),
                     const Gap(14),
                     AppButton(
-                      label: 'Thêm xe ngay',
+                      label: l10n.garageAddNow,
                       radius: 999,
                       fontSize: 13,
                       onPressed: () => _openVehicleFormDialog(),
@@ -249,13 +245,13 @@ class _GarageScreenState extends State<GarageScreen> {
                       children: [
                         Expanded(
                           child: BoldText(
-                            '${vehicle['brand'] ?? ''} ${vehicle['model_name'] ?? 'Mẫu xe'}',
+                            '${vehicle['brand'] ?? ''} ${vehicle['model_name'] ?? l10n.garageModelFallback}',
                             size: 16,
                           ),
                         ),
                         if (vehicle['is_default'] == true)
                           Pill(
-                            'Mặc định',
+                            l10n.garageDefaultBadge,
                             bg: AppColors.successBg,
                             fg: AppColors.success,
                           ),
@@ -272,8 +268,18 @@ class _GarageScreenState extends State<GarageScreen> {
                     ),
                     const Gap(4),
                     MutedText(
-                      '${vehicle['connector_type'] ?? 'CCS2'} · Pin ${vnNum(vehicle['battery_kwh'])} kWh · Tối đa ${vnNum(vehicle['max_kw'])} kW'
-                      '${vehicle['default_soc_target'] != null ? ' · Sạc tới ${vnNum(vehicle['default_soc_target'])}%' : ''}',
+                      vehicle['default_soc_target'] != null
+                          ? l10n.garageVehicleSpecsWithTarget(
+                              vehicle['connector_type'] ?? 'CCS2',
+                              vnNum(vehicle['battery_kwh']),
+                              vnNum(vehicle['max_kw']),
+                              vnNum(vehicle['default_soc_target']),
+                            )
+                          : l10n.garageVehicleSpecs(
+                              vehicle['connector_type'] ?? 'CCS2',
+                              vnNum(vehicle['battery_kwh']),
+                              vnNum(vehicle['max_kw']),
+                            ),
                       size: 12,
                     ),
                     const Gap(12),
@@ -281,7 +287,7 @@ class _GarageScreenState extends State<GarageScreen> {
                       children: [
                         if (vehicle['is_default'] != true) ...[
                           AppButton(
-                            label: 'Đặt làm mặc định',
+                            label: l10n.garageSetDefaultButton,
                             expand: false,
                             kind: AppButtonKind.outline,
                             radius: 999,
@@ -291,7 +297,7 @@ class _GarageScreenState extends State<GarageScreen> {
                           const Gap(8),
                         ],
                         AppButton(
-                          label: 'Sửa',
+                          label: l10n.garageEditShort,
                           expand: false,
                           kind: AppButtonKind.ghost,
                           radius: 999,
@@ -301,7 +307,7 @@ class _GarageScreenState extends State<GarageScreen> {
                         ),
                         const Spacer(),
                         AppButton(
-                          label: 'Xóa',
+                          label: l10n.commonDelete,
                           expand: false,
                           kind: AppButtonKind.dangerText,
                           radius: 999,
@@ -365,8 +371,6 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
   bool _saving = false;
   String? _errorMessage;
 
-  /// `vehicle_model.vehicle_type` of the chosen model (CAR / MOTORBIKE), so
-  /// the plate is checked with the same rule as the backend (ticket 14).
   String? get _vehicleType => widget.models
       .where((model) => model['model_id'] == _selectedModelId)
       .firstOrNull?['vehicle_type']
@@ -405,7 +409,7 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedModelId == null) {
-      setState(() => _errorMessage = 'Vui lòng chọn mẫu xe');
+      setState(() => _errorMessage = context.l10n.garageErrModelRequired);
       return;
     }
     setState(() {
@@ -434,10 +438,13 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final isEditing = widget.editingVehicle != null;
 
     return AlertDialog(
-      title: Text(isEditing ? 'Chỉnh sửa xe' : 'Đăng ký xe mới'),
+      title: Text(
+        isEditing ? l10n.garageDialogEditTitle : l10n.garageDialogAddTitle,
+      ),
       content: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -462,9 +469,9 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
               DropdownButtonFormField<int>(
                 initialValue: _selectedModelId,
                 isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Mẫu xe',
-                  prefixIcon: Icon(Icons.electric_car),
+                decoration: InputDecoration(
+                  labelText: l10n.garageFieldModel,
+                  prefixIcon: const Icon(Icons.electric_car),
                 ),
                 items: [
                   for (final m in widget.models)
@@ -477,16 +484,17 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
                     ),
                 ],
                 onChanged: (val) => setState(() => _selectedModelId = val),
-                validator: (val) => val == null ? 'Vui lòng chọn mẫu xe' : null,
+                validator: (val) =>
+                    val == null ? l10n.garageErrModelRequired : null,
               ),
               const Gap(12),
               TextFormField(
                 controller: _plateCtrl,
                 decoration: InputDecoration(
-                  labelText: 'Biển số xe',
+                  labelText: l10n.garageFieldPlate,
                   hintText: _vehicleType == 'MOTORBIKE'
-                      ? 'Ví dụ: 43-B1 123.45'
-                      : 'Ví dụ: 43A-123.45',
+                      ? l10n.garagePlateHintMotorbike
+                      : l10n.garagePlateHintCar,
                   prefixIcon: const Icon(Icons.badge_outlined),
                   errorMaxLines: 3,
                 ),
@@ -502,15 +510,15 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
               const Gap(12),
               TextFormField(
                 controller: _nickCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Tên gợi nhớ (tùy chọn)',
-                  hintText: 'Ví dụ: Xe Cưng, VF8 Đi Làm',
-                  prefixIcon: Icon(Icons.edit_note),
+                decoration: InputDecoration(
+                  labelText: l10n.garageFieldNickname,
+                  hintText: l10n.garageNicknameHint,
+                  prefixIcon: const Icon(Icons.edit_note),
                 ),
               ),
               const Gap(12),
               Text(
-                'Mức pin mục tiêu mặc định: ${vnNum(_socTarget)}%',
+                l10n.garageDefaultSocLabel(vnNum(_socTarget)),
                 style: AppFonts.body(size: 13, weight: FontWeight.w600),
               ),
               Slider(
@@ -521,14 +529,14 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
                 divisions: 18,
                 label: '${vnNum(_socTarget)}%',
                 semanticFormatterCallback: (value) =>
-                    'Mức pin mục tiêu ${vnNum(value)} phần trăm',
+                    l10n.garageDefaultSocSemantics(vnNum(value)),
                 onChanged: _saving
                     ? null
                     : (value) => setState(() => _socTarget = value),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Đặt làm xe mặc định'),
+                title: Text(l10n.garageSetDefaultSwitch),
                 value: _isDefault,
                 onChanged: (val) => setState(() => _isDefault = val),
               ),
@@ -539,12 +547,12 @@ class _VehicleFormDialogState extends State<_VehicleFormDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('Hủy'),
+          child: Text(l10n.commonCancel),
         ),
         AppButton(
           label: _saving
-              ? 'Đang lưu…'
-              : (isEditing ? 'Lưu thay đổi' : 'Thêm xe'),
+              ? l10n.commonSaving
+              : (isEditing ? l10n.commonSaveChanges : l10n.garageAddSubmit),
           expand: false,
           radius: 999,
           fontSize: 13,

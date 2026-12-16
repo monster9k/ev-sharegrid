@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../data/models.dart';
+import '../l10n/l10n.dart';
 import '../theme.dart';
 
 TextPainter _tp(
@@ -59,10 +60,11 @@ class TariffStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Semantics(
       label: tariffs == null
-          ? 'Chưa có biểu giá theo giờ'
-          : 'Biểu giá theo giờ từ máy chủ',
+          ? l10n.chartNoTariffSemantics
+          : l10n.chartTariffSemantics,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -179,10 +181,11 @@ class SlotScheduleChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final ticks = computeHourTicks(from, to);
     final tickLabels = ticks.map(formatAxisHour).join(', ');
     return Semantics(
-      label: 'Biểu đồ lịch sạc theo slot 15 phút, trục giờ $tickLabels',
+      label: l10n.chartSlotScheduleSemantics(tickLabels),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -200,24 +203,24 @@ class SlotScheduleChart extends StatelessWidget {
               runSpacing: 6,
               children: [
                 if (tariffBands.any((b) => b.band == TariffBand.offPeak))
-                  const _ChartLegendItem(
+                  _ChartLegendItem(
                     color: AppColors.success,
-                    label: 'Thấp điểm',
+                    label: l10n.tariffOffPeak,
                   ),
                 if (tariffBands.any((b) => b.band == TariffBand.normal))
-                  const _ChartLegendItem(
+                  _ChartLegendItem(
                     color: AppColors.blue,
-                    label: 'Bình thường',
+                    label: l10n.tariffNormal,
                   ),
                 if (tariffBands.any((b) => b.band == TariffBand.peak))
-                  const _ChartLegendItem(
+                  _ChartLegendItem(
                     color: AppColors.warning,
-                    label: 'Cao điểm',
+                    label: l10n.tariffPeak,
                   ),
                 if (_hasGrace)
-                  const _ChartLegendItem(
+                  _ChartLegendItem(
                     color: AppColors.success,
-                    label: 'Thời gian rời cổng miễn phí',
+                    label: l10n.chartFreeGraceLegend,
                     striped: true,
                   ),
               ],
@@ -576,7 +579,7 @@ class LineChart extends StatelessWidget {
     this.threshold,
     this.thresholdLabel,
     this.yFormat,
-    this.semantics = 'Biểu đồ đường',
+    this.semantics,
     this.dividerAt,
     this.dividerLabel,
   });
@@ -590,13 +593,13 @@ class LineChart extends StatelessWidget {
   final double? threshold;
   final String? thresholdLabel;
   final String Function(double)? yFormat;
-  final String semantics;
+  final String? semantics;
   final double? dividerAt;
   final String? dividerLabel;
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: semantics,
+    label: semantics ?? context.l10n.chartLineDefaultSemantics,
     child: SizedBox(
       height: height,
       child: CustomPaint(size: Size.infinite, painter: _LinePainter(this)),

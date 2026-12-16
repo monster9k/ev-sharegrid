@@ -65,6 +65,10 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Kiểm tra bản dịch (gen-l10n)
+        run: |
+          flutter gen-l10n
+          python3 -c "import json, pathlib, sys; p = pathlib.Path('build/l10n_chua_dich.txt'); data = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}; missing = {k: v for k, v in data.items() if v}; sys.exit(f'Còn chuỗi chưa dịch: {missing}') if missing else print('Đủ bản dịch vi/en.')"
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test

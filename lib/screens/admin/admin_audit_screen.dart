@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../l10n/l10n.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
 import '../../widgets/web_shell.dart';
@@ -19,25 +20,25 @@ class AdminAuditScreen extends StatefulWidget {
   State<AdminAuditScreen> createState() => _AdminAuditScreenState();
 }
 
-const _actions = {
-  'CLUSTER_CREATED': 'Tạo cụm',
-  'CLUSTER_UPDATED': 'Sửa cụm',
-  'TARIFFS_REPLACED': 'Thay biểu giá',
-  'STATION_CREATED': 'Đăng ký trạm',
-  'STATION_UPDATED': 'Sửa trạm',
-  'STATION_STATUS_CHANGED': 'Đổi trạng thái trạm',
-  'STATION_VERIFIED': 'Duyệt trạm',
-  'STATION_UNVERIFIED': 'Gỡ duyệt trạm',
-  'STATION_REJECTED': 'Từ chối trạm',
-  'STATION_LOCKED': 'Khóa trạm',
-  'PORT_CREATED': 'Thêm cổng',
-  'PORT_STATUS_CHANGED': 'Đổi trạng thái cổng',
+Map<String, String> _auditActions(AppLocalizations l10n) => {
+  'CLUSTER_CREATED': l10n.adminAuditActClusterCreated,
+  'CLUSTER_UPDATED': l10n.adminAuditActClusterUpdated,
+  'TARIFFS_REPLACED': l10n.adminAuditActTariffsReplaced,
+  'STATION_CREATED': l10n.adminAuditActStationCreated,
+  'STATION_UPDATED': l10n.adminAuditActStationUpdated,
+  'STATION_STATUS_CHANGED': l10n.adminAuditActStationStatus,
+  'STATION_VERIFIED': l10n.adminAuditActStationVerified,
+  'STATION_UNVERIFIED': l10n.adminAuditActStationUnverified,
+  'STATION_REJECTED': l10n.adminAuditActStationRejected,
+  'STATION_LOCKED': l10n.adminAuditActStationLocked,
+  'PORT_CREATED': l10n.adminAuditActPortCreated,
+  'PORT_STATUS_CHANGED': l10n.adminAuditActPortStatus,
 };
 
-const _entities = {
-  'grid_cluster': 'Cụm điều phối',
-  'charging_station': 'Trạm sạc',
-  'port': 'Cổng sạc',
+Map<String, String> _auditEntities(AppLocalizations l10n) => {
+  'grid_cluster': l10n.adminAuditEntityCluster,
+  'charging_station': l10n.adminAuditEntityStation,
+  'port': l10n.adminAuditEntityPort,
 };
 
 class _AdminAuditScreenState extends State<AdminAuditScreen> {
@@ -98,103 +99,109 @@ class _AdminAuditScreenState extends State<AdminAuditScreen> {
   );
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.admin,
-    route: '/admin/audit',
-    title: 'Audit log',
-    eyebrow: 'Quản trị',
-    simulationLabel: null,
-    children: [
-      Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _filter(
-            'Đối tượng',
-            _entityType,
-            'Mọi đối tượng',
-            _entities,
-            (value) => _entityType = value,
-          ),
-          _filter(
-            'Thao tác',
-            _action,
-            'Mọi thao tác',
-            _actions,
-            (value) => _action = value,
-          ),
-          _filter('Vai trò', _role, 'Mọi vai trò', const {
-            'ADMIN': 'ADMIN',
-            'HOST': 'HOST',
-          }, (value) => _role = value),
-          SizedBox(
-            width: 160,
-            child: TextField(
-              controller: _entityId,
-              decoration: const InputDecoration(labelText: 'Mã đối tượng'),
-              onSubmitted: (_) => _reload(),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.admin,
+      route: '/admin/audit',
+      title: l10n.adminNavAudit,
+      eyebrow: l10n.portalAdminTitle,
+      simulationLabel: null,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _filter(
+              l10n.adminAuditFilterEntity,
+              _entityType,
+              l10n.adminAuditFilterAllEntities,
+              _auditEntities(l10n),
+              (value) => _entityType = value,
             ),
-          ),
-          WebBtn('Lọc', onTap: _reload),
-        ],
-      ),
-      const Gap(16),
-      FutureBuilder<Map<String, dynamic>>(
-        future: _page,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return ApiErrorCard(
-              error: snapshot.error!,
-              onRetry: () => _reload(offset: _offset),
+            _filter(
+              l10n.adminAuditFilterAction,
+              _action,
+              l10n.adminAuditFilterAllActions,
+              _auditActions(l10n),
+              (value) => _action = value,
+            ),
+            _filter(
+              l10n.adminAuditFilterRole,
+              _role,
+              l10n.adminAuditFilterAllRoles,
+              const {'ADMIN': 'ADMIN', 'HOST': 'HOST'},
+              (value) => _role = value,
+            ),
+            SizedBox(
+              width: 160,
+              child: TextField(
+                controller: _entityId,
+                decoration: InputDecoration(
+                  labelText: l10n.adminAuditFilterEntityId,
+                ),
+                onSubmitted: (_) => _reload(),
+              ),
+            ),
+            WebBtn(l10n.adminAuditFilterButton, onTap: _reload),
+          ],
+        ),
+        const Gap(16),
+        FutureBuilder<Map<String, dynamic>>(
+          future: _page,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return ApiErrorCard(
+                error: snapshot.error!,
+                onRetry: () => _reload(offset: _offset),
+              );
+            }
+            final page = snapshot.data;
+            if (page == null) return const LinearProgressIndicator();
+            final rows = page['data'] is List
+                ? (page['data'] as List).whereType<Map>().toList()
+                : const <Map>[];
+            final total = (page['total'] as num?)?.toInt() ?? rows.length;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (rows.isEmpty)
+                  AppCard(child: MutedText(l10n.adminAuditEmpty)),
+                for (final row in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _AuditRow(row: Map<String, dynamic>.from(row)),
+                  ),
+                if (total > 0)
+                  Row(
+                    children: [
+                      MutedText(
+                        '${_offset + 1}–'
+                        '${(_offset + _pageSize).clamp(0, total)} / $total',
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: _offset == 0
+                            ? null
+                            : () => _reload(offset: _offset - _pageSize),
+                        child: Text(l10n.adminAuditPrevPage),
+                      ),
+                      TextButton(
+                        onPressed: _offset + _pageSize >= total
+                            ? null
+                            : () => _reload(offset: _offset + _pageSize),
+                        child: Text(l10n.adminAuditNextPage),
+                      ),
+                    ],
+                  ),
+              ],
             );
-          }
-          final page = snapshot.data;
-          if (page == null) return const LinearProgressIndicator();
-          final rows = page['data'] is List
-              ? (page['data'] as List).whereType<Map>().toList()
-              : const <Map>[];
-          final total = (page['total'] as num?)?.toInt() ?? rows.length;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (rows.isEmpty)
-                const AppCard(
-                  child: MutedText('Không có thay đổi nào khớp bộ lọc.'),
-                ),
-              for (final row in rows)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _AuditRow(row: Map<String, dynamic>.from(row)),
-                ),
-              if (total > 0)
-                Row(
-                  children: [
-                    MutedText(
-                      '${_offset + 1}–'
-                      '${(_offset + _pageSize).clamp(0, total)} / $total',
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: _offset == 0
-                          ? null
-                          : () => _reload(offset: _offset - _pageSize),
-                      child: const Text('Trang trước'),
-                    ),
-                    TextButton(
-                      onPressed: _offset + _pageSize >= total
-                          ? null
-                          : () => _reload(offset: _offset + _pageSize),
-                      child: const Text('Trang sau'),
-                    ),
-                  ],
-                ),
-            ],
-          );
-        },
-      ),
-    ],
-  );
+          },
+        ),
+      ],
+    );
+  }
 }
 
 class _AuditRow extends StatelessWidget {
@@ -221,6 +228,9 @@ class _AuditRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final actions = _auditActions(l10n);
+    final entities = _auditEntities(l10n);
     final action = '${row['action']}';
     final entity = '${row['entity_type']}';
     final at = DateTime.tryParse('${row['created_at']}');
@@ -231,8 +241,8 @@ class _AuditRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           BoldText(
-            '${_actions[action] ?? action} · '
-            '${_entities[entity] ?? entity} #${row['entity_id']}',
+            '${actions[action] ?? action} · '
+            '${entities[entity] ?? entity} #${row['entity_id']}',
           ),
           MutedText(
             '${at == null ? '' : '${formatVietnamTime(at)} ${formatChargingDate(vietnamWallTime(at))} · '}'

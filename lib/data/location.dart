@@ -1,6 +1,8 @@
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../l10n/l10n.dart';
+
 class LocationUnavailable implements Exception {
   const LocationUnavailable(this.message);
 
@@ -14,9 +16,7 @@ Future<LatLng> Function() locateUser = _deviceLocation;
 
 Future<LatLng> _deviceLocation() async {
   if (!await Geolocator.isLocationServiceEnabled()) {
-    throw const LocationUnavailable(
-      'Định vị trên máy đang tắt. Hãy bật định vị rồi thử lại.',
-    );
+    throw LocationUnavailable(currentL10n.locationServiceDisabled);
   }
   var permission = await Geolocator.checkPermission();
   if (permission == LocationPermission.denied) {
@@ -24,11 +24,9 @@ Future<LatLng> _deviceLocation() async {
   }
   switch (permission) {
     case LocationPermission.denied:
-      throw const LocationUnavailable('Bạn chưa cấp quyền vị trí cho app.');
+      throw LocationUnavailable(currentL10n.locationPermissionDenied);
     case LocationPermission.deniedForever:
-      throw const LocationUnavailable(
-        'Quyền vị trí đang bị chặn. Hãy mở lại trong Cài đặt của máy.',
-      );
+      throw LocationUnavailable(currentL10n.locationPermissionForever);
     case LocationPermission.whileInUse ||
         LocationPermission.always ||
         LocationPermission.unableToDetermine:
@@ -43,8 +41,6 @@ Future<LatLng> _deviceLocation() async {
     );
     return LatLng(position.latitude, position.longitude);
   } catch (_) {
-    throw const LocationUnavailable(
-      'Không lấy được vị trí hiện tại. Hãy thử lại.',
-    );
+    throw LocationUnavailable(currentL10n.locationUnavailable);
   }
 }

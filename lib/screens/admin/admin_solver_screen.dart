@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -69,14 +70,16 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     return '$day ${formatVietnamTime(time)}';
   }
 
-  static Widget? _staleWarning(List<PortalRow> queue) {
+  static Widget? _staleWarning(AppLocalizations l10n, List<PortalRow> queue) {
     final now = DateTime.now();
     final stale = [
       for (final row in queue)
         if (DateTime.tryParse('${row['oldest_pending_at']}') case final oldest?
             when now.difference(oldest) > const Duration(hours: 1))
-          '${row['cluster_name'] ?? 'Cụm #${row['cluster_id']}'} '
-              '(từ ${_time(row['oldest_pending_at'])})',
+          l10n.adminSolverStaleItem(
+            '${row['cluster_name'] ?? l10n.adminSolverClusterFallback('${row['cluster_id']}')}',
+            _time(row['oldest_pending_at']),
+          ),
     ];
     if (stale.isEmpty) return null;
     return Container(
@@ -88,8 +91,7 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
         borderRadius: BorderRadius.circular(14),
       ),
       child: Text(
-        'Có event chờ hơn 1 giờ chưa được xử lý: ${stale.join(' · ')}. '
-        'Kiểm tra worker và hàng đợi tối ưu.',
+        l10n.adminSolverStaleBanner(stale.join(' · ')),
         style: AppFonts.body(
           size: 13,
           weight: FontWeight.w600,
@@ -102,13 +104,14 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
   static String _version(Object? value) =>
       _int(value) == null ? '—' : 'v${_int(value)}';
 
-  /// `fallback_reason` của optimization_run (FallbackReason của AI Engine).
-  static const _fallbackReasons = {
-    'THRESHOLD_EXCEEDED': 'số request vượt ngưỡng của bộ giải chính',
-    'TIME_BUDGET_EXHAUSTED': 'bộ giải chính hết thời gian cho phép',
-    'SEED_NOT_IMPROVED': 'bộ giải chính không cải thiện được nghiệm ban đầu',
-    'SOLVER_ERROR': 'bộ giải chính gặp lỗi',
-  };
+  static String _fallbackReason(AppLocalizations l10n, String reason) =>
+      switch (reason) {
+        'THRESHOLD_EXCEEDED' => l10n.adminSolverFallbackThreshold,
+        'TIME_BUDGET_EXHAUSTED' => l10n.adminSolverFallbackTime,
+        'SEED_NOT_IMPROVED' => l10n.adminSolverFallbackSeed,
+        'SOLVER_ERROR' => l10n.adminSolverFallbackError,
+        _ => reason,
+      };
 
   bool _acknowledging = false;
 
@@ -121,14 +124,20 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     } on ApiException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không đánh dấu được: ${error.message}')),
+        SnackBar(
+          content: Text(currentL10n.adminSolverAckFailed(error.message)),
+        ),
       );
     } finally {
       if (mounted) setState(() => _acknowledging = false);
     }
   }
 
-  Widget? _deadWarning(PortalRow totals, List<PortalRow> queue) {
+  Widget? _deadWarning(
+    AppLocalizations l10n,
+    PortalRow totals,
+    List<PortalRow> queue,
+  ) {
     final dead = _int(totals['dead_events']) ?? 0;
     if (dead <= 0) return null;
     final unscheduled = _int(totals['dead_unscheduled']) ?? dead;
@@ -137,16 +146,18 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     final clusters = [
       for (final row in queue)
         if ((_int(row['dead_unscheduled'] ?? row['dead_events']) ?? 0) > 0)
-          '${row['cluster_name'] ?? 'Cụm #${row['cluster_id']}'}: '
+          '${row['cluster_name'] ?? l10n.adminSolverClusterFallback('${row['cluster_id']}')}: '
               '${_count(row['dead_unscheduled'] ?? row['dead_events'])}',
     ].join(' · ');
     final message = urgent
-        ? '${_count(unscheduled)} event hết lượt thử (DEAD) chưa có lượt tối ưu '
-              'nào chạy sau đó${clusters.isEmpty ? '' : ' – $clusters'}. '
-              'Kiểm tra AI Engine và worker rồi tối ưu lại cụm.'
-              '${covered > 0 ? ' ${_count(covered)} event DEAD khác đã được lượt tối ưu sau phản ánh.' : ''}'
-        : '${_count(dead)} event hết lượt thử (DEAD) đã được lượt tối ưu chạy '
-              'sau đó phản ánh vào lịch; lịch hiện tại không bị ảnh hưởng.';
+        ? l10n.adminSolverDeadUrgent(
+            _count(unscheduled),
+            clusters.isEmpty ? '' : ' – $clusters',
+            covered > 0
+                ? l10n.adminSolverDeadCoveredExtra(_count(covered))
+                : '',
+          )
+        : l10n.adminSolverDeadCoveredOnly(_count(dead));
     final color = urgent ? AppColors.red : AppColors.navy;
     return Container(
       padding: const EdgeInsets.all(14),
@@ -176,7 +187,7 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
           ),
           const Gap(10),
           WebBtn(
-            _acknowledging ? 'Đang lưu…' : 'Đã xử lý',
+            _acknowledging ? l10n.commonSaving : l10n.adminSolverAckButton,
             icon: Icons.done_all,
             onTap: _acknowledging ? null : _acknowledge,
           ),
@@ -189,32 +200,37 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
       value is Map ? Map<String, dynamic>.from(value) : const {};
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.admin,
-    route: '/admin/solver',
-    eyebrow: 'Quản trị · optimization_job & optimization_run',
-    title: 'Giám sát solver & hàng đợi',
-    simulationLabel: null,
-    actions: [WebBtn('Tải lại', icon: Icons.refresh, onTap: _reload)],
-    children: [
-      FutureBuilder<_Monitoring>(
-        future: _data,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return ApiErrorCard(error: snapshot.error!, onRetry: _reload);
-          }
-          final data = snapshot.data;
-          if (data == null) return const LinearProgressIndicator();
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: _content(data),
-          );
-        },
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.admin,
+      route: '/admin/solver',
+      eyebrow: l10n.adminSolverEyebrow,
+      title: l10n.adminSolverTitle,
+      simulationLabel: null,
+      actions: [
+        WebBtn(l10n.adminSolverReload, icon: Icons.refresh, onTap: _reload),
+      ],
+      children: [
+        FutureBuilder<_Monitoring>(
+          future: _data,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return ApiErrorCard(error: snapshot.error!, onRetry: _reload);
+            }
+            final data = snapshot.data;
+            if (data == null) return const LinearProgressIndicator();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _content(l10n, data),
+            );
+          },
+        ),
+      ],
+    );
+  }
 
-  List<Widget> _content(_Monitoring data) {
+  List<Widget> _content(AppLocalizations l10n, _Monitoring data) {
     final totals = _map(data.jobs['totals']);
     final summary = _map(data.runs['summary']);
     final queue = portalRows(data.jobs['queue']);
@@ -227,8 +243,8 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
     final byStatus = _map(
       summary['by_status'],
     ).entries.map((e) => '${e.key} ${e.value}').join(' · ');
-    final deadWarning = _deadWarning(totals, queue);
-    final staleWarning = _staleWarning(queue);
+    final deadWarning = _deadWarning(l10n, totals, queue);
+    final staleWarning = _staleWarning(l10n, queue);
     return [
       if (deadWarning != null) ...[deadWarning, const Gap(16)],
       if (staleWarning != null) ...[staleWarning, const Gap(16)],
@@ -236,55 +252,59 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
         minWidth: 200,
         children: [
           WebKpi(
-            'Độ sâu hàng đợi',
+            l10n.adminSolverKpiQueueDepth,
             _count(totals['queue_depth']),
-            note:
-                '${_count(totals['pending_events'])} chờ · '
-                '${_count(totals['retrying_events'])} thử lại · '
-                '${_count(totals['dead_events'])} event hết lượt thử',
+            note: l10n.adminSolverKpiQueueNote(
+              _count(totals['pending_events']),
+              _count(totals['retrying_events']),
+              _count(totals['dead_events']),
+            ),
           ),
           WebKpi(
-            'Job chờ / đang chạy',
+            l10n.adminSolverKpiJobs,
             '${_count(totals['queued_jobs'])} / ${_count(totals['running_jobs'])}',
-            note: 'Job lỗi chưa xếp lại: ${_count(totals['failed_jobs'])}',
+            note: l10n.adminSolverKpiJobsNote(_count(totals['failed_jobs'])),
             noteColor: (_int(totals['failed_jobs']) ?? 0) > 0
                 ? AppColors.red
                 : null,
           ),
           WebKpi(
-            'FALLBACK / tổng run',
+            l10n.adminSolverKpiFallback,
             '${_count(summary['fallback_count'])} / ${_count(summary['total_runs'])}',
-            note: byStatus.isEmpty ? 'Chưa có lượt tối ưu' : byStatus,
+            note: byStatus.isEmpty ? l10n.adminSolverNoRunsYet : byStatus,
           ),
           WebKpi(
-            'solve_ms trung bình',
+            l10n.adminSolverKpiSolveMs,
             _duration(summary['avg_solve_ms']),
-            note:
-                'Cao nhất ${_duration(summary['max_solve_ms'])} · '
-                'do AI báo, không gồm độ trễ API',
+            note: l10n.adminSolverKpiSolveMsNote(
+              _duration(summary['max_solve_ms']),
+            ),
           ),
         ],
       ),
       const Gap(20),
       WebCard(
-        title: 'Hàng đợi theo cụm',
-        trailing: MutedText('Cập nhật ${_time(data.jobs['as_of'])}', size: 12),
+        title: l10n.adminSolverQueueCardTitle,
+        trailing: MutedText(
+          l10n.adminSolverUpdatedAt(_time(data.jobs['as_of'])),
+          size: 12,
+        ),
         children: [
           if (queue.isEmpty)
-            const MutedText('Chưa có cụm điều phối.')
+            MutedText(l10n.adminClustersEmpty)
           else
             _table(
               width: 900,
-              columns: const [
-                'Cụm',
-                'Độ sâu',
-                'Job chờ',
-                'Đang chạy',
-                'Job lỗi',
-                'Event chờ',
-                'Thử lại',
-                'Hết lượt',
-                'Event cũ nhất',
+              columns: [
+                l10n.adminForecastClusterLabel,
+                l10n.adminSolverColDepth,
+                l10n.adminSolverColQueued,
+                l10n.adminSolverColRunning,
+                l10n.adminSolverColFailed,
+                l10n.adminSolverColPendingEvents,
+                l10n.adminSolverColRetrying,
+                l10n.adminSolverColDead,
+                l10n.adminSolverColOldest,
               ],
               flex: const [14, 5, 5, 5, 5, 5, 5, 5, 7],
               rows: [
@@ -302,80 +322,79 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
                   ],
               ],
             ),
-          const MutedText(
-            'Độ sâu = event chờ + event chờ thử lại. Nhiều event cùng cụm được '
-            'gom (coalesce) thành một job; event hết lượt thử không tính vào độ sâu.',
-            size: 12,
-          ),
+          MutedText(l10n.adminSolverQueueFootnote, size: 12),
         ],
       ),
       const Gap(20),
       WebCard(
-        title: 'Job tối ưu gần đây',
+        title: l10n.adminSolverJobsCardTitle,
         children: [
           if (jobs.isEmpty)
-            const MutedText('Chưa có job tối ưu nào.')
+            MutedText(l10n.adminSolverJobsEmpty)
           else
             _table(
               width: 1000,
-              columns: const [
+              columns: [
                 'Job',
-                'Cụm',
-                'Kích hoạt',
+                l10n.adminForecastClusterLabel,
+                l10n.adminSolverColTrigger,
                 'Version',
                 'Event',
                 'Request',
-                'Thử',
+                l10n.adminSolverColAttempts,
                 'Worker',
-                'Xếp hàng',
-                'Trạng thái',
+                l10n.adminSolverColQueuedAt,
+                l10n.adminSolverColStatus,
               ],
               flex: const [4, 10, 8, 4, 4, 4, 3, 6, 5, 14],
-              rows: [for (final job in jobs) _jobRow(job, clusterNames)],
+              rows: [for (final job in jobs) _jobRow(l10n, job, clusterNames)],
             ),
         ],
       ),
       const Gap(20),
       WebCard(
-        title: 'Các lần chạy gần đây',
-        trailing: MutedText('Lượt vận hành, không gồm benchmark', size: 12),
+        title: l10n.adminSolverRunsCardTitle,
+        trailing: MutedText(l10n.adminSolverRunsSubtitle, size: 12),
         children: [
           if (runs.isEmpty)
-            const MutedText('Chưa có lượt tối ưu vận hành nào.')
+            MutedText(l10n.adminSolverRunsEmpty)
           else
             _table(
               width: 1000,
-              columns: const [
+              columns: [
                 'Run',
-                'Cụm',
-                'Kích hoạt',
-                'Thuật toán',
-                'Trạng thái',
+                l10n.adminForecastClusterLabel,
+                l10n.adminSolverColTrigger,
+                l10n.adminSolverColAlgorithm,
+                l10n.adminSolverColStatus,
                 'Version',
                 'n_req',
                 'solve_ms',
-                'Thiếu kWh',
-                'Lúc',
+                l10n.adminSolverColShortfall,
+                l10n.adminSolverColStartedAt,
               ],
               flex: const [4, 10, 8, 7, 7, 4, 4, 5, 5, 4],
-              rows: [for (final run in runs) _runRow(run)],
+              rows: [for (final run in runs) _runRow(l10n, run)],
             ),
-          const MutedText(
-            'FEASIBLE: lịch hợp lệ nhưng chưa chứng minh tối ưu · FALLBACK: '
-            'dùng LLF, kèm lý do AI trả · INFEASIBLE/ERROR: không phát lịch.',
-            size: 12,
-          ),
+          MutedText(l10n.adminSolverRunsFootnote, size: 12),
         ],
       ),
     ];
   }
 
-  List<Widget> _jobRow(PortalRow job, Map<int?, String?> clusterNames) {
+  List<Widget> _jobRow(
+    AppLocalizations l10n,
+    PortalRow job,
+    Map<int?, String?> clusterNames,
+  ) {
     final error = _map(job['error']);
     final cluster = _int(job['cluster_id']);
     return [
       cellText('#${job['job_id']}', bold: true),
-      cellText(clusterNames[cluster] ?? 'Cụm #${cluster ?? '—'}'),
+      cellText(
+        clusterNames[cluster] ??
+            l10n.adminSolverClusterFallback('${cluster ?? '—'}'),
+      ),
       cellText('${job['trigger_type'] ?? '—'}', size: 12),
       cellText(_version(job['version'])),
       cellText(_count(job['events_count'])),
@@ -390,29 +409,31 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
           solverStatusPill('${job['status'] ?? '—'}'),
           if (job['lease_expired'] == true)
             cellText(
-              'lease hết hạn – worker có thể đã dừng',
+              l10n.adminSolverLeaseExpired,
               size: 11,
               color: AppColors.red,
             ),
           if (error.isNotEmpty)
             cellText(
-              '${error['code'] ?? 'LỖI'}: ${error['message'] ?? ''}',
+              '${error['code'] ?? l10n.adminSolverErrorFallbackCode}: ${error['message'] ?? ''}',
               size: 11,
               color: AppColors.red,
             ),
           if (job['retry_at'] != null)
-            cellText('Thử lại lúc ${_time(job['retry_at'])}', size: 11),
+            cellText(l10n.adminSolverRetryAt(_time(job['retry_at'])), size: 11),
         ],
       ),
     ];
   }
 
-  List<Widget> _runRow(PortalRow run) {
+  List<Widget> _runRow(AppLocalizations l10n, PortalRow run) {
     final shortfall = _map(run['kpi'])['total_shortfall_kwh'];
     final reason = run['fallback_reason']?.toString();
     return [
       cellText('#${run['run_id']}', bold: true),
-      cellText('${run['cluster_name'] ?? 'Cụm #${run['cluster_id']}'}'),
+      cellText(
+        '${run['cluster_name'] ?? l10n.adminSolverClusterFallback('${run['cluster_id']}')}',
+      ),
       cellText('${run['trigger_type'] ?? '—'}', size: 12),
       cellText('${run['algorithm'] ?? '—'}', size: 12),
       Column(
@@ -420,8 +441,7 @@ class _AdminSolverScreenState extends State<AdminSolverScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           solverStatusPill('${run['status'] ?? '—'}'),
-          if (reason != null)
-            cellText(_fallbackReasons[reason] ?? reason, size: 11),
+          if (reason != null) cellText(_fallbackReason(l10n, reason), size: 11),
         ],
       ),
       cellText(_version(run['version'])),

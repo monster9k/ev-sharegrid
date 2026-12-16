@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 
@@ -39,24 +40,25 @@ class CheckLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final (bg, fg, icon, label) = switch (state) {
       CheckState.ok => (
         AppColors.successBg,
         AppColors.success,
         Icons.check_rounded,
-        'Đạt',
+        l10n.adminCheckOk,
       ),
       CheckState.warn => (
         AppColors.warningBg,
         AppColors.warning,
         Icons.priority_high_rounded,
-        'Cảnh báo',
+        l10n.adminCheckWarn,
       ),
       CheckState.fail => (
         AppColors.redBg,
         AppColors.red,
         Icons.close_rounded,
-        'Lỗi',
+        l10n.adminCheckFail,
       ),
     };
     return Padding(

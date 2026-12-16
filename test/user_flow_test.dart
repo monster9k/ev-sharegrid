@@ -172,7 +172,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Đăng xuất'));
+    final signOut = find.text('Đăng xuất');
+    await tester.ensureVisible(signOut);
+    await tester.pumpAndSettle();
+    await tester.tap(signOut);
     await tester.pumpAndSettle();
     expect(find.text('Đăng nhập'), findsOneWidget);
     expect(client.accessToken, isNull);

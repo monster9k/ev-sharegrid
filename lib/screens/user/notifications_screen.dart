@@ -5,6 +5,7 @@ import '../../data/api.dart';
 import '../../data/charging_time.dart';
 import '../../data/labels.dart';
 import '../../data/notification_feed.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -22,7 +23,6 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   ApiClient get _api => widget.client ?? apiClient;
   late final _feed = NotificationFeed(_api)..start();
-  // Realtime only while the screen is visible (EV-K06).
   late final _lifecycle = AppLifecycleListener(
     onHide: _feed.stop,
     onShow: _feed.start,
@@ -58,40 +58,46 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _feed,
-    builder: (context, _) => UserScaffold(
-      showSimulationTag: false,
-      children: [
-        MobileHeader(title: 'Thông báo', onBack: () => context.go('/home')),
-        if (_api.accessToken == null)
-          const SignInCard('Đăng nhập để xem thông báo.')
-        else ...[
-          _status(),
-          if (_feed.error != null)
-            ApiErrorCard(error: _feed.error!, onRetry: _feed.refresh)
-          else if (!_feed.loaded)
-            const LinearProgressIndicator()
-          else if (_feed.items.isEmpty)
-            const AppCard(child: MutedText('Chưa có thông báo.')),
-          for (final item in _feed.items) _notification(item),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return ListenableBuilder(
+      listenable: _feed,
+      builder: (context, _) => UserScaffold(
+        showSimulationTag: false,
+        children: [
+          MobileHeader(
+            title: l10n.notificationsTitle,
+            onBack: () => context.go('/home'),
+          ),
+          if (_api.accessToken == null)
+            SignInCard(l10n.notificationsSignInPrompt)
+          else ...[
+            _status(l10n),
+            if (_feed.error != null)
+              ApiErrorCard(error: _feed.error!, onRetry: _feed.refresh)
+            else if (!_feed.loaded)
+              const LinearProgressIndicator()
+            else if (_feed.items.isEmpty)
+              AppCard(child: MutedText(l10n.notificationsEmpty)),
+            for (final item in _feed.items) _notification(item, l10n),
+          ],
+          if (_actionError != null) ApiErrorCard(error: _actionError!),
         ],
-        if (_actionError != null) ApiErrorCard(error: _actionError!),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
-  Widget _status() {
+  Widget _status(AppLocalizations l10n) {
     final unread = _feed.unreadCount;
     return Wrap(
       spacing: 8,
       runSpacing: 6,
       children: [
-        if (unread > 0) Pill('$unread chưa đọc'),
+        if (unread > 0) Pill(l10n.notificationsUnreadCount(unread)),
         switch (_feed.mode) {
-          NotificationFeedMode.live => Pill.success('Cập nhật trực tiếp'),
+          NotificationFeedMode.live => Pill.success(l10n.notificationsLive),
           NotificationFeedMode.polling => Pill.warning(
-            'Mất kết nối trực tiếp · tự tải lại định kỳ',
+            l10n.notificationsPolling,
           ),
           NotificationFeedMode.idle => const SizedBox.shrink(),
         },
@@ -99,13 +105,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  Widget _notification(Map<String, dynamic> item) {
+  Widget _notification(Map<String, dynamic> item, AppLocalizations l10n) {
     final id = (item['notif_id'] as num?)?.toInt();
     final requestId = (item['request_id'] as num?)?.toInt();
     final timestamp = DateTime.tryParse(item['created_at']?.toString() ?? '');
     final payload = item['payload'];
     final unread = item['read_at'] == null;
-    final title = item['title']?.toString() ?? 'Thông báo';
+    final title = item['title']?.toString() ?? l10n.notificationsTitle;
     final kind = payload is Map ? payload['kind']?.toString() : null;
     final isUrgentOptions = kind == 'PORT_OCCUPIED_OPTIONS';
     final isIdleFee = kind == 'IDLE_FEE' || item['type'] == 'IDLE_FEE';
@@ -128,12 +134,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         children: [
           if (isUrgentOptions) ...[
             Pill.danger(
-              'Khẩn · Cần chọn lịch mới',
+              l10n.notificationsUrgentBadge,
               icon: Icons.warning_amber_rounded,
             ),
             const Gap(6),
           ] else if (isIdleFee) ...[
-            Pill.danger('Phí chiếm cổng', icon: Icons.timer_outlined),
+            Pill.danger(
+              l10n.notificationsIdleFeeBadge,
+              icon: Icons.timer_outlined,
+            ),
             const Gap(6),
           ],
           Row(
@@ -141,7 +150,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             children: [
               if (unread) ...[
                 Semantics(
-                  label: 'Chưa đọc',
+                  label: l10n.notificationsUnreadDot,
                   child: Container(
                     key: const ValueKey('unread-dot'),
                     width: 9,
@@ -187,12 +196,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               if (requestId != null && _api.role == 'USER' && !isUrgentOptions)
                 TextButton(
                   onPressed: () => context.go('/schedule?requestId=$requestId'),
-                  child: const Text('Xem lịch sạc'),
+                  child: Text(l10n.notificationsViewSchedule),
                 ),
               if (id != null && item['read_at'] == null)
                 TextButton(
                   onPressed: _marking.contains(id) ? null : () => _markRead(id),
-                  child: const Text('Đánh dấu đã đọc'),
+                  child: Text(l10n.notificationsMarkRead),
                 ),
             ],
           ),
@@ -202,8 +211,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 }
 
-/// Old → new port and time window of one schedule change (ticket 15
-/// `payload.kind == SCHEDULE_DIFF`).
 class _ScheduleDiff extends StatelessWidget {
   const _ScheduleDiff(this.diff, this.sentAt);
 
@@ -212,6 +219,7 @@ class _ScheduleDiff extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final reason = diff['reason'];
     final reasonText = reason is Map ? reason['message']?.toString() : null;
     final shortfall = diff['shortfall_kwh'];
@@ -230,26 +238,29 @@ class _ScheduleDiff extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (diff['port_only_change'] == true) ...[
-            Pill.success('Đổi cổng · Giờ giữ nguyên'),
+            Pill.success(l10n.notificationsPortOnlyChange),
             const Gap(6),
           ],
           if (version != null)
             BoldText(
               previous == null
-                  ? 'Phiên bản $version'
-                  : 'Phiên bản $previous → $version',
+                  ? l10n.notificationsVersionSingle(version)
+                  : l10n.notificationsVersionTransition(previous, version),
               size: 13,
               color: AppColors.skyInk,
             ),
-          _line('Trước: ${_side(diff['old'])}'),
-          _line('Sau: ${_side(diff['new'])}'),
+          _line(l10n.notificationsDiffBefore(_side(diff['old'], l10n))),
+          _line(l10n.notificationsDiffAfter(_side(diff['new'], l10n))),
           if (reasonText != null && reasonText.isNotEmpty)
-            _line('Lý do: $reasonText'),
+            _line(l10n.notificationsDiffReason(reasonText)),
           if (oldShortfall != null &&
               newShortfall != null &&
               oldShortfall != newShortfall)
             _line(
-              'Điện còn thiếu: ${_kwh(oldShortfall)} → ${_kwh(newShortfall)} kWh',
+              l10n.notificationsDiffShortfall(
+                _kwh(oldShortfall),
+                _kwh(newShortfall),
+              ),
             ),
         ],
       ),
@@ -264,16 +275,16 @@ class _ScheduleDiff extends StatelessWidget {
     ),
   );
 
-  String _side(Object? side) {
+  String _side(Object? side, AppLocalizations l10n) {
     final segments = side is Map ? side['segments'] : null;
-    if (segments is! List || segments.isEmpty) return 'không còn slot nào';
-    return segments.whereType<Map>().map(_segment).join(', ');
+    if (segments is! List || segments.isEmpty) return l10n.notificationsNoSlots;
+    return segments.whereType<Map>().map((s) => _segment(s, l10n)).join(', ');
   }
 
-  String _segment(Map segment) {
+  String _segment(Map segment, AppLocalizations l10n) {
     final start = DateTime.tryParse(segment['start']?.toString() ?? '');
     final end = DateTime.tryParse(segment['end']?.toString() ?? '');
-    final port = 'cổng ${segment['port_code'] ?? '—'}';
+    final port = l10n.notificationsPortLower(segment['port_code'] ?? '—');
     if (start == null || end == null) return port;
     final day = vietnamWallTime(start);
     final sentDay = sentAt == null ? null : vietnamWallTime(sentAt!);
@@ -282,13 +293,10 @@ class _ScheduleDiff extends StatelessWidget {
         (day.day != sentDay.day ||
             day.month != sentDay.month ||
             day.year != sentDay.year);
-    final date = otherDay
-        ? ' (${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')})'
-        : '';
+    final date = otherDay ? ' (${formatVietnamShortDate(start)})' : '';
     return '$port · ${formatVietnamTime(start)}–${formatVietnamTime(end)}$date';
   }
 
-  /// 0 → "0", 0.2 → "0,2", 1.25 → "1,25".
   static String _kwh(num value) => vnDec(
     value,
     value % 1 == 0
@@ -307,6 +315,7 @@ class _UrgentOptionsBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final rawOptions = payload['options'];
     final options = rawOptions is List
         ? rawOptions.whereType<Map>().map(Map<String, dynamic>.from).toList()
@@ -325,7 +334,7 @@ class _UrgentOptionsBox extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (options.isNotEmpty) ...[
-            const BoldText('Phương án gợi ý mới', size: 13),
+            BoldText(l10n.notificationsUrgentOptionsTitle, size: 13),
             const Gap(6),
             for (final opt in options.take(3))
               Padding(
@@ -341,13 +350,13 @@ class _UrgentOptionsBox extends StatelessWidget {
                     final cost = asNum(
                       opt['total_vnd'] ?? opt['energy_cost_vnd'],
                     );
-                    final label = optionKindLabel(opt['option_kind']);
+                    final label = optionKindLabel(opt['option_kind'], l10n);
                     final timeStr = s != null && e != null
                         ? '${formatVietnamTime(s)}–${formatVietnamTime(e)}'
                         : '—';
                     return Text(
                       '• $label: $timeStr'
-                      '${opt['port_code'] != null ? ' · Cổng ${opt['port_code']}' : ''}'
+                      '${opt['port_code'] != null ? ' · ${l10n.homePortLabel(opt['port_code'])}' : ''}'
                       '${cost != null ? ' · ${formatVnd(cost)}' : ''}',
                       style: AppFonts.body(size: 12.5, color: AppColors.ink),
                     );
@@ -358,7 +367,7 @@ class _UrgentOptionsBox extends StatelessWidget {
           ],
           AppButton(
             key: ValueKey('choose-new-option-$requestId'),
-            label: 'Chọn phương án mới',
+            label: l10n.notificationsChooseNewOption,
             icon: AppIcons.ai,
             radius: 999,
             height: 44,
@@ -380,6 +389,7 @@ class _UrgentOptionsBox extends StatelessWidget {
                   'quote': {
                     'quote_id': payload['quote_id'],
                     'expires_at': payload['expires_at'],
+                    'same_price_note': payload['same_price_note'],
                     'options': options,
                   },
               },

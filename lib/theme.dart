@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
+
+import 'data/locale_controller.dart';
 
 /// Bảng màu "kết hợp" (chốt 18/11/2026): nền trắng, nút/icon/link Blue 600,
 /// mảng nhấn lớn Sky 200 với chữ [skyInk], nền nhấn nhỏ Sky 100.
@@ -170,28 +173,27 @@ ThemeData buildAppTheme() {
   );
 }
 
-String _groupThousands(String digits) {
-  final buf = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buf.write('.');
-    buf.write(digits[i]);
-  }
-  return buf.toString();
-}
+String _intlLocale(Locale? locale) =>
+    (locale ?? appLocaleController.value).languageCode == 'en'
+    ? 'en_US'
+    : 'vi_VN';
 
-String vnInt(num value) {
+String vnInt(num value, {Locale? locale}) {
   final rounded = value.round();
-  final grouped = _groupThousands(rounded.abs().toString());
-  return rounded < 0 ? '-$grouped' : grouped;
+  if (rounded == 0) return '0';
+  return NumberFormat.decimalPattern(_intlLocale(locale)).format(rounded);
 }
 
-String vnDec(num value, [int digits = 1]) {
-  final fixed = value.abs().toStringAsFixed(digits);
-  final dot = fixed.indexOf('.');
-  final whole = _groupThousands(dot < 0 ? fixed : fixed.substring(0, dot));
-  final text = dot < 0 ? whole : '$whole,${fixed.substring(dot + 1)}';
-  final negative = value < 0 && fixed.replaceAll(RegExp('[0.]'), '').isNotEmpty;
-  return negative ? '-$text' : text;
+String vnDec(num value, [int digits = 1, Locale? locale]) {
+  final safe = digits < 0 ? 0 : digits;
+  final pattern = safe == 0 ? '#,##0' : '#,##0.${'0' * safe}';
+  final formatter = NumberFormat(pattern, _intlLocale(locale));
+  final text = formatter.format(value);
+  return text == '-0' ||
+          text == '-0.${'0' * safe}' ||
+          text == '-0,${'0' * safe}'
+      ? formatter.format(0)
+      : text;
 }
 
 num? asNum(Object? value) => switch (value) {
@@ -200,18 +202,32 @@ num? asNum(Object? value) => switch (value) {
   _ => null,
 };
 
-String vnNum(Object? value, {int maxDigits = 2}) {
+String vnNum(Object? value, {int maxDigits = 2, Locale? locale}) {
   final number = asNum(value);
   if (number == null || !number.isFinite) return '—';
-  var text = vnDec(number, maxDigits);
-  if (text.contains(',')) {
-    text = text.replaceFirst(RegExp(r',?0+$'), '');
-  }
+  final safe = maxDigits < 0 ? 0 : maxDigits;
+  final pattern = safe == 0 ? '#,##0' : '#,##0.${'#' * safe}';
+  final formatter = NumberFormat(pattern, _intlLocale(locale));
+  final text = formatter.format(number);
   return text == '-0' ? '0' : text;
 }
 
-/// Tiền VND làm tròn tới đồng: 1.234.568 đ; null → '—'.
-String formatVnd(Object? value) {
+String formatVnd(Object? value, {Locale? locale}) {
   final number = asNum(value);
-  return number == null || !number.isFinite ? '—' : '${vnInt(number)} đ';
+  if (number == null || !number.isFinite) return '—';
+  final loc = locale ?? appLocaleController.value;
+  final unit = loc.languageCode == 'en' ? 'VND' : 'đ';
+  return '${vnInt(number, locale: loc)} $unit';
+}
+
+String vndPerKwhUnit({Locale? locale}) {
+  final loc = locale ?? appLocaleController.value;
+  return loc.languageCode == 'en' ? 'VND/kWh' : 'đ/kWh';
+}
+
+String formatVndPerKwh(Object? value, {Locale? locale}) {
+  final number = asNum(value);
+  if (number == null || !number.isFinite) return '—';
+  final loc = locale ?? appLocaleController.value;
+  return '${vnNum(number, maxDigits: 0, locale: loc)} ${vndPerKwhUnit(locale: loc)}';
 }

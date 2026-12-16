@@ -3,29 +3,29 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/language_switcher.dart';
 
-/// 3 màn onboarding (U0): tìm trạm · sạc đúng giờ · chia sẻ trụ sạc.
 class OnboardingScreen extends StatelessWidget {
   const OnboardingScreen({super.key, required this.step});
 
-  /// 1, 2 hoặc 3.
   final int step;
-
-  static const _titles = [
-    'Tìm trạm sạc khắp Đà Nẵng',
-    'Sạc đúng giờ, trả ít tiền hơn',
-    'Chia sẻ trụ sạc, cùng giảm tải lưới điện',
-  ];
-  static const _bodies = [
-    'Trạm công cộng và điểm sạc chia sẻ của người dân trên cùng một bản đồ, xem cổng trống, công suất và giá trước khi đi.',
-    'Cho biết pin hiện tại và giờ cần xe. Hệ thống xếp lịch vào khung giờ giá thấp, không vượt trần công suất trạm, và xe vẫn đủ pin trước giờ lấy.',
-    'Có trụ sạc ở nhà hoặc cửa hàng? Mở cho cộng đồng vào giờ rảnh, tự đặt giá và nhận thêm thu nhập.',
-  ];
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final titles = [
+      l10n.onboardingTitle1,
+      l10n.onboardingTitle2,
+      l10n.onboardingTitle3,
+    ];
+    final bodies = [
+      l10n.onboardingBody1,
+      l10n.onboardingBody2,
+      l10n.onboardingBody3,
+    ];
     final i = step - 1;
     return Scaffold(
       backgroundColor: Colors.white,
@@ -53,6 +53,11 @@ class OnboardingScreen extends StatelessWidget {
                           _ => const _ShareHero(),
                         },
                       ),
+                      Positioned(
+                        left: 16,
+                        top: 16 + MediaQuery.paddingOf(context).top,
+                        child: const LanguageTogglePill(onSky: true),
+                      ),
                       if (step < 3)
                         Positioned(
                           right: 12,
@@ -61,7 +66,7 @@ class OnboardingScreen extends StatelessWidget {
                             key: const ValueKey('onboarding-skip'),
                             onPressed: () => context.go('/login'),
                             child: Text(
-                              'Bỏ qua',
+                              l10n.onboardingSkip,
                               style: AppFonts.body(
                                 size: 14,
                                 weight: FontWeight.w700,
@@ -89,15 +94,17 @@ class OnboardingScreen extends StatelessWidget {
                               _Dots(index: i),
                               const Gap(14),
                               Text(
-                                _titles[i],
+                                titles[i],
                                 style: AppFonts.display(size: 30, height: 1.2),
                               ),
                               const Gap(14),
-                              MutedText(_bodies[i], size: 15),
+                              MutedText(bodies[i], size: 15),
                               const Gap(12),
                               const Spacer(),
                               AppButton(
-                                label: step == 3 ? 'Bắt đầu' : 'Tiếp tục',
+                                label: step == 3
+                                    ? l10n.onboardingStart
+                                    : l10n.onboardingContinue,
                                 trailingIcon: step == 3
                                     ? null
                                     : Icons.arrow_forward_rounded,
@@ -111,7 +118,7 @@ class OnboardingScreen extends StatelessWidget {
                                 const Gap(8),
                                 Center(
                                   child: LinkText(
-                                    'Tôi đã có tài khoản',
+                                    l10n.onboardingAlreadyHaveAccount,
                                     onTap: () => context.go('/login'),
                                   ),
                                 ),
@@ -202,6 +209,7 @@ class _MapHero extends StatelessWidget {
   const _MapHero();
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return LayoutBuilder(
       builder: (context, c) {
         final sx = c.maxWidth / 390, sy = c.maxHeight / 480;
@@ -211,11 +219,15 @@ class _MapHero extends StatelessWidget {
           children: [
             Positioned.fill(child: CustomPaint(painter: _MiniMapPainter())),
             at(44, 150, const _Tag('11 kW', dot: AppColors.success)),
-            at(150, 228, const _Tag('60 kW · 2 trống', selected: true)),
-            at(60, 330, const _Tag('Xe máy', dot: AppColors.success)),
-            at(236, 120, const _Tag('Hết cổng', dot: AppColors.red)),
-            at(300, 300, const _MapLabel('BIỂN MỸ KHÊ')),
-            at(150, 400, const _MapLabel('SÔNG HÀN')),
+            at(150, 228, _Tag(l10n.onboardingTagAvailable, selected: true)),
+            at(
+              60,
+              330,
+              _Tag(l10n.vehicleTypeMotorbike, dot: AppColors.success),
+            ),
+            at(236, 120, _Tag(l10n.onboardingTagFull, dot: AppColors.red)),
+            at(300, 300, _MapLabel(l10n.onboardingMapSea)),
+            at(150, 400, _MapLabel(l10n.onboardingMapRiver)),
           ],
         );
       },
@@ -294,6 +306,7 @@ class _PriceHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Stack(
       alignment: Alignment.center,
       children: [
@@ -330,10 +343,10 @@ class _PriceHero extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Expanded(
-                    child: BoldText('Giờ sạc tốt hôm nay', size: 14),
+                  Expanded(
+                    child: BoldText(l10n.onboardingGoodHoursTitle, size: 14),
                   ),
-                  Pill.neutral('Minh hoạ'),
+                  Pill.neutral(l10n.commonIllustration),
                   const Gap(6),
                   Pill(
                     'AI',
@@ -377,9 +390,9 @@ class _PriceHero extends StatelessWidget {
                   color: AppColors.bg,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    IconBox(
+                    const IconBox(
                       AppIcons.clock,
                       size: 36,
                       iconSize: 20,
@@ -387,13 +400,13 @@ class _PriceHero extends StatelessWidget {
                       bg: AppColors.warningBg,
                       fg: AppColors.warning,
                     ),
-                    Gap(10),
+                    const Gap(10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          BoldText('Tránh khung giờ cao điểm', size: 14),
-                          MutedText('Giá theo biểu giá của cụm', size: 12),
+                          BoldText(l10n.onboardingAvoidPeakTitle, size: 14),
+                          MutedText(l10n.onboardingClusterTariffNote, size: 12),
                         ],
                       ),
                     ),
@@ -413,14 +426,20 @@ class _ShareHero extends StatelessWidget {
   const _ShareHero();
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return LayoutBuilder(
       builder: (context, c) {
         final sx = c.maxWidth / 390, sy = c.maxHeight / 480;
-        const nodes = [
-          (52.0, 102.0, Icons.home_outlined, 'Nhà riêng'),
-          (262.0, 102.0, Icons.storefront_outlined, 'Cửa hàng'),
-          (52.0, 322.0, Icons.apartment_rounded, 'Chung cư'),
-          (262.0, 322.0, Icons.local_parking_rounded, 'Bãi đỗ'),
+        final nodes = [
+          (52.0, 102.0, Icons.home_outlined, l10n.onboardingNodeHome),
+          (262.0, 102.0, Icons.storefront_outlined, l10n.onboardingNodeShop),
+          (52.0, 322.0, Icons.apartment_rounded, l10n.onboardingNodeApartment),
+          (
+            262.0,
+            322.0,
+            Icons.local_parking_rounded,
+            l10n.onboardingNodeParking,
+          ),
         ];
         return Stack(
           children: [
