@@ -143,6 +143,23 @@ String optionCardBadge(Object? kind) => switch (_code(kind)) {
   final other => other,
 };
 
+String optionCardBadgeWithMatches(Object? kind, Iterable<Object?> alsoMatches) {
+  final primary = _code(kind);
+  final seen = <String>{if (primary.isNotEmpty) primary};
+  final extras = <String>[];
+  for (final item in alsoMatches) {
+    final code = _code(item);
+    if (code.isNotEmpty && seen.add(code)) {
+      extras.add(code);
+    }
+  }
+  if (extras.isEmpty) return optionCardBadge(kind);
+  return [
+    optionKindLabel(kind),
+    for (final code in extras) optionKindLabel(code),
+  ].join(' · ');
+}
+
 String optionSourceBadge(Object? kind) => switch (_code(kind)) {
   'AI_RECOMMENDED' || '' => 'AI đề xuất',
   'CHARGE_NOW' => 'Bạn chọn: Sạc ngay',

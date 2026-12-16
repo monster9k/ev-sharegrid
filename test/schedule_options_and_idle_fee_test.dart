@@ -176,6 +176,164 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+    testWidgets(
+      'gộp phương án trùng thành một thẻ nhiều nhãn kèm câu giải thích cùng giá',
+      (tester) async {
+        final expires = DateTime.now()
+            .toUtc()
+            .add(const Duration(seconds: 105))
+            .toIso8601String();
+        const samePriceNote =
+            'Khung 18:00–22:00 cùng giá Cao điểm 4.212 đ/kWh nên giờ bắt đầu không làm đổi chi phí; lịch bắt đầu ngay để xong sớm.';
+        final api = ApiClient(
+          client: MockClient((request) async {
+            final body = switch (request.url.path) {
+              '/api/v1/auth/login' => {'access_token': 'fixture'},
+              '/api/v1/auth/me' => {
+                'user_id': 3,
+                'role': 'USER',
+                'vehicles': [
+                  {
+                    'vehicle_id': 9,
+                    'is_default': true,
+                    'nickname': 'VF 5',
+                    'plate_number': '43A-567.89',
+                    'brand': 'VinFast',
+                    'model_name': 'VF 5 Plus',
+                    'connector_type': 'CCS2',
+                    'battery_kwh': 37.23,
+                    'max_kw': 50.0,
+                    'default_soc_target': 95,
+                  },
+                ],
+              },
+              '/api/v1/stations' => {
+                'data': [
+                  {
+                    'station_id': 10,
+                    'cluster_id': 1,
+                    'name': 'BĐX TN Văn Lê Ngọc Nhi',
+                    'status': 'ACTIVE',
+                    'is_24h': true,
+                  },
+                ],
+              },
+              '/api/v1/stations/10' => {
+                'data': {
+                  'station_id': 10,
+                  'is_24h': true,
+                  'ports': [
+                    {
+                      'port_id': 1,
+                      'port_code': 'P1',
+                      'connector_type': 'CCS2',
+                      'status': 'ACTIVE',
+                    },
+                  ],
+                },
+              },
+              '/api/v1/requests/quote' => {
+                'quote_id': 'q1.merged-test',
+                'expires_at': expires,
+                'reference_cost_vnd': 130677.0,
+                'same_price_note': samePriceNote,
+                'options': [
+                  {
+                    'option_kind': 'AI_RECOMMENDED',
+                    'available': true,
+                    'charge_window_start': '2026-12-16T18:00:00+07:00',
+                    'charge_window_end': '2026-12-16T18:45:00+07:00',
+                    'port_code': 'P1',
+                    'energy_kwh': 31.02,
+                    'expected_soc': 95.0,
+                    'shortfall_kwh': 0.0,
+                    'energy_cost_vnd': 130677.0,
+                    'service_fee_vnd': 10000.0,
+                    'total_vnd': 140677.0,
+                    'also_matches': ['CHARGE_NOW', 'EARLIEST_FINISH'],
+                    'duplicate_of': null,
+                    'idle_policy': {
+                      'grace_minutes': 15,
+                      'rate': 0.30,
+                      'fee_per_block_vnd': 42203.0,
+                    },
+                    'slots': <Object>[],
+                  },
+                  {
+                    'option_kind': 'CHARGE_NOW',
+                    'available': true,
+                    'charge_window_start': '2026-12-16T18:00:00+07:00',
+                    'charge_window_end': '2026-12-16T18:45:00+07:00',
+                    'port_code': 'P1',
+                    'energy_kwh': 31.02,
+                    'expected_soc': 95.0,
+                    'shortfall_kwh': 0.0,
+                    'energy_cost_vnd': 130677.0,
+                    'service_fee_vnd': 10000.0,
+                    'total_vnd': 140677.0,
+                    'also_matches': <String>[],
+                    'duplicate_of': 'AI_RECOMMENDED',
+                    'slots': <Object>[],
+                  },
+                  {
+                    'option_kind': 'EARLIEST_FINISH',
+                    'available': true,
+                    'charge_window_start': '2026-12-16T18:00:00+07:00',
+                    'charge_window_end': '2026-12-16T18:45:00+07:00',
+                    'port_code': 'P1',
+                    'energy_kwh': 31.02,
+                    'expected_soc': 95.0,
+                    'shortfall_kwh': 0.0,
+                    'energy_cost_vnd': 130677.0,
+                    'service_fee_vnd': 10000.0,
+                    'total_vnd': 140677.0,
+                    'also_matches': <String>[],
+                    'duplicate_of': 'AI_RECOMMENDED',
+                    'slots': <Object>[],
+                  },
+                ],
+              },
+              _ => {'data': <Object>[]},
+            };
+            return http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+          }),
+        );
+
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(412, 1400);
+        addTearDown(tester.view.reset);
+        await api.login(email: 'user@example.test', password: 'fixture');
+        await tester.pumpWidget(
+          EvShareGridApp(initialLocation: '/booking?stationId=10', api: api),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('view-options-btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        expect(find.byType(ScheduleOptionCard), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('option-AI_RECOMMENDED')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('option-CHARGE_NOW')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('option-EARLIEST_FINISH')),
+          findsNothing,
+        );
+        expect(
+          find.text('AI đề xuất · Sạc ngay · Xong sớm nhất'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('same-price-note')), findsOneWidget);
+        expect(find.text(samePriceNote), findsOneWidget);
+        expect(find.text('Đặt lịch này · 140.677 đ'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 
   group('bảng chi phí & tổng thanh toán', () {

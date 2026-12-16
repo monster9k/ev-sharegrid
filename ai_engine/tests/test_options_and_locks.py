@@ -579,3 +579,85 @@ def test_custom_start_outside_window_is_unavailable() -> None:
     assert by_kind[OptionKind.CUSTOM].available is False
     assert "ngoài khoảng đỗ" in (by_kind[OptionKind.CUSTOM].unavailable_reason or "")
 
+
+def test_options_single_tariff_merges_duplicates_and_explains_same_price() -> None:
+    snap = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=48)
+    body = OptionsRequest.model_validate(
+        {
+            "snapshot": snap,
+            "request": {
+                "station_id": "10",
+                "connector_type": "CCS2",
+                "arrival_time": _at(4),
+                "departure_time": _at(20),
+                "energy_needed_kwh": 31.02,
+                "vehicle_max_kw": 50.0,
+                "battery_capacity_kwh": 60.0,
+                "current_soc_pct": 25.0,
+                "eta": 0.9,
+            },
+        }
+    )
+    resp = compute_options(body)
+    by_kind = {o.option_kind: o for o in resp.options}
+    ai = by_kind[OptionKind.AI_RECOMMENDED]
+    charge_now = by_kind[OptionKind.CHARGE_NOW]
+    earliest = by_kind[OptionKind.EARLIEST_FINISH]
+
+    assert ai.duplicate_of is None
+    assert ai.also_matches == [OptionKind.CHARGE_NOW, OptionKind.EARLIEST_FINISH]
+    assert charge_now.duplicate_of == OptionKind.AI_RECOMMENDED
+    assert charge_now.also_matches == []
+    assert earliest.duplicate_of == OptionKind.AI_RECOMMENDED
+    assert earliest.also_matches == []
+    assert ai.charge_window_start == datetime.fromisoformat("2026-12-16T18:00:00+07:00")
+    assert ai.charge_window_end == datetime.fromisoformat("2026-12-16T18:45:00+07:00")
+    assert resp.same_price_note is not None
+    assert "18:00–22:00" in resp.same_price_note
+    assert "Cao điểm" in resp.same_price_note
+    assert "4.212 đ/kWh" in resp.same_price_note
+    assert "AI chọn vậy" not in resp.same_price_note
+
+
+def test_options_across_multiple_tariffs_do_not_merge_distinct_options() -> None:
+    blocker = _car(
+        "OLD",
+        5.5,
+        2,
+        3,
+        status="CONFIRMED",
+        locked_port_id="102",
+        committed_kwh=5.5,
+        charge_window_start=_at(2),
+        charge_window_end=_at(3),
+        window_locked=True,
+    )
+    snap = _snap(
+        [blocker],
+        ports=[_port("101", "P1", 7.4), _port("102", "P2", 50.0)],
+        station_kw=100.0,
+        grid_kw=500.0,
+        slots=48,
+    )
+    body = OptionsRequest.model_validate(
+        {
+            "snapshot": snap,
+            "request": {
+                "station_id": "10",
+                "connector_type": "CCS2",
+                "arrival_time": _at(2),
+                "departure_time": _at(40),
+                "energy_needed_kwh": 11.1,
+                "vehicle_max_kw": 50.0,
+            },
+        }
+    )
+    resp = compute_options(body)
+    by_kind = {o.option_kind: o for o in resp.options}
+    assert resp.same_price_note is None
+    for kind in (OptionKind.AI_RECOMMENDED, OptionKind.CHARGE_NOW, OptionKind.EARLIEST_FINISH):
+        assert by_kind[kind].available is True
+        assert by_kind[kind].duplicate_of is None
+        assert by_kind[kind].also_matches == []
+
+

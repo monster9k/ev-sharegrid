@@ -470,6 +470,8 @@ def _notify_locked_shortfall_options(
                     "available": bool(opt.available),
                     "unavailable_reason": opt.unavailable_reason,
                     "explanation": opt.explanation,
+                    "also_matches": [kind.value for kind in opt.also_matches],
+                    "duplicate_of": opt.duplicate_of.value if opt.duplicate_of is not None else None,
                 })
             avail_opts = [item for item in enriched if item["available"]][:3]
             now_vn = datetime.now(VN_TZ)
@@ -504,6 +506,7 @@ def _notify_locked_shortfall_options(
                 "request_id": request_id,
                 "quote_id": signed_quote,
                 "expires_at": expires_at.isoformat(),
+                "same_price_note": options_resp.same_price_note,
                 "options": avail_opts,
             }
             with transaction() as connection, connection.cursor() as cursor:

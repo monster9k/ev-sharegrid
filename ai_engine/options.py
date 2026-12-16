@@ -30,6 +30,16 @@ _TIER_LABELS = {
     "NORMAL": "bình thường",
     "PEAK": "cao điểm",
 }
+_TIER_TITLES = {
+    "OFF_PEAK": "Thấp điểm",
+    "NORMAL": "Bình thường",
+    "PEAK": "Cao điểm",
+}
+_DEDUP_PRIORITY = (
+    OptionKind.AI_RECOMMENDED,
+    OptionKind.CHARGE_NOW,
+    OptionKind.EARLIEST_FINISH,
+)
 
 
 def _dec(value: float | int | Decimal) -> Decimal:
@@ -480,6 +490,60 @@ def _empty_max_energy(
     return best
 
 
+def _option_signature(opt: ScheduleOption) -> tuple[str, tuple[tuple[datetime, float], ...]] | None:
+    if not opt.available or opt.port_id is None or not opt.slots:
+        return None
+    return (
+        opt.port_id,
+        tuple((slot.slot_start, round(slot.power_kw, 4)) for slot in opt.slots),
+    )
+
+
+def _mark_duplicate_options(options_by_kind: dict[OptionKind, ScheduleOption]) -> None:
+    seen: dict[tuple[str, tuple[tuple[datetime, float], ...]], OptionKind] = {}
+    for kind in _DEDUP_PRIORITY:
+        opt = options_by_kind.get(kind)
+        if opt is None:
+            continue
+        sig = _option_signature(opt)
+        if sig is None:
+            continue
+        primary_kind = seen.get(sig)
+        if primary_kind is None:
+            seen[sig] = kind
+        else:
+            primary_opt = options_by_kind[primary_kind]
+            if kind not in primary_opt.also_matches:
+                primary_opt.also_matches.append(kind)
+            opt.duplicate_of = primary_kind
+
+
+def _build_same_price_note(
+    p: NormProblem,
+    active_slots: list[int],
+    first_allowed: int,
+    best_ai: _Candidate | None,
+) -> str | None:
+    if not active_slots or best_ai is None or best_ai.energy_kwh <= EPS_KWH:
+        return None
+    price_keys = {(_tier_at(p, t), _money(_dec(p.price[t]))) for t in active_slots}
+    if len(price_keys) != 1:
+        return None
+    tier, unit_price = next(iter(price_keys))
+    span = _fmt_span(p.t0_time, active_slots[0], active_slots[-1] + 1)
+    tier_title = _TIER_TITLES.get(tier, tier)
+    price_str = _fmt_vnd(unit_price)
+    if best_ai.start_slot == first_allowed:
+        return (
+            f"Khung {span} cùng giá {tier_title} {price_str} đ/kWh nên giờ bắt đầu không làm đổi chi phí; "
+            "lịch bắt đầu ngay để xong sớm."
+        )
+    return (
+        f"Khung {span} cùng giá {tier_title} {price_str} đ/kWh nên giờ bắt đầu không làm đổi chi phí; "
+        "lịch được xếp ở khung sớm nhất còn công suất để xong sớm."
+    )
+
+
 def compute_options(body: OptionsRequest) -> OptionsResponse:
     start = perf_counter()
     snapshot = body.snapshot
@@ -609,6 +673,15 @@ def compute_options(body: OptionsRequest) -> OptionsResponse:
         reference_cost=reference_cost,
     )
 
+    _mark_duplicate_options(
+        {
+            OptionKind.AI_RECOMMENDED: ai_option,
+            OptionKind.CHARGE_NOW: charge_now_option,
+            OptionKind.EARLIEST_FINISH: earliest_option,
+        }
+    )
+    same_price_note = _build_same_price_note(base, active_slots, first_allowed, best_ai)
+
     others: list[ScheduleOption] = [charge_now_option, earliest_option]
 
     if body.custom_start is not None:
@@ -653,5 +726,6 @@ def compute_options(body: OptionsRequest) -> OptionsResponse:
     return OptionsResponse(
         options=[ai_option, *others],
         reference_cost_vnd=float(reference_cost) if reference_cost is not None else None,
+        same_price_note=same_price_note,
         solve_ms=(perf_counter() - start) * 1000,
     )

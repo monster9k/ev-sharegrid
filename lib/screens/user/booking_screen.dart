@@ -69,6 +69,7 @@ class _BookingScreenState extends State<BookingScreen> {
   String? _quoteId;
   DateTime? _quoteExpiresAt;
   List<Map<String, dynamic>> _options = const [];
+  String? _samePriceNote;
   String? _selectedKind;
   String? _customStartIso;
   int _remainingQuoteSeconds = 0;
@@ -244,6 +245,7 @@ class _BookingScreenState extends State<BookingScreen> {
     _quoteId = null;
     _quoteExpiresAt = null;
     _options = const [];
+    _samePriceNote = null;
     _selectedKind = null;
     _remainingQuoteSeconds = 0;
   }
@@ -289,6 +291,23 @@ class _BookingScreenState extends State<BookingScreen> {
     }
   }
 
+  List<Map<String, dynamic>> get _visibleOptions => _options
+      .where((o) => (o['duplicate_of']?.toString().trim() ?? '').isEmpty)
+      .toList();
+
+  String? _resolveVisibleKind(
+    List<Map<String, dynamic>> allOptions,
+    String? kind,
+  ) {
+    if (kind == null) return null;
+    final match = allOptions
+        .where((o) => o['option_kind']?.toString() == kind)
+        .firstOrNull;
+    if (match == null) return null;
+    final dupOf = match['duplicate_of']?.toString().trim() ?? '';
+    return dupOf.isEmpty ? kind : dupOf;
+  }
+
   void _applyQuotePayload(Map<String, dynamic> quote, {String? preferredKind}) {
     final rawOptions = quote['options'];
     final options = rawOptions is List
@@ -306,24 +325,30 @@ class _BookingScreenState extends State<BookingScreen> {
       quote['expires_at']?.toString() ?? '',
     )?.toUtc();
     _options = options;
+    final note = quote['same_price_note']?.toString().trim() ?? '';
+    _samePriceNote = note.isEmpty ? null : note;
+
+    final visible = _visibleOptions;
+    final resolvedPreferred = _resolveVisibleKind(options, preferredKind);
+    final resolvedCurrent = _resolveVisibleKind(options, _selectedKind);
 
     String? nextSelected;
-    if (preferredKind != null &&
-        options.any(
+    if (resolvedPreferred != null &&
+        visible.any(
           (o) =>
-              o['option_kind']?.toString() == preferredKind &&
+              o['option_kind']?.toString() == resolvedPreferred &&
               o['available'] != false,
         )) {
-      nextSelected = preferredKind;
-    } else if (_selectedKind != null &&
-        options.any(
+      nextSelected = resolvedPreferred;
+    } else if (resolvedCurrent != null &&
+        visible.any(
           (o) =>
-              o['option_kind']?.toString() == _selectedKind &&
+              o['option_kind']?.toString() == resolvedCurrent &&
               o['available'] != false,
         )) {
-      nextSelected = _selectedKind;
+      nextSelected = resolvedCurrent;
     } else {
-      final firstAvailable = options
+      final firstAvailable = visible
           .where((o) => o['available'] != false)
           .firstOrNull;
       nextSelected = firstAvailable?['option_kind']?.toString();
@@ -1165,7 +1190,7 @@ class _BookingScreenState extends State<BookingScreen> {
         ),
       ),
       if (_loadingQuote) const LinearProgressIndicator(minHeight: 3),
-      for (final option in _options)
+      for (final option in _visibleOptions)
         ScheduleOptionCard(
           key: ValueKey('option-${option['option_kind']}'),
           option: option,
@@ -1184,6 +1209,38 @@ class _BookingScreenState extends State<BookingScreen> {
           onEditCustom: option['option_kind']?.toString() == 'CUSTOM'
               ? _openCustomTimeSheet
               : null,
+        ),
+      if (_samePriceNote != null)
+        Container(
+          key: const ValueKey('same-price-note'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.sky100,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.sky200),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 18,
+                color: AppColors.skyInk,
+              ),
+              const Gap(8),
+              Expanded(
+                child: Text(
+                  _samePriceNote!,
+                  style: AppFonts.body(
+                    size: 12.5,
+                    color: AppColors.skyInk,
+                    weight: FontWeight.w600,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       if (!hasCustomCard)
         AppCard(
@@ -1775,6 +1832,10 @@ class ScheduleOptionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final kind = option['option_kind']?.toString() ?? 'AI_RECOMMENDED';
     final isAi = kind == 'AI_RECOMMENDED';
+    final alsoMatches = option['also_matches'] is List
+        ? (option['also_matches'] as List)
+        : const <Object?>[];
+    final badgeText = optionCardBadgeWithMatches(kind, alsoMatches);
     final available = option['available'] != false;
     final startDt = DateTime.tryParse(
       option['charge_window_start']?.toString() ?? '',
@@ -1846,9 +1907,9 @@ class ScheduleOptionCard extends StatelessWidget {
                           runSpacing: 6,
                           children: [
                             if (isAi)
-                              Pill.sky(optionCardBadge(kind), icon: AppIcons.ai)
+                              Pill.sky(badgeText, icon: AppIcons.ai)
                             else
-                              Pill.neutral(optionCardBadge(kind)),
+                              Pill.neutral(badgeText),
                             if (!available) Pill.danger('Không khả dụng'),
                             if (available && shortfallKwh > 0.001)
                               Pill.danger('Thiếu ${vnNum(shortfallKwh)} kWh'),
