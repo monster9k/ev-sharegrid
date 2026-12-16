@@ -216,6 +216,8 @@ def build_quote(req: QuoteRequestSchema, user: AuthUser) -> dict:
             "available": bool(opt.available),
             "unavailable_reason": opt.unavailable_reason,
             "explanation": opt.explanation,
+            "also_matches": [kind.value for kind in opt.also_matches],
+            "duplicate_of": opt.duplicate_of.value if opt.duplicate_of is not None else None,
         })
 
     for item in enriched:
@@ -256,5 +258,6 @@ def build_quote(req: QuoteRequestSchema, user: AuthUser) -> dict:
         "service_fee_vnd": float(station_service_fee),
         "reference_cost_vnd": to_json(reference_cost_dec),
         "ai_recommended_cost_vnd": to_json(ai_recommended_energy_dec),
+        "same_price_note": ai_options.same_price_note,
         "options": enriched,
     }

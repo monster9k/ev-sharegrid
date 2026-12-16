@@ -682,11 +682,23 @@ class ScheduleOption(APIModel):
     available: bool = Field(description="Phương án có đủ công suất và cổng khả dụng để đặt hay không.")
     unavailable_reason: str | None = Field(default=None, description="Lý do cụ thể bằng tiếng Việt khi phương án không khả dụng.")
     explanation: str = Field(min_length=1, description="Giải thích cụ thể dựa trên dữ liệu giá, cổng, khung giờ và trần công suất.")
+    also_matches: list[OptionKind] = Field(
+        default_factory=list,
+        description="Các loại phương án khác có cùng cổng và cùng danh sách slot với phương án gốc này.",
+    )
+    duplicate_of: OptionKind | None = Field(
+        default=None,
+        description="Loại phương án gốc có lịch trùng hệt nếu phương án này là bản trùng.",
+    )
 
 
 class OptionsResponse(APIModel):
     options: list[ScheduleOption] = Field(description="Danh sách 3–4 phương án lịch sạc, AI_RECOMMENDED luôn đứng đầu.")
     reference_cost_vnd: NonNegativeFloat | None = Field(default=None, description="Chi phí điện mốc Sạc ngay để so sánh tiết kiệm, VND.")
+    same_price_note: str | None = Field(
+        default=None,
+        description="Câu giải thích dựa trên dữ liệu thật khi mọi slot hợp lệ trong khoảng đỗ cùng một mức giá điện.",
+    )
     solve_ms: NonNegativeFloat = Field(description="Thời gian xử lý tính toán các phương án, mili giây.")
 
 

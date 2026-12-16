@@ -455,3 +455,47 @@ def test_quote_end_to_end_with_live_ai_engine(db_conn, monkeypatch):
     assert s["option_kind"] == "AI_RECOMMENDED"
     breakdown_sum = sum(dec(item["cost_vnd"]) for item in s["price_breakdown"])
     assert money(breakdown_sum + dec(s["service_fee_vnd"]) + dec(s["idle_fee_vnd"])) == money(s["total_vnd"])
+
+
+def test_quote_forwards_duplicate_metadata_and_same_price_note_and_books_merged_option(
+    db_conn, quote_world
+):
+    with db_conn.cursor() as cursor:
+        cursor.execute("DELETE FROM tariff_window WHERE cluster_id = %s", (quote_world["cluster_id"],))
+        for day_type in ("MON_SAT", "SUNDAY"):
+            cursor.execute(
+                """
+                INSERT INTO tariff_window (
+                    cluster_id, day_type, band, start_time, end_time, price_vnd_kwh, valid_from, valid_to
+                ) VALUES (%s, %s, 'PEAK', '00:00', '24:00', 4212, '2025-01-01', '2099-12-31')
+                """,
+                (quote_world["cluster_id"], day_type),
+            )
+    db_conn.commit()
+
+    _as_user(quote_world["user_id"])
+    quote_resp = CLIENT.post("/api/v1/requests/quote", json=_quote_body(quote_world))
+    assert quote_resp.status_code == 200, quote_resp.text
+    quote_data = quote_resp.json()
+    assert quote_data["same_price_note"] is not None
+    assert "4.212 đ/kWh" in quote_data["same_price_note"]
+    assert "AI chọn vậy" not in quote_data["same_price_note"]
+
+    by_kind = {opt["option_kind"]: opt for opt in quote_data["options"]}
+    ai_opt = by_kind["AI_RECOMMENDED"]
+    assert ai_opt["duplicate_of"] is None
+    assert set(ai_opt["also_matches"]) == {"CHARGE_NOW", "EARLIEST_FINISH"}
+    assert by_kind["CHARGE_NOW"]["duplicate_of"] == "AI_RECOMMENDED"
+    assert by_kind["EARLIEST_FINISH"]["duplicate_of"] == "AI_RECOMMENDED"
+
+    book_resp = CLIENT.post(
+        "/api/v1/requests",
+        json={
+            **_quote_body(quote_world),
+            "idempotency_key": "merged-option-booking-1",
+            "quote_id": quote_data["quote_id"],
+            "option_kind": ai_opt["option_kind"],
+        },
+    )
+    assert book_resp.status_code == 202, book_resp.text
+

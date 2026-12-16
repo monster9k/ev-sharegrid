@@ -4327,6 +4327,26 @@
               "minLength": 1,
               "title": "Explanation",
               "type": "string"
+            },
+            "also_matches": {
+              "description": "Các loại phương án khác có cùng cổng và cùng danh sách slot với phương án gốc này.",
+              "items": {
+                "$ref": "#/$defs/OptionKind"
+              },
+              "title": "Also Matches",
+              "type": "array"
+            },
+            "duplicate_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OptionKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Loại phương án gốc có lịch trùng hệt nếu phương án này là bản trùng."
             }
           },
           "required": [
@@ -4364,6 +4384,19 @@
           "default": null,
           "description": "Chi phí điện mốc Sạc ngay để so sánh tiết kiệm, VND.",
           "title": "Reference Cost Vnd"
+        },
+        "same_price_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Câu giải thích dựa trên dữ liệu thật khi mọi slot hợp lệ trong khoảng đỗ cùng một mức giá điện.",
+          "title": "Same Price Note"
         },
         "solve_ms": {
           "description": "Thời gian xử lý tính toán các phương án, mili giây.",
