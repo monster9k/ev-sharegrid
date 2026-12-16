@@ -216,6 +216,8 @@ def build_quote(req: QuoteRequestSchema, user: AuthUser) -> dict:
             "available": bool(opt.available),
             "unavailable_reason": opt.unavailable_reason,
             "explanation": opt.explanation,
+            "also_matches": [kind.value for kind in opt.also_matches],
+            "duplicate_of": opt.duplicate_of.value if opt.duplicate_of is not None else None,
         })
 
     for item in enriched:
@@ -246,6 +248,26 @@ def build_quote(req: QuoteRequestSchema, user: AuthUser) -> dict:
         ai_recommended_cost_vnd=ai_recommended_energy_dec,
         exclude_request_id=req.exclude_request_id,
     )
+    alternatives_out = [
+        {
+            "arrival_time": vn_iso(alt.arrival_time),
+            "departure_time": vn_iso(alt.departure_time),
+            "charge_window_start": vn_iso(alt.charge_window_start),
+            "charge_window_end": vn_iso(alt.charge_window_end),
+            "port_id": int(alt.port_id),
+            "port_code": alt.port_code,
+            "energy_kwh": round(float(alt.energy_kwh), 4),
+            "energy_cost_vnd": float(money(alt.energy_cost_vnd)),
+            "service_fee_vnd": float(station_service_fee),
+            "total_vnd": float(money(money(alt.energy_cost_vnd) + station_service_fee)),
+            "saving_vnd": float(money(alt.saving_vnd)),
+            "saving_ratio": round(float(alt.saving_ratio), 4),
+            "tariff_tier": alt.tariff_tier,
+            "unit_price_vnd": float(money(alt.unit_price_vnd)),
+            "tariff_summary": alt.tariff_summary,
+        }
+        for alt in ai_options.alternatives
+    ]
     return {
         "quote_id": signed,
         "expires_at": expires_at.isoformat(),
@@ -256,5 +278,7 @@ def build_quote(req: QuoteRequestSchema, user: AuthUser) -> dict:
         "service_fee_vnd": float(station_service_fee),
         "reference_cost_vnd": to_json(reference_cost_dec),
         "ai_recommended_cost_vnd": to_json(ai_recommended_energy_dec),
+        "same_price_note": ai_options.same_price_note,
+        "alternatives": alternatives_out,
         "options": enriched,
     }

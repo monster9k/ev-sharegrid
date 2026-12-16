@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import '../l10n/l10n.dart';
 import 'api.dart';
 import 'charging_time.dart';
 
@@ -100,11 +101,17 @@ class JobPoller {
         return;
       }
       final retryAt = DateTime.tryParse(job['retry_at']?.toString() ?? '');
+      final l10n = currentL10n;
+      final baseError = errorMessage ?? l10n.jobPollerTempError;
       onProgress(
         status,
         status == 'FAILED'
-            ? '${errorMessage ?? 'Bộ lập lịch tạm lỗi.'}'
-                  '${retryAt == null ? '' : ' Máy chủ sẽ thử lại lúc ${formatVietnamTime(retryAt)}.'}'
+            ? (retryAt == null
+                  ? baseError
+                  : l10n.jobPollerRetryAt(
+                      baseError,
+                      formatVietnamTime(retryAt),
+                    ))
             : null,
       );
     } on ApiException catch (error) {
@@ -113,13 +120,10 @@ class JobPoller {
         _stop(JobStop.rejected, _message(error));
         return;
       }
-      onProgress(
-        null,
-        'Chưa đọc được trạng thái, đang thử lại… (${_message(error)})',
-      );
+      onProgress(null, currentL10n.jobPollerStatusRetry(_message(error)));
     } catch (_) {
       if (_done) return;
-      onProgress(null, 'Mất kết nối tới máy chủ, đang thử lại…');
+      onProgress(null, currentL10n.jobPollerConnectionLost);
     }
     _schedule();
   }

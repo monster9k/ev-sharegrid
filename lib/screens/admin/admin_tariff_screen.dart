@@ -2,21 +2,22 @@ import 'package:flutter/material.dart';
 
 import '../../data/api.dart';
 import '../../data/labels.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
 import '../../widgets/web_shell.dart';
 import 'admin_common.dart';
 
-/// Day types the editor saves (`MON_SAT` = Monday–Saturday per EVN).
-final _dayTypes = [
-  for (final code in const ['MON_SAT', 'SUNDAY', 'HOLIDAY'])
-    (code, dayTypeLabel(code)),
+const _dayTypeCodes = ['MON_SAT', 'SUNDAY', 'HOLIDAY'];
+const _bandCodes = ['OFF_PEAK', 'NORMAL', 'PEAK'];
+
+List<(String, String)> _dayTypes() => [
+  for (final code in _dayTypeCodes) (code, dayTypeLabel(code)),
 ];
 
-final _bands = {
-  for (final code in const ['OFF_PEAK', 'NORMAL', 'PEAK'])
-    code: tariffBandLabel(code),
+Map<String, String> _bands() => {
+  for (final code in _bandCodes) code: tariffBandLabel(code),
 };
 
 final _clock = RegExp(r'^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$');
@@ -68,12 +69,11 @@ class _Window {
   }
 }
 
-/// Same rules and wording as `backend/tariff_book.validate`, so ADMIN sees
-/// the problem before the PUT is sent.
 List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
+  final l10n = currentL10n;
   final errors = <String>[];
   final covered = <String>{};
-  for (final (day, _) in _dayTypes) {
+  for (final day in _dayTypeCodes) {
     final spans = <(int, int)>[];
     final windows = drafts[day] ?? const <_Window>[];
     for (var i = 0; i < windows.length; i++) {
@@ -84,20 +84,14 @@ List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
         window.price.text.trim().replaceAll(',', '.'),
       );
       if (price == null || !price.isFinite || price < 0) {
-        errors.add(
-          '${dayTypeLabel(day)} dòng ${i + 1}: giá điện phải là số không âm',
-        );
+        errors.add(l10n.adminTariffErrPrice(dayTypeLabel(day), '${i + 1}'));
       }
       if (!_clock.hasMatch(start) || !_clock.hasMatch(end)) {
-        errors.add(
-          '${dayTypeLabel(day)} dòng ${i + 1}: giờ phải có dạng HH:MM',
-        );
+        errors.add(l10n.adminTariffErrClock(dayTypeLabel(day), '${i + 1}'));
         continue;
       }
       if (_minutes(end) <= _minutes(start)) {
-        errors.add(
-          '${dayTypeLabel(day)}: giờ kết thúc phải sau giờ bắt đầu ($start)',
-        );
+        errors.add(l10n.adminTariffErrEndBeforeStart(dayTypeLabel(day), start));
         continue;
       }
       spans.add((_minutes(start), _minutes(end)));
@@ -108,27 +102,33 @@ List<String> _validate(Map<String, List<_Window>> drafts, String validFrom) {
     var cursor = 0;
     for (final (start, end) in spans) {
       if (start != cursor) {
-        final issue = start < cursor ? 'chồng' : 'hở';
+        final issue = start < cursor
+            ? l10n.adminTariffIssueOverlap
+            : l10n.adminTariffIssueGap;
         errors.add(
-          '${dayTypeLabel(day)}: biểu giá bị $issue tại ${_formatClock(cursor)}',
+          l10n.adminTariffErrGapOverlap(
+            dayTypeLabel(day),
+            issue,
+            _formatClock(cursor),
+          ),
         );
       }
       if (end > cursor) cursor = end;
     }
     if (cursor != 24 * 60) {
-      errors.add('${dayTypeLabel(day)}: biểu giá phải phủ tới 24:00');
+      errors.add(l10n.adminTariffErrCover24h(dayTypeLabel(day)));
     }
   }
   if (!covered.containsAll(['MON_SAT', 'SUNDAY'])) {
-    errors.add('Biểu giá phải có đủ Thứ 2 – Thứ 7 và Chủ nhật');
+    errors.add(l10n.adminTariffErrNeedMonSatSun);
   }
   final date = _isoDate.hasMatch(validFrom)
       ? DateTime.tryParse(validFrom)
       : null;
   if (date == null) {
-    errors.add('Ngày hiệu lực phải có dạng YYYY-MM-DD');
+    errors.add(l10n.adminTariffErrDateFmt);
   } else if (validFrom.compareTo(_vnToday()) < 0) {
-    errors.add('Ngày hiệu lực không được ở quá khứ');
+    errors.add(l10n.adminTariffErrDatePast);
   }
   return errors;
 }
@@ -171,7 +171,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
 
   String _signature() => [
     _validFrom.text.trim(),
-    for (final (day, _) in _dayTypes)
+    for (final day in _dayTypeCodes)
       for (final window in _drafts[day] ?? const <_Window>[])
         '$day|${window.band}|${window.start.text.trim()}|'
             '${window.end.text.trim()}|${window.price.text.trim()}',
@@ -201,14 +201,13 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
     }
   }
 
-  /// Starts the editor from the rows in effect today for [cluster].
   void _loadDrafts(PortalRow cluster) {
     final rows = portalRows(cluster['tariffs']);
     List<_Window> windowsOf(String day) => [
       for (final row in rows)
         if (row['day_type'] == day)
           _Window(
-            band: _bands.containsKey(row['band'])
+            band: _bandCodes.contains(row['band'])
                 ? row['band'] as String
                 : 'NORMAL',
             start: '${row['start_time'] ?? ''}',
@@ -217,9 +216,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
           ),
     ]..sort((a, b) => a.start.text.compareTo(b.start.text));
 
-    final drafts = {for (final (day, _) in _dayTypes) day: windowsOf(day)};
-    // Older seeds use WEEKDAY/WEEKEND; start from them but ask ADMIN to check
-    // Saturday, which MON_SAT prices as a weekday.
+    final drafts = {for (final day in _dayTypeCodes) day: windowsOf(day)};
     _converted = drafts['MON_SAT']!.isEmpty && drafts['SUNDAY']!.isEmpty;
     if (_converted) {
       drafts['MON_SAT'] = windowsOf('WEEKDAY');
@@ -258,7 +255,7 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
     setState(() => _errors = errors);
     if (errors.isNotEmpty) return;
     final tariffs = [
-      for (final (day, _) in _dayTypes)
+      for (final day in _dayTypeCodes)
         for (final window
             in [..._drafts[day]!]..sort(
               (a, b) => _minutes(
@@ -284,9 +281,11 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
         _baseline = saved;
         return result;
       },
-      (result) =>
-          'Đã lưu ${result['count'] ?? tariffs.length} khung giá, hiệu lực từ '
-          '${result['valid_from'] ?? validFrom} · ${optimizationLabel(result)}',
+      (result) => currentL10n.adminTariffSavedMsg(
+        '${result['count'] ?? tariffs.length}',
+        '${result['valid_from'] ?? validFrom}',
+        optimizationLabel(result),
+      ),
     );
   }
 
@@ -296,152 +295,148 @@ class _AdminTariffScreenState extends PortalRowsState<AdminTariffScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.admin,
-    route: '/admin/tariff',
-    title: 'Biểu giá điện theo cụm',
-    eyebrow: 'Quản trị',
-    simulationLabel: null,
-    children: [
-      const InfoNote(
-        'Lưu sẽ thay toàn bộ biểu giá của cụm từ ngày hiệu lực. Mỗi loại ngày '
-        'phải phủ kín 00:00–24:00, không hở, không chồng. Bộ cũ được đóng lại '
-        'để giữ lịch sử; sau khi lưu, cụm được tối ưu lại theo giá mới.',
-      ),
-      dataPane((rows) {
-        if (rows.isEmpty) {
-          return const AppCard(child: MutedText('Chưa có cụm điều phối.'));
-        }
-        final cluster =
-            rows.where((row) => row['cluster_id'] == _selected).firstOrNull ??
-            rows.first;
-        final clusterId = (cluster['cluster_id'] as num).toInt();
-        if (_draftCluster != clusterId) _loadDrafts(cluster);
-        final (day, dayLabel) = _dayTypes[_day];
-        final windows = _drafts[day]!;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            DropdownButtonFormField<int>(
-              initialValue: clusterId,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Cụm'),
-              items: [
-                for (final row in rows)
-                  DropdownMenuItem(
-                    value: (row['cluster_id'] as num).toInt(),
-                    child: Text('${row['name']}'),
-                  ),
-              ],
-              onChanged: working ? null : _selectCluster,
-            ),
-            const Gap(12),
-            if (_converted) ...[
-              const InfoNote(
-                'Cụm đang dùng biểu giá WEEKDAY/WEEKEND. Editor đã chép sang '
-                'MON_SAT/SUNDAY; hãy kiểm tra giá thứ Bảy trước khi lưu.',
-                warn: true,
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final dayTypes = _dayTypes();
+    return WebShell(
+      portal: Portal.admin,
+      route: '/admin/tariff',
+      title: l10n.adminTariffTitle,
+      eyebrow: l10n.portalAdminTitle,
+      simulationLabel: null,
+      children: [
+        InfoNote(l10n.adminTariffIntroNote),
+        dataPane((rows) {
+          if (rows.isEmpty) {
+            return AppCard(child: MutedText(l10n.adminClustersEmpty));
+          }
+          final cluster =
+              rows.where((row) => row['cluster_id'] == _selected).firstOrNull ??
+              rows.first;
+          final clusterId = (cluster['cluster_id'] as num).toInt();
+          if (_draftCluster != clusterId) _loadDrafts(cluster);
+          final (day, dayLabel) = dayTypes[_day];
+          final windows = _drafts[day]!;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<int>(
+                initialValue: clusterId,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: l10n.adminForecastClusterLabel,
+                ),
+                items: [
+                  for (final row in rows)
+                    DropdownMenuItem(
+                      value: (row['cluster_id'] as num).toInt(),
+                      child: Text('${row['name']}'),
+                    ),
+                ],
+                onChanged: working ? null : _selectCluster,
               ),
               const Gap(12),
-            ],
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const BoldText('Soạn biểu giá'),
-                  const Gap(12),
-                  Segmented(
-                    items: [for (final (_, label) in _dayTypes) label],
-                    selected: _day,
-                    onChanged: (index) => setState(() => _day = index),
-                  ),
-                  const Gap(12),
-                  if (day == 'HOLIDAY') ...[
-                    const MutedText(
-                      'Khung ngày lễ được lưu nhưng chưa được áp dụng khi tính '
-                      'lịch (chưa có lịch ngày lễ). Để trống nếu không dùng.',
-                    ),
-                    const Gap(8),
-                  ],
-                  if (windows.isEmpty)
-                    MutedText('$dayLabel chưa có khung giá.'),
-                  for (var i = 0; i < windows.length; i++)
-                    _WindowRow(
-                      key: ObjectKey(windows[i]),
-                      day: day,
-                      index: i,
-                      window: windows[i],
-                      onBand: (band) => setState(() => windows[i].band = band),
-                      onRemove: () => _removeWindow(day, windows[i]),
-                    ),
-                  const Gap(4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => _addWindow(day),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Thêm khung'),
-                    ),
-                  ),
-                  const Gap(12),
-                  SizedBox(
-                    width: 220,
-                    child: TextFormField(
-                      key: const ValueKey('tariff-valid-from'),
-                      controller: _validFrom,
-                      decoration: const InputDecoration(
-                        labelText: 'Ngày hiệu lực (YYYY-MM-DD)',
-                      ),
-                    ),
-                  ),
-                  const Gap(16),
-                  if (_errors.isNotEmpty) ...[
-                    InfoNote(
-                      'Chưa lưu, biểu giá còn lỗi:\n'
-                      '${_errors.map((error) => '• $error').join('\n')}',
-                      warn: true,
+              if (_converted) ...[
+                InfoNote(l10n.adminTariffConvertedNote, warn: true),
+                const Gap(12),
+              ],
+              AppCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    BoldText(l10n.adminTariffEditorHeading),
+                    const Gap(12),
+                    Segmented(
+                      items: [for (final (_, label) in dayTypes) label],
+                      selected: _day,
+                      onChanged: (index) => setState(() => _day = index),
                     ),
                     const Gap(12),
-                  ],
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: WebBtn(
-                      'Lưu biểu giá',
-                      primary: true,
-                      icon: Icons.save_outlined,
-                      onTap: working ? null : () => _save(clusterId),
+                    if (day == 'HOLIDAY') ...[
+                      MutedText(l10n.adminTariffHolidayNote),
+                      const Gap(8),
+                    ],
+                    if (windows.isEmpty)
+                      MutedText(l10n.adminTariffDayEmpty(dayLabel)),
+                    for (var i = 0; i < windows.length; i++)
+                      _WindowRow(
+                        key: ObjectKey(windows[i]),
+                        day: day,
+                        index: i,
+                        window: windows[i],
+                        onBand: (band) =>
+                            setState(() => windows[i].band = band),
+                        onRemove: () => _removeWindow(day, windows[i]),
+                      ),
+                    const Gap(4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => _addWindow(day),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: Text(l10n.adminTariffAddWindow),
+                      ),
                     ),
-                  ),
-                ],
+                    const Gap(12),
+                    SizedBox(
+                      width: 220,
+                      child: TextFormField(
+                        key: const ValueKey('tariff-valid-from'),
+                        controller: _validFrom,
+                        decoration: InputDecoration(
+                          labelText: l10n.adminTariffValidFromLabel,
+                        ),
+                      ),
+                    ),
+                    const Gap(16),
+                    if (_errors.isNotEmpty) ...[
+                      InfoNote(
+                        l10n.adminTariffValidationHeader(
+                          _errors.map((error) => '• $error').join('\n'),
+                        ),
+                        warn: true,
+                      ),
+                      const Gap(12),
+                    ],
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: WebBtn(
+                        l10n.adminTariffSaveBtn,
+                        primary: true,
+                        icon: Icons.save_outlined,
+                        onTap: working ? null : () => _save(clusterId),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            ...operationFeedback,
-            const Gap(12),
-            _CurrentTariffs(rows: portalRows(cluster['tariffs'])),
-          ],
-        );
-      }),
-    ],
-  );
+              ...operationFeedback,
+              const Gap(12),
+              _CurrentTariffs(rows: portalRows(cluster['tariffs'])),
+            ],
+          );
+        }),
+      ],
+    );
+  }
 }
 
 Future<bool> _askDiscard(BuildContext context) async {
+  final l10n = context.l10n;
   final leave = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       key: const ValueKey('tariff-unsaved-dialog'),
-      title: const Text('Bỏ biểu giá đang soạn?'),
-      content: const Text(
-        'Biểu giá đang soạn chưa được lưu. Rời đi sẽ mất các thay đổi này.',
-      ),
+      title: Text(l10n.adminTariffDiscardTitle),
+      content: Text(l10n.adminTariffDiscardBody),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Ở lại'),
+          child: Text(l10n.adminTariffStayBtn),
         ),
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Bỏ thay đổi'),
+          child: Text(l10n.adminTariffDiscardBtn),
         ),
       ],
     ),
@@ -476,43 +471,53 @@ class _WindowRow extends StatelessWidget {
       );
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Wrap(
-      spacing: 10,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        SizedBox(width: 96, child: _text('start', 'Bắt đầu', window.start)),
-        SizedBox(width: 96, child: _text('end', 'Kết thúc', window.end)),
-        SizedBox(
-          width: 160,
-          child: DropdownButtonFormField<String>(
-            key: ValueKey('tariff-$day-$index-band'),
-            initialValue: window.band,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Khung'),
-            items: [
-              for (final MapEntry(:key, :value) in _bands.entries)
-                DropdownMenuItem(value: key, child: Text(value)),
-            ],
-            onChanged: (band) {
-              if (band != null) onBand(band);
-            },
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final bands = _bands();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 96,
+            child: _text('start', l10n.adminTariffFieldStart, window.start),
           ),
-        ),
-        SizedBox(
-          width: 140,
-          child: _text('price', 'Giá (đ/kWh)', window.price),
-        ),
-        IconButton(
-          tooltip: 'Xóa khung',
-          onPressed: onRemove,
-          icon: const Icon(Icons.delete_outline),
-        ),
-      ],
-    ),
-  );
+          SizedBox(
+            width: 96,
+            child: _text('end', l10n.adminTariffFieldEnd, window.end),
+          ),
+          SizedBox(
+            width: 160,
+            child: DropdownButtonFormField<String>(
+              key: ValueKey('tariff-$day-$index-band'),
+              initialValue: window.band,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: l10n.adminTariffFieldBand),
+              items: [
+                for (final MapEntry(:key, :value) in bands.entries)
+                  DropdownMenuItem(value: key, child: Text(value)),
+              ],
+              onChanged: (band) {
+                if (band != null) onBand(band);
+              },
+            ),
+          ),
+          SizedBox(
+            width: 140,
+            child: _text('price', l10n.adminTariffFieldPrice, window.price),
+          ),
+          IconButton(
+            tooltip: l10n.adminTariffRemoveTooltip,
+            onPressed: onRemove,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _CurrentTariffs extends StatelessWidget {
@@ -521,27 +526,28 @@ class _CurrentTariffs extends StatelessWidget {
   final List<PortalRow> rows;
 
   @override
-  Widget build(BuildContext context) => AppCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const BoldText('Khung giá đang có hiệu lực hôm nay'),
-        if (rows.isEmpty) const MutedText('Chưa có biểu giá cho cụm này.'),
-        for (final row in rows)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              '${row['day_type']} · ${row['start_time']}–${row['end_time']} · '
-              '${row['band']}',
-              style: AppFonts.body(size: 13, color: AppColors.ink),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          BoldText(l10n.adminTariffCurrentHeading),
+          if (rows.isEmpty) MutedText(l10n.adminTariffCurrentEmpty),
+          for (final row in rows)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '${row['day_type']} · ${row['start_time']}–${row['end_time']} · '
+                '${row['band']}',
+                style: AppFonts.body(size: 13, color: AppColors.ink),
+              ),
+              subtitle: MutedText(row['source_ref']?.toString() ?? '—'),
+              trailing: BoldText(formatVndPerKwh(row['price_vnd_kwh'] as num)),
             ),
-            subtitle: MutedText(row['source_ref']?.toString() ?? '—'),
-            trailing: BoldText(
-              '${vnDec((row['price_vnd_kwh'] as num), 0)} đ/kWh',
-            ),
-          ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../l10n/l10n.dart';
+
 class BenchmarkMetrics {
   BenchmarkMetrics(Map<String, dynamic> row)
     : status = _text(row['status']),
@@ -80,7 +82,7 @@ class BenchmarkPoint {
     for (final milestone in _objects(report['milestones'], 'milestones')) {
       final count = milestone['request_count'];
       if (count is! int || count <= 0) {
-        throw const FormatException('request_count phải là số nguyên dương.');
+        throw FormatException(currentL10n.benchmarkErrRequestCount);
       }
       final llfThroughput =
           milestone['data_scenario_type'] == 'LLF_THROUGHPUT_ONLY' ||
@@ -144,7 +146,9 @@ class BenchmarkPoint {
       tariff: _text(data['tariff']),
       requestedAlgorithm: _requiredText(row['algorithm'], 'algorithm'),
       actualAlgorithms: [?_text(data['algorithm'])],
-      variant: row['repeat_no'] is int ? "Lượt ${row['repeat_no']}" : null,
+      variant: row['repeat_no'] is int
+          ? currentL10n.benchmarkRepeatLabel(row['repeat_no'])
+          : null,
       metrics: BenchmarkMetrics({'kpi': data, ...data}),
       scenarioName: _text(row['scenario_name']),
       codeVersion: _text(row['code_version']) ?? _text(data['code_version']),
@@ -191,12 +195,12 @@ class BenchmarkScenario {
 
 Map<String, dynamic> _object(Object? value, String field) {
   if (value is Map<String, dynamic>) return value;
-  throw FormatException('$field phải là một đối tượng JSON.');
+  throw FormatException(currentL10n.benchmarkErrJsonObject(field));
 }
 
 Iterable<Map<String, dynamic>> _objects(Object? value, String field) {
   if (value is! List) {
-    throw FormatException('$field phải là một danh sách JSON.');
+    throw FormatException(currentL10n.benchmarkErrJsonList(field));
   }
   return value.map((item) => _object(item, field));
 }
@@ -204,7 +208,7 @@ Iterable<Map<String, dynamic>> _objects(Object? value, String field) {
 List<String> _algorithmList(Object? value) {
   if (value == null) return const [];
   if (value is! List) {
-    throw const FormatException('actual_algorithms phải là một danh sách.');
+    throw FormatException(currentL10n.benchmarkErrAlgorithmList);
   }
   return [for (final name in value) _requiredText(name, 'actual_algorithms')];
 }
@@ -213,7 +217,8 @@ String? _text(Object? value) =>
     value is String && value.trim().isNotEmpty ? value : null;
 
 String _requiredText(Object? value, String field) =>
-    _text(value) ?? (throw FormatException('Thiếu hoặc sai định dạng $field.'));
+    _text(value) ??
+    (throw FormatException(currentL10n.benchmarkErrMissingField(field)));
 
 double? _number(Object? value) =>
     value is num && value.isFinite ? value.toDouble() : null;

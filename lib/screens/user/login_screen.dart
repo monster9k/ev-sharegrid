@@ -5,11 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../../data/api.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/language_switcher.dart';
 import '../../widgets/web_shell.dart';
 
-/// U1 – Đăng nhập và đăng ký qua API.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.client});
   final ApiClient? client;
@@ -27,12 +28,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscure = true;
   bool _busy = false;
   String? _error;
-
-  static const _demoAccounts = [
-    ('Tài xế', 'user1@sharegrid.vn'),
-    ('Chủ trạm', 'host1@sharegrid.vn'),
-    ('Quản trị', 'admin@sharegrid.vn'),
-  ];
 
   void _selectDemo(String email) {
     _password.clear();
@@ -55,30 +50,31 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  String? _validate() {
+  String? _validate(AppLocalizations l10n) {
     if (_registering &&
         (_name.text.trim().isEmpty || _name.text.trim().runes.length > 100)) {
-      return 'Họ tên cần từ 1 đến 100 ký tự.';
+      return l10n.loginErrNameLength;
     }
     final email = _email.text.trim();
     if (email.runes.length > 100 ||
         !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
-      return 'Địa chỉ email không hợp lệ.';
+      return l10n.loginErrEmailInvalid;
     }
     if (_registering &&
         (_password.text.runes.length < 8 ||
             _password.text.runes.length > 128)) {
-      return 'Mật khẩu cần từ 8 đến 128 ký tự.';
+      return l10n.loginErrPasswordLength;
     }
     if (_registering && _password.text != _confirmation.text) {
-      return 'Hai mật khẩu chưa khớp.';
+      return l10n.loginErrPasswordMismatch;
     }
-    return _password.text.isEmpty ? 'Vui lòng nhập mật khẩu.' : null;
+    return _password.text.isEmpty ? l10n.loginErrPasswordRequired : null;
   }
 
   Future<void> _submit() async {
     if (_busy) return;
-    final error = _validate();
+    final l10n = context.l10n;
+    final error = _validate(l10n);
     if (error != null) {
       setState(() => _error = error);
       return;
@@ -100,34 +96,41 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = _errorMessage(error));
+      setState(() => _error = _errorMessage(error, context.l10n));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  String _errorMessage(Object error) {
+  String _errorMessage(Object error, AppLocalizations l10n) {
     final profile = error is ProfileLoadException;
     final cause = error is ProfileLoadException ? error.cause : error;
     final message = switch (cause) {
       ApiException(statusCode: 401) when !profile && !_registering =>
-        'Email hoặc mật khẩu không đúng.',
+        l10n.loginErrWrongCredentials,
       ApiException(statusCode: 409 || 422 || 429) when !profile =>
         cause.message,
       ApiException() => cause.userMessage,
-      TimeoutException() => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
-      http.ClientException() =>
-        'Không thể kết nối máy chủ. Hãy kiểm tra kết nối và thử lại.',
-      FormatException() => 'Máy chủ trả dữ liệu không hợp lệ.',
-      _ => 'Chưa thể hoàn tất thao tác. Vui lòng thử lại.',
+      TimeoutException() => l10n.apiErrTimeout,
+      http.ClientException() => l10n.loginErrNetwork,
+      FormatException() => l10n.loginErrInvalidData,
+      _ => l10n.loginErrActionFailed,
     };
     if (!profile) return message;
-    final action = _registering ? 'Đã tạo tài khoản' : 'Đã xác thực';
-    return '$action nhưng chưa tải được hồ sơ. $message';
+    final action = _registering
+        ? l10n.loginActionCreatedAccount
+        : l10n.loginActionAuthenticated;
+    return l10n.loginProfileLoadFailed(action, message);
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final demoAccounts = [
+      (l10n.loginDemoDriver, 'user1@sharegrid.vn'),
+      (l10n.loginDemoHost, 'host1@sharegrid.vn'),
+      (l10n.loginDemoAdmin, 'admin@sharegrid.vn'),
+    ];
     return Scaffold(
       backgroundColor: Colors.white,
       body: ListView(
@@ -147,10 +150,14 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const BrandMark(),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [BrandMark(), LanguageTogglePill(onSky: true)],
+                ),
                 const Gap(14),
                 Text(
-                  'Chào mừng đến\nEV ShareGrid',
+                  l10n.loginWelcome,
                   style: AppFonts.display(
                     size: 32,
                     height: 1.18,
@@ -159,7 +166,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const Gap(14),
                 MutedText(
-                  'Mạng lưới sạc xe điện của người Đà Nẵng',
+                  l10n.loginSubtitle,
                   size: 15,
                   color: AppColors.skyInk,
                 ),
@@ -172,9 +179,12 @@ class _LoginScreenState extends State<LoginScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Đăng nhập')),
-                    ButtonSegment(value: true, label: Text('Đăng ký')),
+                  segments: [
+                    ButtonSegment(value: false, label: Text(l10n.commonSignIn)),
+                    ButtonSegment(
+                      value: true,
+                      label: Text(l10n.loginTabRegister),
+                    ),
                   ],
                   selected: {_registering},
                   onSelectionChanged: _busy
@@ -188,12 +198,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const Gap(18),
                 if ((widget.client ?? apiClient).sessionExpired) ...[
-                  const Text('Phiên đăng nhập đã hết hạn'),
+                  Text(l10n.loginSessionExpired),
                   const Gap(12),
                 ],
                 if (_registering) ...[
                   _Labeled(
-                    label: 'Họ tên',
+                    label: l10n.loginFieldFullName,
                     child: TextField(
                       controller: _name,
                       enabled: !_busy,
@@ -205,7 +215,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const Gap(14),
                 ],
                 _Labeled(
-                  label: 'Email',
+                  label: l10n.loginFieldEmail,
                   child: TextField(
                     key: const ValueKey('auth-email'),
                     enabled: !_busy,
@@ -221,7 +231,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const Gap(14),
                 _Labeled(
-                  label: 'Mật khẩu',
+                  label: l10n.loginFieldPassword,
                   child: TextField(
                     key: const ValueKey('auth-password'),
                     enabled: !_busy,
@@ -239,7 +249,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         color: AppColors.muted,
                       ),
                       suffixIcon: IconButton(
-                        tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                        tooltip: _obscure
+                            ? l10n.loginShowPassword
+                            : l10n.loginHidePassword,
                         onPressed: () => setState(() => _obscure = !_obscure),
                         icon: Icon(
                           _obscure
@@ -255,7 +267,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 if (_registering) ...[
                   const Gap(14),
                   _Labeled(
-                    label: 'Nhập lại mật khẩu',
+                    label: l10n.loginFieldConfirmPassword,
                     child: TextField(
                       controller: _confirmation,
                       enabled: !_busy,
@@ -286,27 +298,27 @@ class _LoginScreenState extends State<LoginScreen> {
                 const Gap(18),
                 AppButton(
                   label: _busy
-                      ? 'Đang gửi…'
-                      : (_registering ? 'Tạo tài khoản' : 'Vào ứng dụng'),
+                      ? l10n.loginSubmitting
+                      : (_registering
+                            ? l10n.loginCreateAccount
+                            : l10n.loginEnterApp),
                   height: 54,
                   onPressed: _busy ? null : _submit,
                 ),
                 const Gap(12),
                 MutedText(
-                  kIsWeb
-                      ? 'Phiên đăng nhập được khôi phục khi tải lại trang.'
-                      : 'Phiên đăng nhập được giữ khi mở lại ứng dụng.',
+                  kIsWeb ? l10n.loginSessionHintWeb : l10n.loginSessionHintApp,
                   size: 12,
                 ),
                 if (!_registering) ...[
                   const Gap(20),
-                  const _Label('Đăng nhập nhanh (Demo)'),
+                  _Label(l10n.loginDemoTitle),
                   Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final (label, email) in _demoAccounts)
+                      for (final (label, email) in demoAccounts)
                         OutlinedButton(
                           onPressed: _busy ? null : () => _selectDemo(email),
                           child: Text(label),

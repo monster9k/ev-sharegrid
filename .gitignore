@@ -94,3 +94,16 @@ devtools_options.yaml
 /docs/benchmark/lap_44886ed/lap4.json
 /docs/benchmark/lap_44886ed/lap5.json
 /ai_engine/benchmark_mpc_sweep.json
+
+# Tài liệu nháp, bản xem trước và ghi chép cục bộ (không theo dõi trong Git)
+/docs/design-previews/
+/docs/EV ShareGrid - Bảng Phân Công*.xlsx
+/docs/QA_PHAN_BIEN.md
+/docs/Bao_cao_kiem_thu_UI_*.md
+/docs/source/huong_dan.md
+/docs/nginx-flutter.example.conf
+/docs/KE_HOACH_*.md
+/docs/TIEN_DO_*.md
+/docs/Danh_gia_du_an_*.pdf
+/docs/danh_gia_v2/
+/tltk/

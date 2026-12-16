@@ -1,3 +1,8 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import 'locale_controller.dart';
+
 const vietnamOffset = Duration(hours: 7);
 const chargingSlot = Duration(minutes: 15);
 const quickChargeStay = Duration(hours: 2);
@@ -32,25 +37,37 @@ int vehicleSocTarget(Map<String, dynamic>? user) {
   return (vehicle['default_soc_target'] as num?)?.round() ?? defaultSocTarget;
 }
 
-/// Vietnam calendar and clock fields, independent of the device time zone.
 DateTime vietnamWallTime(DateTime instant) =>
     instant.toUtc().add(vietnamOffset);
 
-String formatVietnamTime(DateTime instant) {
+String formatVietnamTime(DateTime instant, {Locale? locale}) {
   final time = vietnamWallTime(instant);
-  return '${_twoDigits(time.hour)}:${_twoDigits(time.minute)}';
+  return DateFormat('HH:mm', 'en_US').format(time);
 }
 
-String formatChargingDate(DateTime date) =>
-    '${_twoDigits(date.day)}/${_twoDigits(date.month)}/${date.year}';
+String formatChargingDate(DateTime date, {Locale? locale}) {
+  final loc = locale ?? appLocaleController.value;
+  if (loc.languageCode == 'en') {
+    return DateFormat('dd MMM yyyy', 'en_US').format(date);
+  }
+  return '${_twoDigits(date.day)}/${_twoDigits(date.month)}/${date.year}';
+}
 
-String formatVietnamShortDate(DateTime instant) {
+String formatVietnamShortDate(DateTime instant, {Locale? locale}) {
   final d = vietnamWallTime(instant);
+  final loc = locale ?? appLocaleController.value;
+  if (loc.languageCode == 'en') {
+    return DateFormat('dd MMM', 'en_US').format(d);
+  }
   return '${_twoDigits(d.day)}/${_twoDigits(d.month)}';
 }
 
-String formatVietnamWeekdayDate(DateTime instant) {
+String formatVietnamWeekdayDate(DateTime instant, {Locale? locale}) {
   final d = vietnamWallTime(instant);
+  final loc = locale ?? appLocaleController.value;
+  if (loc.languageCode == 'en') {
+    return DateFormat('E dd MMM', 'en_US').format(d);
+  }
   const names = {
     DateTime.monday: 'Thứ Hai',
     DateTime.tuesday: 'Thứ Ba',
@@ -63,10 +80,16 @@ String formatVietnamWeekdayDate(DateTime instant) {
   return '${names[d.weekday] ?? ''} ${_twoDigits(d.day)}/${_twoDigits(d.month)}';
 }
 
-String formatDurationVi(int minutes) {
-  if (minutes <= 0) return '0 phút';
+String formatDurationVi(int minutes, {Locale? locale}) {
+  final isEn = (locale ?? appLocaleController.value).languageCode == 'en';
+  if (minutes <= 0) return isEn ? '0 min' : '0 phút';
   final h = minutes ~/ 60;
   final m = minutes % 60;
+  if (isEn) {
+    if (h == 0) return '$m min';
+    if (m == 0) return '$h hr';
+    return '$h hr $m min';
+  }
   if (h == 0) return '$m phút';
   if (m == 0) return '$h giờ';
   return '$h giờ $m phút';

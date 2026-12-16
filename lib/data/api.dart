@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/l10n.dart';
 import 'charging_time.dart';
 
 final String apiBase = const bool.hasEnvironment('API_BASE_URL')
@@ -45,18 +46,19 @@ class ApiException implements Exception {
 
   String get userMessage {
     if (code != null && _vietnamese.hasMatch(message)) return message;
+    final l10n = currentL10n;
     return switch (statusCode) {
-      401 => 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
-      403 => 'Tài khoản không có quyền thực hiện thao tác này.',
-      404 => 'Không tìm thấy dữ liệu cần mở.',
-      408 || 504 => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
-      409 => 'Dữ liệu vừa thay đổi. Vui lòng tải lại rồi thử lại.',
-      413 => 'Dữ liệu gửi lên quá lớn.',
-      422 => 'Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại.',
-      429 => 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.',
-      >= 500 => 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau.',
+      401 => l10n.apiErrUnauthorized,
+      403 => l10n.apiErrForbidden,
+      404 => l10n.apiErrNotFound,
+      408 || 504 => l10n.apiErrTimeout,
+      409 => l10n.apiErrConflict,
+      413 => l10n.apiErrTooLarge,
+      422 => l10n.apiErrInvalid,
+      429 => l10n.apiErrRateLimit,
+      >= 500 => l10n.apiErrServer,
       _ when _vietnamese.hasMatch(message) => message,
-      _ => 'Yêu cầu chưa thực hiện được. Vui lòng thử lại.',
+      _ => l10n.apiErrGeneric,
     };
   }
 
@@ -64,23 +66,24 @@ class ApiException implements Exception {
   String toString() => 'HTTP $statusCode: $message';
 }
 
-String describeError(
-  Object error, {
-  String fallback = 'Không thể kết nối máy chủ. Vui lòng thử lại.',
-}) => switch (error) {
-  ApiException() => error.userMessage,
-  ProfileLoadException(:final cause) => describeError(
-    cause,
-    fallback: fallback,
-  ),
-  TimeoutException() => 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
-  FormatException(:final message)
-      when ApiException._vietnamese.hasMatch(message) =>
-    message,
-  StateError(:final message) when ApiException._vietnamese.hasMatch(message) =>
-    message,
-  _ => fallback,
-};
+String describeError(Object error, {String? fallback}) {
+  final effectiveFallback = fallback ?? currentL10n.apiErrConnectFallback;
+  return switch (error) {
+    ApiException() => error.userMessage,
+    ProfileLoadException(:final cause) => describeError(
+      cause,
+      fallback: effectiveFallback,
+    ),
+    TimeoutException() => currentL10n.apiErrTimeout,
+    FormatException(:final message)
+        when ApiException._vietnamese.hasMatch(message) =>
+      message,
+    StateError(:final message)
+        when ApiException._vietnamese.hasMatch(message) =>
+      message,
+    _ => effectiveFallback,
+  };
+}
 
 /// The credentials were accepted, but the account could not be loaded.
 class ProfileLoadException implements Exception {
@@ -153,10 +156,12 @@ class ApiClient extends ChangeNotifier {
       body: body,
       includeAuthorization: false,
     ).timeout(timeout);
-    if (version != _sessionVersion) throw StateError('Phiên đã thay đổi.');
+    if (version != _sessionVersion) {
+      throw StateError(currentL10n.apiErrSessionChanged);
+    }
     final token = result['access_token'];
     if (token is! String || token.isEmpty) {
-      throw const FormatException('API không trả access_token hợp lệ.');
+      throw FormatException(currentL10n.apiErrInvalidAccessToken);
     }
     _accessToken = token;
     try {
@@ -166,13 +171,19 @@ class ApiClient extends ChangeNotifier {
       } on Exception catch (error) {
         throw ProfileLoadException(error);
       }
-      if (version != _sessionVersion) throw StateError('Phiên đã thay đổi.');
-      final prefs = await SharedPreferences.getInstance();
-      if (version != _sessionVersion) throw StateError('Phiên đã thay đổi.');
-      if (!await prefs.setString(_tokenKey, token)) {
-        throw StateError('Không thể lưu phiên đăng nhập.');
+      if (version != _sessionVersion) {
+        throw StateError(currentL10n.apiErrSessionChanged);
       }
-      if (version != _sessionVersion) throw StateError('Phiên đã thay đổi.');
+      final prefs = await SharedPreferences.getInstance();
+      if (version != _sessionVersion) {
+        throw StateError(currentL10n.apiErrSessionChanged);
+      }
+      if (!await prefs.setString(_tokenKey, token)) {
+        throw StateError(currentL10n.apiErrSaveSessionFailed);
+      }
+      if (version != _sessionVersion) {
+        throw StateError(currentL10n.apiErrSessionChanged);
+      }
       currentUser = user;
       notifyListeners();
       return user;
@@ -254,7 +265,9 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> refreshMe() async {
     final version = _sessionVersion;
     final user = await getMe();
-    if (version != _sessionVersion) throw StateError('Phiên đã thay đổi.');
+    if (version != _sessionVersion) {
+      throw StateError(currentL10n.apiErrSessionChanged);
+    }
     currentUser = user;
     notifyListeners();
     return user;
@@ -454,7 +467,7 @@ class ApiClient extends ChangeNotifier {
   Future<Map<String, dynamic>> _getMonitoring(String path, String key) async {
     final result = await getJson(path).timeout(const Duration(seconds: 10));
     if (result[key] is! List) {
-      throw FormatException('Máy chủ không trả danh sách $key hợp lệ.');
+      throw FormatException(currentL10n.apiErrInvalidList(key));
     }
     return result;
   }
@@ -826,7 +839,7 @@ class ApiClient extends ChangeNotifier {
   }) async {
     final data = (await getJson(path))[key];
     if (data is! List) {
-      throw FormatException('Máy chủ không trả danh sách $key hợp lệ.');
+      throw FormatException(currentL10n.apiErrInvalidList(key));
     }
     return data
         .whereType<Map>()
@@ -838,9 +851,7 @@ class ApiClient extends ChangeNotifier {
     final response = await getJson('/api/v1/stations/$stationId');
     final data = response['data'];
     if (data is! Map) {
-      throw const FormatException(
-        'API chi tiết trạm không trả object data hợp lệ.',
-      );
+      throw FormatException(currentL10n.apiErrInvalidStationData);
     }
     return Map<String, dynamic>.from(data);
   }
@@ -949,7 +960,7 @@ class ApiClient extends ChangeNotifier {
       }
       throw ApiException(
         response.statusCode,
-        detail.isEmpty ? 'Yêu cầu API thất bại.' : detail,
+        detail.isEmpty ? currentL10n.apiErrRequestFailed : detail,
         code: code,
         suggestions: suggestions,
         details: details,
@@ -958,9 +969,7 @@ class ApiClient extends ChangeNotifier {
     if (text.trim().isEmpty) return <String, dynamic>{};
     final decoded = jsonDecode(text);
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException(
-        'API trả dữ liệu không đúng định dạng JSON object.',
-      );
+      throw FormatException(currentL10n.apiErrInvalidJsonObject);
     }
     return decoded;
   }

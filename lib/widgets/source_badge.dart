@@ -1,37 +1,38 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../theme.dart';
 import 'common.dart';
 
-/// Nhãn nguồn của một thông số (EV-A02, migration 340): phân biệt giá trị
-/// xác nhận, niêm yết, giả định, mô phỏng và cấu hình.
-///
-/// Nhận mã từ `charging_station.field_sources`, `port.source_type` hoặc
-/// `grid_cluster.grid_limit_source`. Mã lạ hoặc trống thì không vẽ gì.
 class SourceBadge extends StatelessWidget {
   const SourceBadge(this.code, {super.key});
 
   final Object? code;
 
-  static String? labelOf(Object? code) => switch ('$code') {
-    'TAI_CHO' || 'NHA_VAN_HANH' || 'REAL' => 'Xác nhận',
-    'NIEM_YET' || 'SURVEY' => 'Niêm yết',
-    'ASSUMED' => 'Giả định',
-    'SIMULATED' => 'Mô phỏng',
-    'CONFIG' => 'Cấu hình',
-    'KHONG_RO' => 'Chưa rõ',
-    'CHU_TRAM_KHAI' => 'Chủ trạm khai',
-    _ => null,
-  };
+  static String? labelOf(Object? code, [AppLocalizations? l10n]) {
+    final t = l10n ?? currentL10n;
+    return switch ('$code') {
+      'TAI_CHO' || 'NHA_VAN_HANH' || 'REAL' => t.sourceBadgeVerified,
+      'NIEM_YET' || 'SURVEY' => t.sourceBadgeListed,
+      'ASSUMED' => t.sourceBadgeAssumed,
+      'SIMULATED' => t.sourceBadgeSimulated,
+      'CONFIG' => t.sourceBadgeConfig,
+      'KHONG_RO' => t.sourceBadgeUnknown,
+      'CHU_TRAM_KHAI' => t.sourceBadgeHostDeclared,
+      _ => null,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
-    final label = labelOf(code);
+    final label = labelOf(code, context.l10n);
     if (label == null) return const SizedBox.shrink();
-    final (bg, fg) = switch (label) {
-      'Xác nhận' => (AppColors.successBg, AppColors.success),
-      'Niêm yết' => (AppColors.sky200, AppColors.skyInk),
-      'Giả định' || 'Mô phỏng' => (AppColors.warningBg, AppColors.warning),
+    final (bg, fg) = switch ('$code') {
+      'TAI_CHO' ||
+      'NHA_VAN_HANH' ||
+      'REAL' => (AppColors.successBg, AppColors.success),
+      'NIEM_YET' || 'SURVEY' => (AppColors.sky200, AppColors.skyInk),
+      'ASSUMED' || 'SIMULATED' => (AppColors.warningBg, AppColors.warning),
       _ => (AppColors.bg, AppColors.muted),
     };
     return Pill(
@@ -45,7 +46,6 @@ class SourceBadge extends StatelessWidget {
   }
 }
 
-/// Một thông số kèm nhãn nguồn, ví dụ "Trần trạm 80 kW [Giả định]".
 class SourcedValue extends StatelessWidget {
   const SourcedValue(this.text, this.code, {super.key});
 
@@ -61,7 +61,6 @@ class SourcedValue extends StatelessWidget {
   );
 }
 
-/// Các thông số chính của một trạm kèm nhãn nguồn lấy từ `field_sources`.
 class StationSources extends StatelessWidget {
   const StationSources(this.station, {super.key});
 
@@ -69,6 +68,7 @@ class StationSources extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final raw = station['field_sources'];
     final sources = raw is Map ? raw : const {};
     if (sources.isEmpty) return const SizedBox.shrink();
@@ -90,27 +90,32 @@ class StationSources extends StatelessWidget {
       runSpacing: 4,
       children: [
         SourcedValue(
-          'Trần trạm ${vnNum(station['station_power_kw'])} kW',
+          l10n.stationSourcePowerCap(vnNum(station['station_power_kw'])),
           source('station_power_kw'),
         ),
         if (open24h != null)
           SourcedValue(
             open24h == true
-                ? 'Mở 24h'
-                : 'Mở ${station['open_time']}–${station['close_time']}',
+                ? l10n.stationSourceOpen24h
+                : l10n.stationSourceOpenRange(
+                    station['open_time'] ?? '',
+                    station['close_time'] ?? '',
+                  ),
             source('open_hours'),
           ),
         if (portCount != null)
           SourcedValue(
-            'Cổng: $portCount'
-            '${activePorts != null && activePorts != portCount ? ' ($activePorts hoạt động)' : ''}',
+            activePorts != null && activePorts != portCount
+                ? l10n.stationSourcePortsWithActive(portCount, activePorts)
+                : l10n.stationSourcePorts(portCount),
             source('ports'),
           ),
         if (located)
-          SourcedValue('Tọa độ', source('coordinates'))
+          SourcedValue(l10n.stationSourceCoordinates, source('coordinates'))
         else
-          const MutedText('Tọa độ: chưa có'),
-        if (verified) SourcedValue('Đã duyệt', sources['verified']),
+          MutedText(l10n.stationSourceCoordinatesMissing),
+        if (verified)
+          SourcedValue(l10n.stationSourceApproved, sources['verified']),
       ],
     );
   }

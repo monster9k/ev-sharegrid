@@ -1,6 +1,6 @@
 # Tiến độ Giai đoạn 2 và 6 (phiên GĐ2+6)
 
-Căn cứ: `docs/Ke_hoach_sua_loi_2026-12-13.md` mục 5 (GĐ2), mục 9 (GĐ6), Phụ lục A/B.
+Căn cứ: `docs/luu_tru/Ke_hoach_sua_loi_2026-12-13.md` mục 5 (GĐ2), mục 9 (GĐ6), Phụ lục A/B.
 
 ## Giai đoạn 2 – Số liệu đúng
 

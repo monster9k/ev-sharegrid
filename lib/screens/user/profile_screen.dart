@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/language_switcher.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, this.client});
@@ -37,105 +39,106 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Chỉnh sửa hồ sơ'),
-          content: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (errorMessage != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppColors.redBg,
-                        borderRadius: BorderRadius.circular(6),
+        builder: (context, setDialogState) {
+          final l10n = context.l10n;
+          return AlertDialog(
+            title: Text(l10n.profileEditTitle),
+            content: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (errorMessage != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.redBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          errorMessage!,
+                          style: AppFonts.body(size: 12, color: AppColors.red),
+                        ),
                       ),
-                      child: Text(
-                        errorMessage!,
-                        style: AppFonts.body(size: 12, color: AppColors.red),
+                      const Gap(10),
+                    ],
+                    TextFormField(
+                      controller: nameCtrl,
+                      decoration: InputDecoration(
+                        labelText: l10n.profileFieldFullName,
+                        prefixIcon: const Icon(Icons.person_outline),
+                      ),
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return l10n.profileErrFullNameRequired;
+                        }
+                        return null;
+                      },
+                    ),
+                    const Gap(12),
+                    TextFormField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: InputDecoration(
+                        labelText: l10n.profileFieldPhone,
+                        hintText: l10n.profilePhoneHint,
+                        prefixIcon: const Icon(Icons.phone_outlined),
                       ),
                     ),
-                    const Gap(10),
                   ],
-                  TextFormField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Họ và tên',
-                      prefixIcon: Icon(Icons.person_outline),
-                    ),
-                    validator: (val) {
-                      if (val == null || val.trim().isEmpty) {
-                        return 'Vui lòng nhập họ và tên';
-                      }
-                      return null;
-                    },
-                  ),
-                  const Gap(12),
-                  TextFormField(
-                    controller: phoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Số điện thoại',
-                      hintText: 'Ví dụ: 0901234567',
-                      prefixIcon: Icon(Icons.phone_outlined),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogCtx),
-              child: const Text('Hủy'),
-            ),
-            AppButton(
-              label: saving ? 'Đang lưu…' : 'Lưu thay đổi',
-              expand: false,
-              radius: 999,
-              fontSize: 13,
-              onPressed: saving
-                  ? null
-                  : () async {
-                      if (!formKey.currentState!.validate()) return;
-                      setDialogState(() {
-                        saving = true;
-                        errorMessage = null;
-                      });
-                      try {
-                        await _api.updateProfile(
-                          fullName: nameCtrl.text.trim(),
-                          phone: phoneCtrl.text.trim().isEmpty
-                              ? null
-                              : phoneCtrl.text.trim(),
-                        );
-                        await _api.getMe();
-                        if (dialogCtx.mounted) {
-                          Navigator.pop(dialogCtx);
-                        }
-                        if (mounted) {
-                          setState(() => _profile = _api.getMe());
-                          messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text('Cập nhật hồ sơ thành công!'),
-                            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(dialogCtx),
+                child: Text(l10n.commonCancel),
+              ),
+              AppButton(
+                label: saving ? l10n.commonSaving : l10n.commonSaveChanges,
+                expand: false,
+                radius: 999,
+                fontSize: 13,
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setDialogState(() {
+                          saving = true;
+                          errorMessage = null;
+                        });
+                        try {
+                          await _api.updateProfile(
+                            fullName: nameCtrl.text.trim(),
+                            phone: phoneCtrl.text.trim().isEmpty
+                                ? null
+                                : phoneCtrl.text.trim(),
                           );
+                          await _api.getMe();
+                          if (dialogCtx.mounted) {
+                            Navigator.pop(dialogCtx);
+                          }
+                          if (mounted) {
+                            setState(() => _profile = _api.getMe());
+                            messenger.showSnackBar(
+                              SnackBar(content: Text(l10n.profileUpdated)),
+                            );
+                          }
+                        } catch (err) {
+                          if (dialogCtx.mounted) {
+                            setDialogState(() {
+                              saving = false;
+                              errorMessage = describeError(err);
+                            });
+                          }
                         }
-                      } catch (err) {
-                        if (dialogCtx.mounted) {
-                          setDialogState(() {
-                            saving = false;
-                            errorMessage = describeError(err);
-                          });
-                        }
-                      }
-                    },
-            ),
-          ],
-        ),
+                      },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -152,125 +155,130 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Đổi mật khẩu'),
-          content: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (errorMessage != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppColors.redBg,
-                        borderRadius: BorderRadius.circular(6),
+        builder: (context, setDialogState) {
+          final l10n = context.l10n;
+          return AlertDialog(
+            title: Text(l10n.profileChangePasswordTitle),
+            content: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (errorMessage != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.redBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          errorMessage!,
+                          style: AppFonts.body(size: 12, color: AppColors.red),
+                        ),
                       ),
-                      child: Text(
-                        errorMessage!,
-                        style: AppFonts.body(size: 12, color: AppColors.red),
+                      const Gap(10),
+                    ],
+                    TextFormField(
+                      controller: curCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: l10n.profileFieldCurrentPassword,
+                        prefixIcon: const Icon(Icons.lock_clock_outlined),
                       ),
+                      validator: (val) {
+                        if (val == null || val.isEmpty) {
+                          return l10n.profileErrCurrentPasswordRequired;
+                        }
+                        return null;
+                      },
                     ),
-                    const Gap(10),
+                    const Gap(12),
+                    TextFormField(
+                      controller: newCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: l10n.profileFieldNewPassword,
+                        helperText: l10n.profilePasswordHelper,
+                        prefixIcon: const Icon(Icons.lock_outline),
+                      ),
+                      validator: (val) {
+                        if (val == null ||
+                            val.runes.length < 8 ||
+                            val.runes.length > 128) {
+                          return l10n.profileErrNewPasswordLength;
+                        }
+                        return null;
+                      },
+                    ),
+                    const Gap(12),
+                    TextFormField(
+                      controller: confirmCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: l10n.profileFieldConfirmNewPassword,
+                        prefixIcon: const Icon(Icons.check_circle_outline),
+                      ),
+                      validator: (val) {
+                        if (val != newCtrl.text) {
+                          return l10n.profileErrConfirmMismatch;
+                        }
+                        return null;
+                      },
+                    ),
                   ],
-                  TextFormField(
-                    controller: curCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Mật khẩu hiện tại',
-                      prefixIcon: Icon(Icons.lock_clock_outlined),
-                    ),
-                    validator: (val) {
-                      if (val == null || val.isEmpty) {
-                        return 'Vui lòng nhập mật khẩu hiện tại';
-                      }
-                      return null;
-                    },
-                  ),
-                  const Gap(12),
-                  TextFormField(
-                    controller: newCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Mật khẩu mới',
-                      helperText: 'Từ 8 đến 128 ký tự',
-                      prefixIcon: Icon(Icons.lock_outline),
-                    ),
-                    validator: (val) {
-                      if (val == null ||
-                          val.runes.length < 8 ||
-                          val.runes.length > 128) {
-                        return 'Mật khẩu mới cần từ 8 đến 128 ký tự.';
-                      }
-                      return null;
-                    },
-                  ),
-                  const Gap(12),
-                  TextFormField(
-                    controller: confirmCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Xác nhận mật khẩu mới',
-                      prefixIcon: Icon(Icons.check_circle_outline),
-                    ),
-                    validator: (val) {
-                      if (val != newCtrl.text) {
-                        return 'Mật khẩu xác nhận không khớp';
-                      }
-                      return null;
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogCtx),
-              child: const Text('Hủy'),
-            ),
-            AppButton(
-              label: saving ? 'Đang đổi…' : 'Đổi mật khẩu',
-              expand: false,
-              radius: 999,
-              fontSize: 13,
-              onPressed: saving
-                  ? null
-                  : () async {
-                      if (!formKey.currentState!.validate()) return;
-                      setDialogState(() {
-                        saving = true;
-                        errorMessage = null;
-                      });
-                      try {
-                        await _api.changePassword(
-                          currentPassword: curCtrl.text,
-                          newPassword: newCtrl.text,
-                        );
-                        if (dialogCtx.mounted) {
-                          Navigator.pop(dialogCtx);
-                        }
-                        if (mounted) {
-                          messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text('Đổi mật khẩu thành công!'),
-                            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(dialogCtx),
+                child: Text(l10n.commonCancel),
+              ),
+              AppButton(
+                label: saving
+                    ? l10n.profileChangingPassword
+                    : l10n.profileChangePasswordTitle,
+                expand: false,
+                radius: 999,
+                fontSize: 13,
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setDialogState(() {
+                          saving = true;
+                          errorMessage = null;
+                        });
+                        try {
+                          await _api.changePassword(
+                            currentPassword: curCtrl.text,
+                            newPassword: newCtrl.text,
                           );
+                          if (dialogCtx.mounted) {
+                            Navigator.pop(dialogCtx);
+                          }
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(l10n.profilePasswordChanged),
+                              ),
+                            );
+                          }
+                        } catch (err) {
+                          if (dialogCtx.mounted) {
+                            setDialogState(() {
+                              saving = false;
+                              errorMessage = describeError(err);
+                            });
+                          }
                         }
-                      } catch (err) {
-                        if (dialogCtx.mounted) {
-                          setDialogState(() {
-                            saving = false;
-                            errorMessage = describeError(err);
-                          });
-                        }
-                      }
-                    },
-            ),
-          ],
-        ),
+                      },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -279,14 +287,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
     future: _profile,
     builder: (context, snapshot) {
+      final l10n = context.l10n;
       final profile = snapshot.data;
       return UserScaffold(
         tab: UserTab.profile,
         showSimulationTag: false,
+        gap: 10,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
         children: [
-          Text('Tài khoản', style: AppFonts.display(size: 26)),
+          Text(l10n.profileTitle, style: AppFonts.display(size: 26)),
           if (_profile == null)
-            const SignInCard('Đăng nhập để xem thông tin tài khoản.')
+            SignInCard(l10n.profileSignInPrompt)
           else if (snapshot.connectionState == ConnectionState.waiting)
             const LinearProgressIndicator()
           else if (snapshot.hasError)
@@ -303,7 +314,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: const IconBox(AppIcons.profile, size: 44),
                     title: BoldText(
-                      profile['full_name']?.toString() ?? 'Tài khoản',
+                      profile['full_name']?.toString() ?? l10n.profileTitle,
                     ),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -314,14 +325,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           MutedText(profile['phone'].toString(), size: 13),
                       ],
                     ),
-                    trailing: Pill(profile['role']?.toString() ?? '—'),
+                    trailing: Pill(
+                      profile['role']?.toString() ?? l10n.commonNone,
+                    ),
                   ),
                   const Divider(height: 20),
                   Row(
                     children: [
                       Expanded(
                         child: AppButton(
-                          label: 'Chỉnh sửa hồ sơ',
+                          label: l10n.profileEditTitle,
                           kind: AppButtonKind.soft,
                           height: 38,
                           fontSize: 13,
@@ -332,7 +345,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const Gap(8),
                       Expanded(
                         child: AppButton(
-                          label: 'Đổi mật khẩu',
+                          label: l10n.profileChangePasswordTitle,
                           kind: AppButtonKind.outline,
                           height: 38,
                           fontSize: 13,
@@ -345,26 +358,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
               ),
             ),
+          const LanguageSelectorCard(),
           if (_api.accessToken != null) ...[
             _NavRow(
               icon: Icons.directions_car_outlined,
-              label: 'Quản lý xe',
+              label: l10n.profileManageVehicles,
               onTap: () => context.go('/garage'),
             ),
             _NavRow(
               icon: Icons.notifications_none_rounded,
-              label: 'Thông báo',
+              label: l10n.profileNotifications,
               onTap: () => context.go('/notifications'),
             ),
             if (_api.role case 'HOST' || 'ADMIN')
               _NavRow(
                 icon: Icons.dashboard_outlined,
-                label: _api.role == 'HOST' ? 'Cổng chủ trạm' : 'Quản trị',
+                label: _api.role == 'HOST'
+                    ? l10n.portalHostTitle
+                    : l10n.portalAdminTitle,
                 onTap: () =>
                     context.go(_api.role == 'HOST' ? '/host' : '/admin'),
               ),
             AppButton(
-              label: 'Đăng xuất',
+              label: l10n.commonSignOut,
               kind: AppButtonKind.outline,
               onPressed: () {
                 _api.logout();
@@ -392,6 +408,7 @@ class _NavRow extends StatelessWidget {
     excludeSemantics: true,
     child: AppCard(
       onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         children: [
           Icon(icon, size: 20, color: AppColors.blue),

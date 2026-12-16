@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
 import '../../data/location.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -20,9 +21,6 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-/// Whether [station] (`is_24h`, `open_time`, `close_time` as "HH:MM" or
-/// "HH:MM:SS") is open at [instant], in Vietnam time. A window whose close
-/// is not after its open runs past midnight. Unknown hours count as open.
 bool stationOpenAt(Map<String, dynamic> station, DateTime instant) {
   if (station['is_24h'] == true) return true;
   int? minutes(Object? value) {
@@ -60,8 +58,6 @@ class _MapScreenState extends State<MapScreen> {
   String _query = '';
   Map<String, dynamic>? _selectedStation;
 
-  /// Filters go to the server (so `free_ports` counts only the chosen
-  /// connector) and are re-applied in [_matches] on the returned rows.
   LatLng get _origin => _userLocation ?? _daNang;
 
   Future<List<Map<String, dynamic>>> _load() => _api.getStations(
@@ -140,16 +136,16 @@ class _MapScreenState extends State<MapScreen> {
   Widget _chipRow(List<Widget> chips) =>
       Wrap(spacing: 6, runSpacing: 6, children: chips);
 
-  static const _vehicleLabels = {
-    null: 'Mọi loại xe',
-    'CAR': 'Ô tô',
-    'MOTORBIKE': 'Xe máy',
+  Map<String?, String> _vehicleLabels(AppLocalizations l10n) => {
+    null: l10n.mapAllVehicles,
+    'CAR': l10n.vehicleTypeCar,
+    'MOTORBIKE': l10n.vehicleTypeMotorbike,
   };
 
-  static String _distanceLabel(int? radius) =>
-      radius == null ? 'Mọi khoảng cách' : '≤ $radius km';
+  String _distanceLabel(int? radius, AppLocalizations l10n) =>
+      radius == null ? l10n.mapAllDistances : '≤ $radius km';
 
-  Widget _filterToggle() {
+  Widget _filterToggle(AppLocalizations l10n) {
     final hidden = [_openNow, _activeOnly].where((on) => on).length;
     return TextButton(
       key: const ValueKey('filter-toggle'),
@@ -160,271 +156,283 @@ class _MapScreenState extends State<MapScreen> {
       onPressed: () => setState(() => _filtersExpanded = !_filtersExpanded),
       child: Text(
         _filtersExpanded
-            ? 'Thu gọn'
+            ? l10n.mapFilterCollapse
             : hidden > 0
-            ? 'Xem thêm ($hidden)'
-            : 'Xem thêm',
+            ? l10n.mapFilterMoreCount(hidden)
+            : l10n.mapFilterMore,
       ),
     );
   }
 
-  Widget _filters() => _filtersExpanded ? _allFilters() : _collapsedFilters();
+  Widget _filters(AppLocalizations l10n) =>
+      _filtersExpanded ? _allFilters(l10n) : _collapsedFilters(l10n);
 
-  Widget _collapsedFilters() => Row(
-    key: const ValueKey('filter-summary-row'),
-    children: [
-      Expanded(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final (key, label) in [
-                ('vehicle', _vehicleLabels[_vehicleType]!),
-                ('connector', _connector ?? 'Mọi đầu nối'),
-                ('distance', _distanceLabel(_radiusKm)),
-              ]) ...[
-                _choice(
-                  'filter-summary-$key',
-                  label,
-                  selected: true,
-                  compact: true,
-                  onTap: () => setState(() => _filtersExpanded = true),
-                ),
-                const SizedBox(width: 6),
+  Widget _collapsedFilters(AppLocalizations l10n) {
+    final vehicleLabels = _vehicleLabels(l10n);
+    return Row(
+      key: const ValueKey('filter-summary-row'),
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (key, label) in [
+                  ('vehicle', vehicleLabels[_vehicleType]!),
+                  ('connector', _connector ?? l10n.mapAllConnectors),
+                  ('distance', _distanceLabel(_radiusKm, l10n)),
+                ]) ...[
+                  _choice(
+                    'filter-summary-$key',
+                    label,
+                    selected: true,
+                    compact: true,
+                    onTap: () => setState(() => _filtersExpanded = true),
+                  ),
+                  const SizedBox(width: 6),
+                ],
               ],
-            ],
+            ),
           ),
         ),
-      ),
-      _filterToggle(),
-    ],
-  );
+        _filterToggle(l10n),
+      ],
+    );
+  }
 
-  Widget _allFilters() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _chipRow([
-        for (final MapEntry(key: type, value: label) in _vehicleLabels.entries)
-          _choice(
-            'filter-vehicle-${type ?? 'ALL'}',
-            label,
-            selected: _vehicleType == type,
-            onTap: () => _reload(() => _vehicleType = type),
+  Widget _allFilters(AppLocalizations l10n) {
+    final vehicleLabels = _vehicleLabels(l10n);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _chipRow([
+          for (final MapEntry(key: type, value: label) in vehicleLabels.entries)
+            _choice(
+              'filter-vehicle-${type ?? 'ALL'}',
+              label,
+              selected: _vehicleType == type,
+              onTap: () => _reload(() => _vehicleType = type),
+            ),
+        ]),
+        const Gap(6),
+        _chipRow([
+          for (final connector in [null, ..._connectors])
+            _choice(
+              'filter-connector-${connector ?? 'ALL'}',
+              connector ?? l10n.mapAllConnectors,
+              selected: _connector == connector,
+              onTap: () => _reload(() => _connector = connector),
+            ),
+        ]),
+        const Gap(6),
+        _chipRow([
+          for (final radius in [null, ..._radiiKm])
+            _choice(
+              'filter-distance-${radius ?? 'ALL'}',
+              _distanceLabel(radius, l10n),
+              selected: _radiusKm == radius,
+              onTap: () => _reload(() => _radiusKm = radius),
+            ),
+        ]),
+        const Gap(6),
+        _chipRow([
+          FilterChip(
+            key: const ValueKey('filter-open-now'),
+            label: Text(l10n.mapFilterOpenNow),
+            selected: _openNow,
+            onSelected: (value) => setState(() => _openNow = value),
           ),
-      ]),
-      const Gap(6),
-      _chipRow([
-        for (final connector in [null, ..._connectors])
-          _choice(
-            'filter-connector-${connector ?? 'ALL'}',
-            connector ?? 'Mọi đầu nối',
-            selected: _connector == connector,
-            onTap: () => _reload(() => _connector = connector),
+          FilterChip(
+            key: const ValueKey('filter-active'),
+            label: Text(l10n.statusStationActive),
+            selected: _activeOnly,
+            onSelected: (value) => setState(() => _activeOnly = value),
           ),
-      ]),
-      const Gap(6),
-      _chipRow([
-        for (final radius in [null, ..._radiiKm])
-          _choice(
-            'filter-distance-${radius ?? 'ALL'}',
-            _distanceLabel(radius),
-            selected: _radiusKm == radius,
-            onTap: () => _reload(() => _radiusKm = radius),
-          ),
-      ]),
-      const Gap(6),
-      _chipRow([
-        FilterChip(
-          key: const ValueKey('filter-open-now'),
-          label: const Text('Đang mở cửa'),
-          selected: _openNow,
-          onSelected: (value) => setState(() => _openNow = value),
-        ),
-        FilterChip(
-          key: const ValueKey('filter-active'),
-          label: const Text('Đang hoạt động'),
-          selected: _activeOnly,
-          onSelected: (value) => setState(() => _activeOnly = value),
-        ),
-        _filterToggle(),
-      ]),
-    ],
-  );
+          _filterToggle(l10n),
+        ]),
+      ],
+    );
+  }
 
-  /// "2/4 cổng trống · 2.700 đ/kWh · phí dịch vụ 10.000 đ"; parts the server
-  /// did not send are left out.
-  static String _summary(Map<String, dynamic> station) {
+  static String _summary(Map<String, dynamic> station, AppLocalizations l10n) {
     final free = station['free_ports'];
     final total = station['port_count'];
     final price = station['current_price_vnd'];
     final fee = station['service_fee_vnd'];
     final distance = station['distance_km'];
     return [
-      if (free is num && total is num) '$free/$total cổng trống',
-      if (price is num) '${vnInt(price)} đ/kWh',
-      if (fee is num) 'phí dịch vụ ${vnInt(fee)} đ',
+      if (free is num && total is num) l10n.mapFreePortsSummary(free, total),
+      if (price is num) formatVndPerKwh(price),
+      if (fee is num) l10n.mapServiceFeeSummary(formatVnd(fee)),
       if (distance is num) '${vnDec(distance, 1)} km',
     ].join(' · ');
   }
 
   @override
-  Widget build(BuildContext context) => UserScaffold(
-    tab: UserTab.map,
-    showSimulationTag: false,
-    children: [
-      const MobileHeader(title: 'Bản đồ trạm sạc'),
-      TextField(
-        decoration: const InputDecoration(
-          labelText: 'Tìm trạm theo tên hoặc địa chỉ',
-          prefixIcon: Icon(Icons.search),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return UserScaffold(
+      tab: UserTab.map,
+      showSimulationTag: false,
+      children: [
+        MobileHeader(title: l10n.mapTitle),
+        TextField(
+          decoration: InputDecoration(
+            labelText: l10n.mapSearchLabel,
+            prefixIcon: const Icon(Icons.search),
+          ),
+          onChanged: (value) =>
+              setState(() => _query = value.trim().toLowerCase()),
         ),
-        onChanged: (value) =>
-            setState(() => _query = value.trim().toLowerCase()),
-      ),
-      _filters(),
-      if (_radiusKm != null)
-        MutedText(
-          _userLocation == null
-              ? 'Khoảng cách tính từ trung tâm Đà Nẵng (chưa định vị).'
-              : 'Khoảng cách tính từ vị trí của bạn.',
-          size: 12,
-        ),
-      if (_locationError != null)
-        MutedText(_locationError!, size: 12, color: AppColors.red),
-      FutureBuilder<List<Map<String, dynamic>>>(
-        future: _stations,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const LinearProgressIndicator();
-          }
-          if (snapshot.hasError) {
-            return ApiErrorCard(
-              error: snapshot.error!,
-              onRetry: () => _reload(() {}),
-            );
-          }
-          final now = DateTime.now();
-          final stations = (snapshot.data ?? const [])
-              .where((station) => _matches(station, now))
-              .toList();
-          if (stations.isEmpty) {
-            return const AppCard(
-              child: MutedText('Không tìm thấy trạm phù hợp bộ lọc.'),
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OsmStationMap(
-                stations: stations,
-                userLocation: _userLocation,
-                locating: _locating,
-                onLocate: _locate,
-                selectedStation: _selectedStation,
-                onSelectStation: (station) {
-                  setState(() => _selectedStation = station);
-                },
-              ),
-              if (_selectedStation != null) ...[
-                const Gap(8),
-                AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: BoldText(
-                              _selectedStation!['name']?.toString() ??
-                                  'Trạm sạc',
-                              size: 15,
-                              maxLines: 1,
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () =>
-                                setState(() => _selectedStation = null),
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                          ),
-                        ],
-                      ),
-                      const Gap(4),
-                      MutedText(
-                        _selectedStation!['address']?.toString() ?? '—',
-                        size: 12,
-                      ),
-                      const Gap(8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                _selectedStation!['status'] == 'ACTIVE'
-                                    ? Pill.success('Đang hoạt động')
-                                    : const Pill('Chưa mở'),
-                                if (_selectedStation!['distance_km'] is num)
-                                  MutedText(
-                                    'Cách ${vnDec((_selectedStation!['distance_km'] as num).toDouble(), 1)} km',
-                                    size: 12,
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const Gap(8),
-                          AppButton(
-                            label: 'Xem chi tiết',
-                            radius: 999,
-                            fontSize: 12,
-                            height: 40,
-                            expand: false,
-                            onPressed: () => context.go(
-                              '/station/${_selectedStation!['station_id']}',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const Gap(8),
-              MutedText(
-                '${stations.length} trạm trên bản đồ · bấm vào điểm để xem nhanh',
-                size: 12,
-              ),
-              for (final station in stations)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const IconBox(AppIcons.station, size: 36),
-                  title: BoldText(station['name']?.toString() ?? 'Trạm sạc'),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      MutedText(station['address']?.toString() ?? '—'),
-                      if (_summary(station) case final line
-                          when line.isNotEmpty)
-                        MutedText(line, size: 12),
-                    ],
-                  ),
-                  trailing: station['status'] == 'ACTIVE'
-                      ? Pill.success('Hoạt động')
-                      : const Pill('Chưa mở'),
-                  onTap: () {
+        _filters(l10n),
+        if (_radiusKm != null)
+          MutedText(
+            _userLocation == null
+                ? l10n.mapDistanceFromCenter
+                : l10n.mapDistanceFromUser,
+            size: 12,
+          ),
+        if (_locationError != null)
+          MutedText(_locationError!, size: 12, color: AppColors.red),
+        FutureBuilder<List<Map<String, dynamic>>>(
+          future: _stations,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const LinearProgressIndicator();
+            }
+            if (snapshot.hasError) {
+              return ApiErrorCard(
+                error: snapshot.error!,
+                onRetry: () => _reload(() {}),
+              );
+            }
+            final now = DateTime.now();
+            final stations = (snapshot.data ?? const [])
+                .where((station) => _matches(station, now))
+                .toList();
+            if (stations.isEmpty) {
+              return AppCard(child: MutedText(l10n.mapNoMatch));
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OsmStationMap(
+                  stations: stations,
+                  userLocation: _userLocation,
+                  locating: _locating,
+                  onLocate: _locate,
+                  selectedStation: _selectedStation,
+                  onSelectStation: (station) {
                     setState(() => _selectedStation = station);
-                    context.go('/station/${station['station_id']}');
                   },
                 ),
-            ],
-          );
-        },
-      ),
-    ],
-  );
+                if (_selectedStation != null) ...[
+                  const Gap(8),
+                  AppCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: BoldText(
+                                _selectedStation!['name']?.toString() ??
+                                    l10n.homeStationFallback,
+                                size: 15,
+                                maxLines: 1,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () =>
+                                  setState(() => _selectedStation = null),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                            ),
+                          ],
+                        ),
+                        const Gap(4),
+                        MutedText(
+                          _selectedStation!['address']?.toString() ?? '—',
+                          size: 12,
+                        ),
+                        const Gap(8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  _selectedStation!['status'] == 'ACTIVE'
+                                      ? Pill.success(l10n.statusStationActive)
+                                      : Pill(l10n.mapStatusClosed),
+                                  if (_selectedStation!['distance_km'] is num)
+                                    MutedText(
+                                      l10n.mapDistanceAway(
+                                        vnDec(
+                                          (_selectedStation!['distance_km']
+                                                  as num)
+                                              .toDouble(),
+                                          1,
+                                        ),
+                                      ),
+                                      size: 12,
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const Gap(8),
+                            AppButton(
+                              label: l10n.mapViewDetail,
+                              radius: 999,
+                              fontSize: 12,
+                              height: 40,
+                              expand: false,
+                              onPressed: () => context.go(
+                                '/station/${_selectedStation!['station_id']}',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const Gap(8),
+                MutedText(l10n.mapStationCountHint(stations.length), size: 12),
+                for (final station in stations)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const IconBox(AppIcons.station, size: 36),
+                    title: BoldText(
+                      station['name']?.toString() ?? l10n.homeStationFallback,
+                    ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        MutedText(station['address']?.toString() ?? '—'),
+                        if (_summary(station, l10n) case final line
+                            when line.isNotEmpty)
+                          MutedText(line, size: 12),
+                      ],
+                    ),
+                    trailing: station['status'] == 'ACTIVE'
+                        ? Pill.success(l10n.statusPortActive)
+                        : Pill(l10n.mapStatusClosed),
+                    onTap: () {
+                      setState(() => _selectedStation = station);
+                      context.go('/station/${station['station_id']}');
+                    },
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
 
 class OsmStationMap extends StatelessWidget {
@@ -447,6 +455,7 @@ class OsmStationMap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: Container(
@@ -524,7 +533,7 @@ class OsmStationMap extends StatelessWidget {
                     : CircleIconButton(
                         Icons.my_location_rounded,
                         key: const ValueKey('locate-me'),
-                        tooltip: 'Vị trí của tôi',
+                        tooltip: l10n.mapMyLocationTooltip,
                         onTap: onLocate,
                       ),
               ),
@@ -557,7 +566,7 @@ class OsmStationMap extends StatelessWidget {
                     ),
                     const Gap(4),
                     Text(
-                      'Bản đồ OpenStreetMap',
+                      l10n.mapOsmBadge,
                       style: AppFonts.body(size: 11, weight: FontWeight.w600),
                     ),
                   ],

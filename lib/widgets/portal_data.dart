@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/labels.dart';
+import '../l10n/l10n.dart';
 import '../theme.dart';
 import 'api_content.dart';
 import 'common.dart';
@@ -70,13 +71,19 @@ abstract class PortalRowsState<T extends StatefulWidget> extends State<T> {
       );
 }
 
-String optimizationLabel(PortalRow result) => switch (result) {
-  {'optimization_status': final Object status} =>
-    'Đã tối ưu lại lịch cụm (${solverStatusHint(status).isEmpty ? status : solverStatusHint(status)})',
-  {'job_id': final Object _} => 'Đã gửi tối ưu lại lịch cụm',
-  {'job_id': null} => 'Không cần tối ưu lại lịch',
-  _ => 'Đang chờ máy chủ tối ưu lại lịch',
-};
+String optimizationLabel(PortalRow result, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (result) {
+    {'optimization_status': final Object status} => t.portalOptDone(
+      solverStatusHint(status, t).isEmpty
+          ? status
+          : solverStatusHint(status, t),
+    ),
+    {'job_id': final Object _} => t.portalOptQueued,
+    {'job_id': null} => t.portalOptNotNeeded,
+    _ => t.portalOptWaiting,
+  };
+}
 
 class _SuccessBanner extends StatelessWidget {
   const _SuccessBanner(this.text);
@@ -141,32 +148,35 @@ class PortalField {
     return cut < 0 ? label : label.substring(0, cut);
   }
 
-  String? validate(String raw) {
+  String? validate(String raw, [AppLocalizations? l10n]) {
+    final t = l10n ?? currentL10n;
     final value = raw.trim();
     if (value.isEmpty) {
       return optional
           ? null
-          : 'Vui lòng nhập ${_name.substring(0, 1).toLowerCase()}${_name.substring(1)}.';
+          : t.portalFieldRequired(
+              '${_name.substring(0, 1).toLowerCase()}${_name.substring(1)}',
+            );
     }
     if (!isNumber) {
       return value.length < minLength
-          ? '$_name cần ít nhất $minLength ký tự.'
+          ? t.portalFieldMinLength(_name, minLength)
           : null;
     }
     final number = parsePortalNumber(value);
-    if (number == null) return '$_name phải là số.';
+    if (number == null) return t.portalFieldMustBeNumber(_name);
     if (integer && number != number.roundToDouble()) {
-      return '$_name phải là số nguyên.';
+      return t.portalFieldMustBeInteger(_name);
     }
     if (min case final low?) {
       if (minInclusive ? number < low : number <= low) {
         return minInclusive
-            ? '$_name phải từ ${vnNum(low)} trở lên.'
-            : '$_name phải lớn hơn ${vnNum(low)}.';
+            ? t.portalFieldMinInclusive(_name, vnNum(low))
+            : t.portalFieldMinExclusive(_name, vnNum(low));
       }
     }
     if (max case final high? when number > high) {
-      return '$_name không được lớn hơn ${vnNum(high)}.';
+      return t.portalFieldMax(_name, vnNum(high));
     }
     return null;
   }
@@ -247,7 +257,7 @@ Future<Map<String, String>?> askPortalFields(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Hủy'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () {
@@ -256,7 +266,7 @@ Future<Map<String, String>?> askPortalFields(
             state.save();
             Navigator.pop(context, values);
           },
-          child: const Text('Gửi'),
+          child: Text(context.l10n.commonSubmit),
         ),
       ],
     );
@@ -306,7 +316,7 @@ class PortalStationPicker extends StatelessWidget {
     enableFilter: true,
     requestFocusOnTap: true,
     menuHeight: 360,
-    label: const Text('Trạm (gõ tên để tìm)'),
+    label: Text(context.l10n.portalStationPickerLabel),
     dropdownMenuEntries: [
       for (final station in stations)
         DropdownMenuEntry(

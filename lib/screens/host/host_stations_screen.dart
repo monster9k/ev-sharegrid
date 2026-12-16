@@ -4,6 +4,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../data/api.dart';
 import '../../data/labels.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/location_picker.dart';
@@ -27,12 +28,12 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
   final _search = TextEditingController();
   String _filter = 'ALL';
 
-  static const _filters = [
-    ('ALL', 'Tất cả'),
-    ('ACTIVE', 'Đang hoạt động'),
-    ('PENDING', 'Chờ duyệt'),
-    ('PAUSED', 'Bảo trì / ngừng'),
-    ('CLOSED', 'Bị từ chối / khóa'),
+  List<(String, String)> _filters(AppLocalizations l10n) => [
+    ('ALL', l10n.commonAll),
+    ('ACTIVE', l10n.statusStationActive),
+    ('PENDING', l10n.statusStationPending),
+    ('PAUSED', l10n.hostFilterPaused),
+    ('CLOSED', l10n.hostFilterClosed),
   ];
 
   @override
@@ -89,9 +90,10 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
     if (!mounted || form == null) return;
     await perform(
       () => _api.createHostStation(form),
-      (result) =>
-          'Trạm #${result['station_id']} · '
-          '${stationStatusLabel('${result['status']}')}',
+      (result) => currentL10n.hostStationCreatedMsg(
+        '${result['station_id'] ?? ''}',
+        stationStatusLabel('${result['status']}'),
+      ),
     );
   }
 
@@ -104,30 +106,29 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
     if (!mounted || changes == null || changes.isEmpty) return;
     await perform(
       () => _api.updateHostStation(id, changes),
-      (result) =>
-          'Trạm #$id · ${stationStatusLabel('${result['status']}')} · '
-          '${optimizationLabel(result)}',
+      (result) => currentL10n.hostStationUpdatedMsg(
+        '$id',
+        stationStatusLabel('${result['status']}'),
+        optimizationLabel(result),
+      ),
     );
   }
 
-  /// Whole-station ACTIVE ↔ MAINTENANCE/OFFLINE (`PATCH .../status`).
   Future<void> _changeStatus(PortalRow station, String status) async {
+    final l10n = context.l10n;
     final id = (station['station_id'] as num).toInt();
     final name = '${station['name']}';
     final confirmed = await showDialog<ServiceChange>(
       context: context,
       builder: (context) => ServiceStatusDialog(
         title: switch (status) {
-          'ACTIVE' => 'Mở lại trạm $name?',
-          'MAINTENANCE' => 'Đưa cả trạm $name vào bảo trì?',
-          _ => 'Ngừng cả trạm $name?',
+          'ACTIVE' => l10n.hostStationStatusOpenTitle(name),
+          'MAINTENANCE' => l10n.hostStationStatusMaintTitle(name),
+          _ => l10n.hostStationStatusOfflineTitle(name),
         },
         message: status == 'ACTIVE'
-            ? 'Trạm nhận đặt lịch trở lại. Thao tác này tối ưu lại lịch của '
-                  'cả cụm.'
-            : 'Mọi yêu cầu đã đặt chưa bắt đầu sạc ở trạm sẽ bị hủy và người '
-                  'dùng được thông báo; phiên đang sạc không bị ngắt. '
-                  'Thao tác này tối ưu lại lịch của cả cụm.',
+            ? l10n.hostStationStatusOpenBody
+            : l10n.hostStationStatusDisableBody,
         askBackIn: status != 'ACTIVE',
       ),
     );
@@ -142,131 +143,158 @@ class _HostStationsScreenState extends PortalRowsState<HostStationsScreen> {
       (result) {
         final affected = result['affected_request_ids'];
         final count = affected is List ? affected.length : 0;
-        return 'Trạm #$id · ${stationStatusLabel('${result['status']}')} · '
-            '${count > 0 ? '$count yêu cầu bị hủy · ' : ''}'
-            '${optimizationLabel(result)}';
+        final parts = [
+          currentL10n.hostStationCreatedMsg(
+            '$id',
+            stationStatusLabel('${result['status']}'),
+          ),
+          if (count > 0) currentL10n.hostStationAffectedCancelled('$count'),
+          optimizationLabel(result),
+        ];
+        return parts.join(' · ');
       },
     );
   }
 
-  List<Widget> _stationActions(PortalRow station) {
+  List<Widget> _stationActions(AppLocalizations l10n, PortalRow station) {
     final status = '${station['status']}';
     final id = station['station_id'];
     Widget action(String label, VoidCallback onTap) =>
         TextButton(onPressed: working ? null : onTap, child: Text(label));
     return [
-      if (status != 'LOCKED') action('Sửa trạm', () => _edit(station)),
+      if (status != 'LOCKED')
+        action(l10n.hostStationActionEdit, () => _edit(station)),
       if (status == 'ACTIVE') ...[
-        action('Bảo trì cả trạm', () => _changeStatus(station, 'MAINTENANCE')),
-        action('Ngừng cả trạm', () => _changeStatus(station, 'OFFLINE')),
+        action(
+          l10n.hostStationActionMaint,
+          () => _changeStatus(station, 'MAINTENANCE'),
+        ),
+        action(
+          l10n.hostStationActionOffline,
+          () => _changeStatus(station, 'OFFLINE'),
+        ),
       ],
       if (status == 'MAINTENANCE' || status == 'OFFLINE')
-        action('Mở lại trạm', () => _changeStatus(station, 'ACTIVE')),
+        action(
+          l10n.hostStationActionReopen,
+          () => _changeStatus(station, 'ACTIVE'),
+        ),
       TextButton(
         onPressed: () => _open('/host/ports', id),
-        child: const Text('Xem cổng'),
+        child: Text(l10n.hostStationActionPorts),
       ),
       TextButton(
         onPressed: () => _open('/host/schedule', id),
-        child: const Text('Lịch sạc'),
+        child: Text(l10n.hostStationActionSchedule),
       ),
       TextButton(
         onPressed: () => _open('/host/report', id),
-        child: const Text('Báo cáo tháng'),
+        child: Text(l10n.hostNavReport),
       ),
     ];
   }
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.host,
-    route: '/host/stations',
-    eyebrow: 'Cổng chủ trạm',
-    title: 'Trạm của tôi',
-    simulationLabel: null,
-    actions: [
-      WebBtn(
-        'Đăng ký trạm mới',
-        primary: true,
-        onTap: working ? null : _create,
-      ),
-    ],
-    children: [
-      ...operationFeedback,
-      dataPane((stations) {
-        final visible = _visible(stations);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (stations.isNotEmpty) ...[
-              TextField(
-                key: const ValueKey('host-station-search'),
-                controller: _search,
-                decoration: const InputDecoration(
-                  labelText: 'Tìm theo tên, địa chỉ, tỉnh hoặc mã trạm',
-                  prefixIcon: Icon(Icons.search),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.host,
+      route: '/host/stations',
+      eyebrow: l10n.portalHostTitle,
+      title: l10n.hostNavStations,
+      simulationLabel: null,
+      actions: [
+        WebBtn(
+          l10n.hostStationRegisterNew,
+          primary: true,
+          onTap: working ? null : _create,
+        ),
+      ],
+      children: [
+        ...operationFeedback,
+        dataPane((stations) {
+          final visible = _visible(stations);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (stations.isNotEmpty) ...[
+                TextField(
+                  key: const ValueKey('host-station-search'),
+                  controller: _search,
+                  decoration: InputDecoration(
+                    labelText: l10n.hostStationSearchLabel,
+                    prefixIcon: const Icon(Icons.search),
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-              const Gap(8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final (code, label) in _filters)
-                      ChoiceChip(
-                        label: Text(label),
-                        selected: _filter == code,
-                        onSelected: (_) => setState(() => _filter = code),
-                      ),
-                  ],
-                ),
-              ),
-              const Gap(8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: MutedText(
-                  '${visible.length}/${stations.length} trạm · trạm mới nhất ở đầu',
-                  size: 12,
-                ),
-              ),
-              const Gap(8),
-            ],
-            if (stations.isEmpty)
-              const AppCard(child: MutedText('Chưa có trạm đăng ký.'))
-            else if (visible.isEmpty)
-              const AppCard(child: MutedText('Không có trạm khớp bộ lọc.')),
-            for (final station in visible)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                const Gap(8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
                     children: [
-                      BoldText(
-                        '#${station['station_id']} · ${station['name']}',
-                      ),
-                      MutedText(
-                        '${station['address']} · '
-                        '${stationStatusLabel('${station['status']}')} · '
-                        'trần ${vnNum(station['station_power_kw'])} kW',
-                      ),
-                      if (expectedBackLabel(station['expected_back_at'])
-                          case final eta?)
-                        MutedText(eta),
-                      StationSources(station),
-                      Wrap(spacing: 4, children: _stationActions(station)),
+                      for (final (code, label) in _filters(l10n))
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: _filter == code,
+                          onSelected: (_) => setState(() => _filter = code),
+                        ),
                     ],
                   ),
                 ),
-              ),
-          ],
-        );
-      }),
-    ],
-  );
+                const Gap(8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: MutedText(
+                    l10n.hostStationCountSummary(
+                      '${visible.length}',
+                      '${stations.length}',
+                    ),
+                    size: 12,
+                  ),
+                ),
+                const Gap(8),
+              ],
+              if (stations.isEmpty)
+                AppCard(child: MutedText(l10n.hostStationEmptyList))
+              else if (visible.isEmpty)
+                AppCard(child: MutedText(l10n.hostStationEmptyFilter)),
+              for (final station in visible)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: AppCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        BoldText(
+                          '#${station['station_id']} · ${station['name']}',
+                        ),
+                        MutedText(
+                          l10n.hostStationCardMeta(
+                            '${station['address'] ?? ''}',
+                            stationStatusLabel('${station['status']}'),
+                            vnNum(station['station_power_kw']),
+                          ),
+                        ),
+                        if (expectedBackLabel(station['expected_back_at'])
+                            case final eta?)
+                          MutedText(eta),
+                        StationSources(station),
+                        Wrap(
+                          spacing: 4,
+                          children: _stationActions(l10n, station),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        }),
+      ],
+    );
+  }
 }
 
 /// Station registration form. Fields mirror `POST /host/stations`; the
@@ -286,10 +314,12 @@ class _StationFormDialog extends StatefulWidget {
 }
 
 class _StationFormDialogState extends State<_StationFormDialog> {
-  static const _vehicleTypes = {
-    'ALL': 'Mọi loại xe',
-    'CAR': 'Ô tô',
-    'MOTORBIKE': 'Xe máy',
+  static const _vehicleTypeCodes = ['ALL', 'CAR', 'MOTORBIKE'];
+
+  Map<String, String> _vehicleTypes(AppLocalizations l10n) => {
+    'ALL': l10n.mapAllVehicles,
+    'CAR': l10n.vehicleTypeCar,
+    'MOTORBIKE': l10n.vehicleTypeMotorbike,
   };
   static final _hhmm = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 
@@ -328,7 +358,7 @@ class _StationFormDialogState extends State<_StationFormDialog> {
       final value = initial[entry.key];
       entry.value.text = value == null ? '' : _plain(value);
     }
-    _vehicleType = _vehicleTypes.containsKey(initial['supported_vehicle_type'])
+    _vehicleType = _vehicleTypeCodes.contains(initial['supported_vehicle_type'])
         ? '${initial['supported_vehicle_type']}'
         : 'ALL';
     _is24h = initial['is_24h'] != false;
@@ -380,9 +410,11 @@ class _StationFormDialogState extends State<_StationFormDialog> {
           : null,
       validator: (raw) {
         final value = raw?.trim() ?? '';
-        if (value.isEmpty) return optional ? null : 'Vui lòng nhập giá trị.';
+        if (value.isEmpty) {
+          return optional ? null : currentL10n.hostStationFormErrRequired;
+        }
         if (number && num.tryParse(value)?.isFinite != true) {
-          return 'Vui lòng nhập số hợp lệ.';
+          return currentL10n.hostStationFormErrNumber;
         }
         return check?.call(value);
       },
@@ -462,26 +494,31 @@ class _StationFormDialogState extends State<_StationFormDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => _editing
-      ? AlertDialog(
-          title: Text('Sửa trạm #${widget.initial!['station_id']}'),
-          scrollable: true,
-          content: SizedBox(
-            width: 420,
-            child: Form(key: _form, child: _fields(const [])),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Hủy'),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return _editing
+        ? AlertDialog(
+            title: Text(
+              l10n.hostStationFormEditTitle('${widget.initial!['station_id']}'),
             ),
-            FilledButton(onPressed: _submit, child: const Text('Lưu')),
-          ],
-        )
-      : _createDialog();
+            scrollable: true,
+            content: SizedBox(
+              width: 420,
+              child: Form(key: _form, child: _fields(l10n, const [])),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(l10n.commonCancel),
+              ),
+              FilledButton(onPressed: _submit, child: Text(l10n.commonSave)),
+            ],
+          )
+        : _createDialog(l10n);
+  }
 
-  Widget _createDialog() => AlertDialog(
-    title: const Text('Đăng ký trạm mới'),
+  Widget _createDialog(AppLocalizations l10n) => AlertDialog(
+    title: Text(l10n.hostStationRegisterNew),
     scrollable: true,
     content: SizedBox(
       width: 420,
@@ -492,31 +529,29 @@ class _StationFormDialogState extends State<_StationFormDialog> {
           final clusters = snapshot.data;
           if (clusters == null) return const LinearProgressIndicator();
           if (clusters.isEmpty) {
-            return const MutedText(
-              'Chưa có cụm điều phối nào đang hoạt động. Liên hệ ADMIN.',
-            );
+            return MutedText(l10n.hostStationFormNoClusters);
           }
           _clusterId ??= (clusters.first['cluster_id'] as num).toInt();
-          return Form(key: _form, child: _fields(clusters));
+          return Form(key: _form, child: _fields(l10n, clusters));
         },
       ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Hủy'),
+        child: Text(l10n.commonCancel),
       ),
       FutureBuilder<List<PortalRow>>(
         future: widget.clusters,
         builder: (context, snapshot) => FilledButton(
           onPressed: snapshot.data?.isNotEmpty == true ? _submit : null,
-          child: const Text('Gửi'),
+          child: Text(l10n.commonSubmit),
         ),
       ),
     ],
   );
 
-  Widget _fields(List<PortalRow> clusters) => Column(
+  Widget _fields(AppLocalizations l10n, List<PortalRow> clusters) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -524,9 +559,15 @@ class _StationFormDialogState extends State<_StationFormDialog> {
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: MutedText(
-            'Cụm #${widget.initial!['cluster_id']} · '
-            '${stationStatusLabel('${widget.initial!['status']}')}'
-            '${widget.initial!['status'] == 'REJECTED' ? ' · lưu sẽ gửi duyệt lại' : ''}',
+            widget.initial!['status'] == 'REJECTED'
+                ? l10n.hostStationFormEditHeaderRejected(
+                    '${widget.initial!['cluster_id']}',
+                    stationStatusLabel('${widget.initial!['status']}'),
+                  )
+                : l10n.hostStationFormEditHeader(
+                    '${widget.initial!['cluster_id']}',
+                    stationStatusLabel('${widget.initial!['status']}'),
+                  ),
           ),
         )
       else
@@ -535,7 +576,9 @@ class _StationFormDialogState extends State<_StationFormDialog> {
           child: DropdownButtonFormField<int>(
             initialValue: _clusterId,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Cụm điều phối'),
+            decoration: InputDecoration(
+              labelText: l10n.hostStationFormFieldCluster,
+            ),
             items: [
               for (final cluster in clusters)
                 DropdownMenuItem(
@@ -546,17 +589,19 @@ class _StationFormDialogState extends State<_StationFormDialog> {
             onChanged: (id) => setState(() => _clusterId = id),
           ),
         ),
-      _field('name', 'Tên trạm'),
-      _field('address', 'Địa chỉ'),
-      _field('province', 'Tỉnh/thành'),
+      _field('name', l10n.hostStationFormFieldName),
+      _field('address', l10n.hostStationFormFieldAddress),
+      _field('province', l10n.hostStationFormFieldProvince),
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: DropdownButtonFormField<String>(
           initialValue: _vehicleType,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Loại xe phục vụ'),
+          decoration: InputDecoration(
+            labelText: l10n.hostStationFormFieldVehicleType,
+          ),
           items: [
-            for (final entry in _vehicleTypes.entries)
+            for (final entry in _vehicleTypes(l10n).entries)
               DropdownMenuItem(value: entry.key, child: Text(entry.value)),
           ],
           onChanged: (value) => setState(() => _vehicleType = value!),
@@ -564,56 +609,54 @@ class _StationFormDialogState extends State<_StationFormDialog> {
       ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Mở cửa 24 giờ'),
+        title: Text(l10n.hostStationFormOpen24h),
         value: _is24h,
         onChanged: (value) => setState(() => _is24h = value),
       ),
       if (!_is24h) ...[
         _field(
           'open_time',
-          'Giờ mở cửa (HH:MM)',
-          check: (value) => _hhmm.hasMatch(value)
-              ? null
-              : 'Nhập giờ dạng HH:MM, ví dụ 06:00.',
+          l10n.hostStationFormOpenTime,
+          check: (value) =>
+              _hhmm.hasMatch(value) ? null : l10n.hostStationFormOpenTimeErr,
         ),
         _field(
           'close_time',
-          'Giờ đóng cửa (HH:MM)',
+          l10n.hostStationFormCloseTime,
           check: (value) {
             if (!_hhmm.hasMatch(value)) {
-              return 'Nhập giờ dạng HH:MM, ví dụ 22:00.';
+              return l10n.hostStationFormCloseTimeErr;
             }
             return value == _value('open_time')
-                ? 'Giờ đóng phải khác giờ mở (hoặc bật Mở cửa 24 giờ).'
+                ? l10n.hostStationFormCloseSameErr
                 : null;
           },
         ),
       ],
       _field(
         'station_power_kw',
-        'Trần công suất trạm (kW)',
+        l10n.hostStationFormPowerCap,
         number: true,
-        check: (value) => num.parse(value) > 0
-            ? null
-            : 'Trần công suất phải lớn hơn 0 (không phải tổng công suất cổng).',
+        check: (value) =>
+            num.parse(value) > 0 ? null : l10n.hostStationFormPowerCapErr,
       ),
       _field(
         'service_fee_vnd',
-        'Phí dịch vụ (đ/phiên)',
+        l10n.hostStationFormServiceFee,
         number: true,
         check: (value) =>
-            num.parse(value) >= 0 ? null : 'Phí dịch vụ không được âm.',
+            num.parse(value) >= 0 ? null : l10n.hostStationFormServiceFeeErr,
       ),
       if (_editing)
         _field(
           'max_session_minutes',
-          'Thời lượng phiên tối đa (phút)',
+          l10n.hostStationFormMaxSession,
           number: true,
           check: (value) {
             final minutes = int.tryParse(value);
             return minutes != null && minutes >= 15 && minutes <= 1440
                 ? null
-                : 'Nhập số phút nguyên trong khoảng 15–1440.';
+                : l10n.hostStationFormMaxSessionErr;
           },
         ),
       Align(
@@ -622,26 +665,26 @@ class _StationFormDialogState extends State<_StationFormDialog> {
           key: const ValueKey('pick-location-on-map'),
           onPressed: _pickOnMap,
           icon: const Icon(Icons.map_outlined, size: 18),
-          label: const Text('Chọn vị trí trên bản đồ'),
+          label: Text(l10n.hostStationFormPickOnMap),
         ),
       ),
       _field(
         'lat',
-        'Vĩ độ · cần khi duyệt trạm',
+        l10n.hostStationFormLat,
         number: true,
         optional: true,
         check: (value) => num.parse(value).abs() <= 90
-            ? (_value('lng').isEmpty ? 'Nhập cả kinh độ.' : null)
-            : 'Vĩ độ trong khoảng -90…90.',
+            ? (_value('lng').isEmpty ? l10n.hostStationFormLatNeedLng : null)
+            : l10n.hostStationFormLatRange,
       ),
       _field(
         'lng',
-        'Kinh độ · cần khi duyệt trạm',
+        l10n.hostStationFormLng,
         number: true,
         optional: true,
         check: (value) => num.parse(value).abs() <= 180
-            ? (_value('lat').isEmpty ? 'Nhập cả vĩ độ.' : null)
-            : 'Kinh độ trong khoảng -180…180.',
+            ? (_value('lat').isEmpty ? l10n.hostStationFormLngNeedLat : null)
+            : l10n.hostStationFormLngRange,
       ),
     ],
   );

@@ -579,3 +579,264 @@ def test_custom_start_outside_window_is_unavailable() -> None:
     assert by_kind[OptionKind.CUSTOM].available is False
     assert "ngoài khoảng đỗ" in (by_kind[OptionKind.CUSTOM].unavailable_reason or "")
 
+
+def test_options_single_tariff_merges_duplicates_and_explains_same_price() -> None:
+    snap = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=48)
+    body = OptionsRequest.model_validate(
+        {
+            "snapshot": snap,
+            "request": {
+                "station_id": "10",
+                "connector_type": "CCS2",
+                "arrival_time": _at(4),
+                "departure_time": _at(20),
+                "energy_needed_kwh": 31.02,
+                "vehicle_max_kw": 50.0,
+                "battery_capacity_kwh": 60.0,
+                "current_soc_pct": 25.0,
+                "eta": 0.9,
+            },
+        }
+    )
+    resp = compute_options(body)
+    by_kind = {o.option_kind: o for o in resp.options}
+    ai = by_kind[OptionKind.AI_RECOMMENDED]
+    charge_now = by_kind[OptionKind.CHARGE_NOW]
+    earliest = by_kind[OptionKind.EARLIEST_FINISH]
+
+    assert ai.duplicate_of is None
+    assert ai.also_matches == [OptionKind.CHARGE_NOW, OptionKind.EARLIEST_FINISH]
+    assert charge_now.duplicate_of == OptionKind.AI_RECOMMENDED
+    assert charge_now.also_matches == []
+    assert earliest.duplicate_of == OptionKind.AI_RECOMMENDED
+    assert earliest.also_matches == []
+    assert ai.charge_window_start == datetime.fromisoformat("2026-12-16T18:00:00+07:00")
+    assert ai.charge_window_end == datetime.fromisoformat("2026-12-16T18:45:00+07:00")
+    assert resp.same_price_note is not None
+    assert "18:00–22:00" in resp.same_price_note
+    assert "Cao điểm" in resp.same_price_note
+    assert "4.212 đ/kWh" in resp.same_price_note
+    assert "AI chọn vậy" not in resp.same_price_note
+
+
+def test_options_across_multiple_tariffs_do_not_merge_distinct_options() -> None:
+    blocker = _car(
+        "OLD",
+        5.5,
+        2,
+        3,
+        status="CONFIRMED",
+        locked_port_id="102",
+        committed_kwh=5.5,
+        charge_window_start=_at(2),
+        charge_window_end=_at(3),
+        window_locked=True,
+    )
+    snap = _snap(
+        [blocker],
+        ports=[_port("101", "P1", 7.4), _port("102", "P2", 50.0)],
+        station_kw=100.0,
+        grid_kw=500.0,
+        slots=48,
+    )
+    body = OptionsRequest.model_validate(
+        {
+            "snapshot": snap,
+            "request": {
+                "station_id": "10",
+                "connector_type": "CCS2",
+                "arrival_time": _at(2),
+                "departure_time": _at(40),
+                "energy_needed_kwh": 11.1,
+                "vehicle_max_kw": 50.0,
+            },
+        }
+    )
+    resp = compute_options(body)
+    by_kind = {o.option_kind: o for o in resp.options}
+    assert resp.same_price_note is None
+    for kind in (OptionKind.AI_RECOMMENDED, OptionKind.CHARGE_NOW, OptionKind.EARLIEST_FINISH):
+        assert by_kind[kind].available is True
+        assert by_kind[kind].duplicate_of is None
+        assert by_kind[kind].also_matches == []
+
+
+def test_alternatives_suggest_cheaper_non_overlapping_windows_for_peak_parking() -> None:
+    snap = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=96)
+    body = OptionsRequest.model_validate(
+        {
+            "snapshot": snap,
+            "request": {
+                "station_id": "10",
+                "connector_type": "CCS2",
+                "arrival_time": _at(4),
+                "departure_time": _at(20),
+                "energy_needed_kwh": 31.02,
+                "vehicle_max_kw": 50.0,
+                "battery_capacity_kwh": 60.0,
+                "current_soc_pct": 25.0,
+                "eta": 0.9,
+            },
+        }
+    )
+    resp = compute_options(body)
+    ai = next(o for o in resp.options if o.option_kind == OptionKind.AI_RECOMMENDED)
+    alts = resp.alternatives
+    assert 2 <= len(alts) <= 3
+    for alt in alts:
+        assert alt.departure_time - alt.arrival_time == timedelta(hours=4)
+        assert alt.saving_vnd == pytest.approx(ai.energy_cost_vnd - alt.energy_cost_vnd, abs=1.0)
+        assert alt.saving_vnd >= 10000 or alt.saving_ratio >= 0.10
+    ordered = sorted(alts, key=lambda a: a.arrival_time)
+    for left, right in zip(ordered, ordered[1:]):
+        assert left.departure_time <= right.arrival_time
+    best = alts[0]
+    assert best.tariff_tier == "OFF_PEAK"
+    assert best.unit_price_vnd == pytest.approx(1620.0)
+    assert best.saving_vnd == pytest.approx(31.02 * (4212 - 1620), abs=1.0)
+
+
+def test_alternatives_skip_closed_hours_and_full_cluster_cap() -> None:
+    snap_closed = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=96)
+    station_closed = snap_closed["stations"][0]
+    station_closed.pop("open_time")
+    station_closed.pop("close_time")
+    station_closed["open_intervals"] = [
+        {"start_time": _at(0), "end_time": _at(20)},
+        {"start_time": _at(52), "end_time": _at(96)},
+    ]
+    resp_closed = compute_options(
+        OptionsRequest.model_validate(
+            {
+                "snapshot": snap_closed,
+                "request": {
+                    "station_id": "10",
+                    "connector_type": "CCS2",
+                    "arrival_time": _at(4),
+                    "departure_time": _at(20),
+                    "energy_needed_kwh": 31.02,
+                    "vehicle_max_kw": 50.0,
+                },
+            }
+        )
+    )
+    assert resp_closed.alternatives
+    closed_start = datetime.fromisoformat(_at(20))
+    closed_end = datetime.fromisoformat(_at(52))
+    for alt in resp_closed.alternatives:
+        assert alt.departure_time <= closed_start or alt.arrival_time >= closed_end
+        assert alt.tariff_tier != "OFF_PEAK"
+    assert resp_closed.alternatives[0].arrival_time >= closed_end
+    assert resp_closed.alternatives[0].unit_price_vnd == pytest.approx(2700.0)
+
+    offpeak_blocker = _car(
+        "BLK",
+        300.0,
+        28,
+        52,
+        status="CONFIRMED",
+        locked_port_id="102",
+        max_kw=50.0,
+        committed_kwh=300.0,
+        charge_window_start=_at(28),
+        charge_window_end=_at(52),
+        window_locked=True,
+    )
+    prev = [
+        {"request_id": "BLK", "port_id": "102", "slot_start": _at(t), "power_kw": 50.0}
+        for t in range(28, 52)
+    ]
+    snap_full = _snap(
+        [offpeak_blocker],
+        ports=[_port("101", "P1", 50.0), _port("102", "P2", 50.0)],
+        station_kw=100.0,
+        grid_kw=50.0,
+        slots=96,
+        previous_schedule=prev,
+    )
+    resp_full = compute_options(
+        OptionsRequest.model_validate(
+            {
+                "snapshot": snap_full,
+                "request": {
+                    "station_id": "10",
+                    "connector_type": "CCS2",
+                    "arrival_time": _at(4),
+                    "departure_time": _at(20),
+                    "energy_needed_kwh": 31.02,
+                    "vehicle_max_kw": 50.0,
+                },
+            }
+        )
+    )
+    assert resp_full.alternatives
+    for alt in resp_full.alternatives:
+        assert alt.tariff_tier != "OFF_PEAK"
+        assert alt.charge_window_end <= datetime.fromisoformat(_at(28)) or alt.charge_window_start >= datetime.fromisoformat(_at(52))
+
+
+def test_alternatives_empty_when_current_window_already_cheapest() -> None:
+    snap = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=96)
+    resp = compute_options(
+        OptionsRequest.model_validate(
+            {
+                "snapshot": snap,
+                "request": {
+                    "station_id": "10",
+                    "connector_type": "CCS2",
+                    "arrival_time": _at(28),
+                    "departure_time": _at(44),
+                    "energy_needed_kwh": 31.02,
+                    "vehicle_max_kw": 50.0,
+                },
+            }
+        )
+    )
+    assert resp.alternatives == []
+
+
+def test_alternatives_respect_saving_thresholds(monkeypatch: pytest.MonkeyPatch) -> None:
+    mild_tariffs = [
+        {"start_time": "00:00", "end_time": "12:00", "price_vnd_kwh": 2600, "tariff_tier": "NORMAL"},
+        {"start_time": "12:00", "end_time": "24:00", "price_vnd_kwh": 2700, "tariff_tier": "NORMAL"},
+    ]
+    snap = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=96, tariffs=mild_tariffs)
+    resp = compute_options(
+        OptionsRequest.model_validate(
+            {
+                "snapshot": snap,
+                "request": {
+                    "station_id": "10",
+                    "connector_type": "CCS2",
+                    "arrival_time": _at(4),
+                    "departure_time": _at(20),
+                    "energy_needed_kwh": 31.02,
+                    "vehicle_max_kw": 50.0,
+                },
+            }
+        )
+    )
+    assert resp.alternatives == []
+
+    monkeypatch.setattr(settings, "ALT_MIN_SAVING_VND", 200000)
+    monkeypatch.setattr(settings, "ALT_MIN_SAVING_RATIO", 0.90)
+    snap_tou = _snap([], ports=[_port("101", "P1", 50.0)], station_kw=100.0, grid_kw=500.0, slots=96)
+    resp_high_threshold = compute_options(
+        OptionsRequest.model_validate(
+            {
+                "snapshot": snap_tou,
+                "request": {
+                    "station_id": "10",
+                    "connector_type": "CCS2",
+                    "arrival_time": _at(4),
+                    "departure_time": _at(20),
+                    "energy_needed_kwh": 31.02,
+                    "vehicle_max_kw": 50.0,
+                },
+            }
+        )
+    )
+    assert resp_high_threshold.alternatives == []
+
+
+

@@ -455,3 +455,138 @@ def test_quote_end_to_end_with_live_ai_engine(db_conn, monkeypatch):
     assert s["option_kind"] == "AI_RECOMMENDED"
     breakdown_sum = sum(dec(item["cost_vnd"]) for item in s["price_breakdown"])
     assert money(breakdown_sum + dec(s["service_fee_vnd"]) + dec(s["idle_fee_vnd"])) == money(s["total_vnd"])
+
+
+def test_quote_forwards_duplicate_metadata_and_same_price_note_and_books_merged_option(
+    db_conn, quote_world
+):
+    with db_conn.cursor() as cursor:
+        cursor.execute("DELETE FROM tariff_window WHERE cluster_id = %s", (quote_world["cluster_id"],))
+        for day_type in ("MON_SAT", "SUNDAY"):
+            cursor.execute(
+                """
+                INSERT INTO tariff_window (
+                    cluster_id, day_type, band, start_time, end_time, price_vnd_kwh, valid_from, valid_to
+                ) VALUES (%s, %s, 'PEAK', '00:00', '24:00', 4212, '2025-01-01', '2099-12-31')
+                """,
+                (quote_world["cluster_id"], day_type),
+            )
+    db_conn.commit()
+
+    _as_user(quote_world["user_id"])
+    quote_resp = CLIENT.post("/api/v1/requests/quote", json=_quote_body(quote_world))
+    assert quote_resp.status_code == 200, quote_resp.text
+    quote_data = quote_resp.json()
+    assert quote_data["same_price_note"] is not None
+    assert "4.212 đ/kWh" in quote_data["same_price_note"]
+    assert "AI chọn vậy" not in quote_data["same_price_note"]
+
+    by_kind = {opt["option_kind"]: opt for opt in quote_data["options"]}
+    ai_opt = by_kind["AI_RECOMMENDED"]
+    assert ai_opt["duplicate_of"] is None
+    assert set(ai_opt["also_matches"]) == {"CHARGE_NOW", "EARLIEST_FINISH"}
+    assert by_kind["CHARGE_NOW"]["duplicate_of"] == "AI_RECOMMENDED"
+    assert by_kind["EARLIEST_FINISH"]["duplicate_of"] == "AI_RECOMMENDED"
+
+    book_resp = CLIENT.post(
+        "/api/v1/requests",
+        json={
+            **_quote_body(quote_world),
+            "idempotency_key": "merged-option-booking-1",
+            "quote_id": quote_data["quote_id"],
+            "option_kind": ai_opt["option_kind"],
+        },
+    )
+    assert book_resp.status_code == 202, book_resp.text
+
+
+def test_quote_returns_cheaper_alternatives_and_requote_can_book(db_conn, quote_world):
+    slot0, _ = optimization_horizon()
+    with db_conn.cursor() as cursor:
+        cursor.execute("DELETE FROM tariff_window WHERE cluster_id = %s", (quote_world["cluster_id"],))
+        peak_start = slot0.strftime("%H:%M")
+        peak_end_dt = slot0 + timedelta(hours=4)
+        peak_end = peak_end_dt.strftime("%H:%M")
+        for day_type in ("MON_SAT", "SUNDAY"):
+            if peak_start < peak_end:
+                windows = [
+                    ("OFF_PEAK", "00:00", peak_start, 1620),
+                    ("PEAK", peak_start, peak_end, 4212),
+                    ("OFF_PEAK", peak_end, "24:00", 1620),
+                ]
+            else:
+                windows = [
+                    ("PEAK", "00:00", peak_end, 4212),
+                    ("OFF_PEAK", peak_end, peak_start, 1620),
+                    ("PEAK", peak_start, "24:00", 4212),
+                ]
+            for band, s_t, e_t, price in windows:
+                if s_t == e_t:
+                    continue
+                cursor.execute(
+                    """
+                    INSERT INTO tariff_window (
+                        cluster_id, day_type, band, start_time, end_time, price_vnd_kwh, valid_from, valid_to
+                    ) VALUES (%s, %s, %s, %s, %s, %s, '2025-01-01', '2099-12-31')
+                    """,
+                    (quote_world["cluster_id"], day_type, band, s_t, e_t, price),
+                )
+    db_conn.commit()
+
+    peak_arrival = slot0 + timedelta(minutes=15)
+    peak_departure = peak_arrival + timedelta(hours=3)
+    _as_user(quote_world["user_id"])
+    first_quote = CLIENT.post(
+        "/api/v1/requests/quote",
+        json=_quote_body(
+            quote_world,
+            arrival_time=peak_arrival.isoformat(),
+            departure_time=peak_departure.isoformat(),
+            soc_now=20,
+            soc_target=80,
+        ),
+    )
+    assert first_quote.status_code == 200, first_quote.text
+    first_data = first_quote.json()
+    alts = first_data["alternatives"]
+    assert len(alts) >= 1
+    alt = alts[0]
+    assert alt["saving_vnd"] >= 10000 or alt["saving_ratio"] >= 0.10
+    assert alt["total_vnd"] == pytest.approx(alt["energy_cost_vnd"] + first_data["service_fee_vnd"], abs=1.0)
+    assert datetime.fromisoformat(alt["departure_time"]) - datetime.fromisoformat(alt["arrival_time"]) == timedelta(hours=3)
+
+    with db_conn.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM charging_request")
+        assert cursor.fetchone()[0] == 0
+    db_conn.commit()
+
+    requote = CLIENT.post(
+        "/api/v1/requests/quote",
+        json=_quote_body(
+            quote_world,
+            arrival_time=alt["arrival_time"],
+            departure_time=alt["departure_time"],
+            soc_now=20,
+            soc_target=80,
+        ),
+    )
+    assert requote.status_code == 200, requote.text
+    requote_data = requote.json()
+    assert requote_data["ai_recommended_cost_vnd"] < first_data["ai_recommended_cost_vnd"]
+
+    booked = CLIENT.post(
+        "/api/v1/requests",
+        json=_quote_body(
+            quote_world,
+            arrival_time=alt["arrival_time"],
+            departure_time=alt["departure_time"],
+            soc_now=20,
+            soc_target=80,
+            idempotency_key="alt-window-booking-1",
+            quote_id=requote_data["quote_id"],
+            option_kind="AI_RECOMMENDED",
+        ),
+    )
+    assert booked.status_code == 202, booked.text
+
+

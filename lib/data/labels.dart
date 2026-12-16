@@ -1,152 +1,227 @@
+import '../l10n/l10n.dart';
+
 String _code(Object? value) => (value ?? '').toString().trim().toUpperCase();
 
-String requestStatusLabel(Object? status) => switch (_code(status)) {
-  'PENDING' => 'Chờ xếp lịch',
-  'SCHEDULED' => 'Đã xếp lịch',
-  'CONFIRMED' => 'Đã xác nhận',
-  'CHARGING' => 'Đang sạc',
-  'DONE' || 'COMPLETED' => 'Hoàn tất',
-  'CANCELLED' => 'Đã hủy',
-  'FAILED' => 'Thất bại',
-  'NO_SHOW' => 'Không đến',
-  '' => '—',
-  final other => other,
-};
+String requestStatusLabel(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'PENDING' => t.statusRequestPending,
+    'SCHEDULED' => t.statusRequestScheduled,
+    'CONFIRMED' => t.statusRequestConfirmed,
+    'CHARGING' => t.statusRequestCharging,
+    'DONE' || 'COMPLETED' => t.statusRequestDone,
+    'CANCELLED' => t.statusRequestCancelled,
+    'FAILED' => t.statusRequestFailed,
+    'NO_SHOW' => t.statusRequestNoShow,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String stationStatusLabel(Object? status) => switch (_code(status)) {
-  'PENDING' => 'Chờ duyệt',
-  'ACTIVE' => 'Đang hoạt động',
-  'MAINTENANCE' => 'Bảo trì',
-  'OFFLINE' => 'Ngừng hoạt động',
-  'REJECTED' => 'Bị từ chối',
-  'LOCKED' => 'Bị khóa',
-  '' => '—',
-  final other => other,
-};
+String stationStatusLabel(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'PENDING' => t.statusStationPending,
+    'ACTIVE' => t.statusStationActive,
+    'MAINTENANCE' => t.statusStationMaintenance,
+    'OFFLINE' => t.statusStationOffline,
+    'REJECTED' => t.statusStationRejected,
+    'LOCKED' => t.statusStationLocked,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String portStatusLabel(Object? status) => switch (_code(status)) {
-  'ACTIVE' => 'Hoạt động',
-  'MAINTENANCE' => 'Bảo trì',
-  'OFFLINE' => 'Ngừng hoạt động',
-  '' => '—',
-  final other => other,
-};
+String portStatusLabel(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'ACTIVE' => t.statusPortActive,
+    'MAINTENANCE' => t.statusPortMaintenance,
+    'OFFLINE' => t.statusPortOffline,
+    'OCCUPIED' => t.statusPortOccupied,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String clusterStatusLabel(Object? status) => switch (_code(status)) {
-  'ACTIVE' => 'Đang hoạt động',
-  'INACTIVE' => 'Ngừng hoạt động',
-  'PLANNED' => 'Đang lên kế hoạch',
-  '' => '—',
-  final other => other,
-};
+String clusterStatusLabel(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'ACTIVE' => t.statusClusterActive,
+    'INACTIVE' => t.statusClusterInactive,
+    'PLANNED' => t.statusClusterPlanned,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String sessionStatusLabel(Object? status) => switch (_code(status)) {
-  'IN_PROGRESS' || 'CHARGING' => 'Đang sạc',
-  'COMPLETED' || 'DONE' => 'Hoàn tất',
-  'STOPPED' => 'Đã dừng',
-  'FAILED' => 'Thất bại',
-  '' => '—',
-  final other => other,
-};
+String sessionStatusLabel(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'IN_PROGRESS' || 'CHARGING' => t.statusSessionCharging,
+    'COMPLETED' || 'DONE' => t.statusSessionDone,
+    'STOPPED' => t.statusSessionStopped,
+    'FAILED' => t.statusSessionFailed,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String jobStatusLabel(Object? status) => switch (_code(status)) {
-  'QUEUED' => 'Đang chờ',
-  'RUNNING' => 'Đang giải',
-  'COMPLETED' => 'Hoàn tất',
-  'FAILED' => 'Lỗi',
-  'SUPERSEDED' => 'Bị lượt mới thay',
-  'DEAD' => 'Bỏ qua sau nhiều lần lỗi',
-  'PENDING' => 'Chờ xử lý',
-  'PROCESSED' => 'Đã xử lý',
-  '' => '—',
-  final other => other,
-};
+String jobStatusLabel(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'QUEUED' => t.statusJobQueued,
+    'RUNNING' => t.statusJobRunning,
+    'COMPLETED' => t.statusJobCompleted,
+    'FAILED' => t.statusJobFailed,
+    'SUPERSEDED' => t.statusJobSuperseded,
+    'DEAD' => t.statusJobDead,
+    'PENDING' => t.statusJobPending,
+    'PROCESSED' => t.statusJobProcessed,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String solverStatusHint(Object? status) => switch (_code(status)) {
-  'OPTIMAL' => 'Tối ưu trong mô hình',
-  'FEASIBLE' => 'Hợp lệ, chưa chứng minh tối ưu',
-  'FALLBACK' => 'Dùng lịch dự phòng LLF',
-  'INFEASIBLE' => 'Không xếp đủ theo ràng buộc',
-  'ERROR' => 'Lỗi, không phát lệnh',
-  _ => '',
-};
+String solverStatusHint(Object? status, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(status)) {
+    'OPTIMAL' => t.solverHintOptimal,
+    'FEASIBLE' => t.solverHintFeasible,
+    'FALLBACK' => t.solverHintFallback,
+    'INFEASIBLE' => t.solverHintInfeasible,
+    'ERROR' => t.solverHintError,
+    _ => '',
+  };
+}
 
-String controlTypeLabel(Object? value) => switch (_code(value)) {
-  'CONTINUOUS' => 'Điều chỉnh liên tục',
-  'ON_OFF_SWITCH' => 'Bật/tắt',
-  '' => '—',
-  final other => other,
-};
+String controlTypeLabel(Object? value, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(value)) {
+    'CONTINUOUS' => t.controlContinuous,
+    'ON_OFF_SWITCH' => t.controlOnOff,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String dayTypeLabel(Object? value) => switch (_code(value)) {
-  'MON_SAT' => 'Thứ 2 – Thứ 7',
-  'SUNDAY' => 'Chủ nhật',
-  'HOLIDAY' => 'Ngày lễ',
-  'WEEKDAY' => 'Ngày thường',
-  'WEEKEND' => 'Cuối tuần',
-  '' => '—',
-  final other => other,
-};
+String dayTypeLabel(Object? value, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(value)) {
+    'MON_SAT' => t.dayTypeMonSat,
+    'SUNDAY' => t.dayTypeSunday,
+    'HOLIDAY' => t.dayTypeHoliday,
+    'WEEKDAY' => t.dayTypeWeekday,
+    'WEEKEND' => t.dayTypeWeekend,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String tariffBandLabel(Object? value) => switch (_code(value)) {
-  'OFF_PEAK' => 'Thấp điểm',
-  'NORMAL' => 'Bình thường',
-  'PEAK' => 'Cao điểm',
-  '' => '—',
-  final other => other,
-};
+String tariffBandLabel(Object? value, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(value)) {
+    'OFF_PEAK' => t.tariffOffPeak,
+    'NORMAL' => t.tariffNormal,
+    'PEAK' => t.tariffPeak,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String forecastModelLabel(Object? value) => switch (_code(value)) {
-  'BEST' => 'Tốt nhất đã huấn luyện',
-  'HOURLY_MEAN' => 'Trung bình theo giờ',
-  'RANDOM_FOREST' => 'Random Forest',
-  'XGBOOST' => 'XGBoost',
-  '' => '—',
-  final other => other,
-};
+String forecastModelLabel(Object? value, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(value)) {
+    'BEST' => t.forecastBest,
+    'HOURLY_MEAN' => t.forecastHourlyMean,
+    'RANDOM_FOREST' => 'Random Forest',
+    'XGBOOST' => 'XGBoost',
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String vehicleTypeLabel(Object? value) => switch (_code(value)) {
-  'CAR' => 'Ô tô',
-  'MOTORBIKE' => 'Xe máy',
-  'BOTH' => 'Ô tô và xe máy',
-  '' => '—',
-  final other => other,
-};
+String vehicleTypeLabel(Object? value, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(value)) {
+    'CAR' => t.vehicleTypeCar,
+    'MOTORBIKE' => t.vehicleTypeMotorbike,
+    'BOTH' => t.vehicleTypeBoth,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String sourceTypeLabel(Object? value) => switch (_code(value)) {
-  'REAL' => 'Thực tế',
-  'SURVEY' => 'Khảo sát',
-  'SIMULATED' => 'Mô phỏng',
-  '' => '—',
-  final other => other,
-};
+String sourceTypeLabel(Object? value, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(value)) {
+    'REAL' => t.sourceReal,
+    'SURVEY' => t.sourceSurvey,
+    'SIMULATED' => t.sourceSimulated,
+    '' => t.commonNone,
+    final other => other,
+  };
+}
 
-String requestRef(Object? id) => 'Yêu cầu #${id ?? '—'}';
+String requestRef(Object? id, [AppLocalizations? l10n]) =>
+    (l10n ?? currentL10n).refRequest(id ?? '—');
 
-String sessionRef(Object? id) => 'Phiên sạc #${id ?? '—'}';
+String sessionRef(Object? id, [AppLocalizations? l10n]) =>
+    (l10n ?? currentL10n).refSession(id ?? '—');
 
-String optionKindLabel(Object? kind) => switch (_code(kind)) {
-  'AI_RECOMMENDED' => 'AI đề xuất',
-  'CHARGE_NOW' => 'Sạc ngay',
-  'EARLIEST_FINISH' => 'Xong sớm nhất',
-  'CUSTOM' => 'Tự chọn giờ',
-  '' => 'AI đề xuất',
-  final other => other,
-};
+String optionKindLabel(Object? kind, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(kind)) {
+    'AI_RECOMMENDED' => t.optionKindAi,
+    'CHARGE_NOW' => t.optionKindChargeNow,
+    'EARLIEST_FINISH' => t.optionKindEarliest,
+    'CUSTOM' => t.optionKindCustom,
+    '' => t.optionKindAi,
+    final other => other,
+  };
+}
 
-String optionCardBadge(Object? kind) => switch (_code(kind)) {
-  'AI_RECOMMENDED' => 'AI đề xuất · Rẻ nhất',
-  'CHARGE_NOW' => 'Sạc ngay khi cắm',
-  'EARLIEST_FINISH' => 'Xong sớm nhất',
-  'CUSTOM' => 'Tự chọn giờ',
-  '' => 'AI đề xuất',
-  final other => other,
-};
+String optionCardBadge(Object? kind, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(kind)) {
+    'AI_RECOMMENDED' => t.optionBadgeAi,
+    'CHARGE_NOW' => t.optionBadgeChargeNow,
+    'EARLIEST_FINISH' => t.optionBadgeEarliest,
+    'CUSTOM' => t.optionBadgeCustom,
+    '' => t.optionKindAi,
+    final other => other,
+  };
+}
 
-String optionSourceBadge(Object? kind) => switch (_code(kind)) {
-  'AI_RECOMMENDED' || '' => 'AI đề xuất',
-  'CHARGE_NOW' => 'Bạn chọn: Sạc ngay',
-  'EARLIEST_FINISH' => 'Bạn chọn: Xong sớm nhất',
-  'CUSTOM' => 'Bạn chọn: Tự chọn giờ',
-  final other => 'Bạn chọn: $other',
-};
+String optionCardBadgeWithMatches(
+  Object? kind,
+  Iterable<Object?> alsoMatches, [
+  AppLocalizations? l10n,
+]) {
+  final t = l10n ?? currentL10n;
+  final primary = _code(kind);
+  final seen = <String>{if (primary.isNotEmpty) primary};
+  final extras = <String>[];
+  for (final item in alsoMatches) {
+    final code = _code(item);
+    if (code.isNotEmpty && seen.add(code)) {
+      extras.add(code);
+    }
+  }
+  if (extras.isEmpty) return optionCardBadge(kind, t);
+  return [
+    optionKindLabel(kind, t),
+    for (final code in extras) optionKindLabel(code, t),
+  ].join(' · ');
+}
+
+String optionSourceBadge(Object? kind, [AppLocalizations? l10n]) {
+  final t = l10n ?? currentL10n;
+  return switch (_code(kind)) {
+    'AI_RECOMMENDED' || '' => t.optionKindAi,
+    'CHARGE_NOW' => t.optionSourceUser(t.optionKindChargeNow),
+    'EARLIEST_FINISH' => t.optionSourceUser(t.optionKindEarliest),
+    'CUSTOM' => t.optionSourceUser(t.optionKindCustom),
+    final other => t.optionSourceUser(other),
+  };
+}

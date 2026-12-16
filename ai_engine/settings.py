@@ -71,6 +71,11 @@ if MILP_STAGE_NODE_LIMIT < 0:
     raise ValueError("MILP_STAGE_NODE_LIMIT phải không âm (0 = chỉ dừng theo thời gian)")
 # Ngân sách LLF của POST /ai/feasibility (Backend gọi đồng bộ khi đặt lịch, timeout ngắn).
 FEASIBILITY_TIME_BUDGET_MS = positive("FEASIBILITY_TIME_BUDGET_MS", 1500)
+ALT_MIN_SAVING_VND = non_negative("ALT_MIN_SAVING_VND", 10000)
+ALT_MIN_SAVING_RATIO = float(os.getenv("ALT_MIN_SAVING_RATIO", "0.10"))
+if not 0.0 <= ALT_MIN_SAVING_RATIO <= 1.0:
+    raise ValueError("ALT_MIN_SAVING_RATIO phải nằm trong đoạn [0, 1]")
+ALT_MAX_SUGGESTIONS = positive("ALT_MAX_SUGGESTIONS", 3)
 # Gộp thời gian theo MPC trong MILP: giữ slot 15 phút trong MPC_FINE_HOURS giờ đầu,
 # phần sau gộp thành khối MPC_BLOCK_MINUTES phút (15 = không gộp). Lịch trả về vẫn theo slot 15 phút.
 # Mặc định 30 phút / 2 giờ chốt theo quét EV-N07 (11/12/2026, TOU, R = 1,0 seed 42, 3 hồ sơ + 2 bãi):

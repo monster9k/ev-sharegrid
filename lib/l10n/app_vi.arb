@@ -1,0 +1,2921 @@
+{
+  "@@locale": "vi",
+  "appTitle": "EV ShareGrid",
+  "languageSectionTitle": "Ngôn ngữ / Language",
+  "languageVietnamese": "Tiếng Việt",
+  "languageEnglish": "English",
+  "commonCancel": "Hủy",
+  "commonSave": "Lưu",
+  "commonSaveChanges": "Lưu thay đổi",
+  "commonSaving": "Đang lưu…",
+  "commonSubmit": "Gửi",
+  "commonConfirm": "Xác nhận",
+  "commonClose": "Đóng",
+  "commonRetry": "Thử lại",
+  "commonRefresh": "Làm mới",
+  "commonSignIn": "Đăng nhập",
+  "commonSignOut": "Đăng xuất",
+  "commonBack": "Quay lại",
+  "commonDelete": "Xóa",
+  "commonEdit": "Chỉnh sửa",
+  "commonAdd": "Thêm",
+  "commonAll": "Tất cả",
+  "commonSimTag": "Mô phỏng",
+  "commonSimulatedData": "Dữ liệu mô phỏng",
+  "commonIllustration": "Minh hoạ",
+  "commonScrollHorizontalHint": "Kéo ngang để xem đủ các cột →",
+  "commonNone": "—",
+  "apiErrUnauthorized": "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+  "apiErrForbidden": "Tài khoản không có quyền thực hiện thao tác này.",
+  "apiErrNotFound": "Không tìm thấy dữ liệu cần mở.",
+  "apiErrTimeout": "Máy chủ phản hồi quá lâu. Vui lòng thử lại.",
+  "apiErrConflict": "Dữ liệu vừa thay đổi. Vui lòng tải lại rồi thử lại.",
+  "apiErrTooLarge": "Dữ liệu gửi lên quá lớn.",
+  "apiErrInvalid": "Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại.",
+  "apiErrRateLimit": "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.",
+  "apiErrServer": "Máy chủ đang gặp sự cố. Vui lòng thử lại sau.",
+  "apiErrGeneric": "Yêu cầu chưa thực hiện được. Vui lòng thử lại.",
+  "apiErrConnectFallback": "Không thể kết nối máy chủ. Vui lòng thử lại.",
+  "apiErrLoadFallback": "Không thể tải dữ liệu từ máy chủ.",
+  "apiErrSessionChanged": "Phiên đã thay đổi.",
+  "apiErrInvalidAccessToken": "API không trả access_token hợp lệ.",
+  "apiErrSaveSessionFailed": "Không thể lưu phiên đăng nhập.",
+  "apiErrInvalidList": "Máy chủ không trả danh sách {key} hợp lệ.",
+  "@apiErrInvalidList": {
+    "placeholders": {
+      "key": {
+        "type": "Object"
+      }
+    }
+  },
+  "apiErrInvalidStationData": "API chi tiết trạm không trả object data hợp lệ.",
+  "apiErrRequestFailed": "Yêu cầu API thất bại.",
+  "apiErrInvalidJsonObject": "API trả dữ liệu không đúng định dạng JSON object.",
+  "benchmarkErrRequestCount": "request_count phải là số nguyên dương.",
+  "benchmarkRepeatLabel": "Lượt {repeat}",
+  "@benchmarkRepeatLabel": {
+    "placeholders": {
+      "repeat": {
+        "type": "Object"
+      }
+    }
+  },
+  "benchmarkErrJsonObject": "{field} phải là một đối tượng JSON.",
+  "@benchmarkErrJsonObject": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      }
+    }
+  },
+  "benchmarkErrJsonList": "{field} phải là một danh sách JSON.",
+  "@benchmarkErrJsonList": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      }
+    }
+  },
+  "benchmarkErrAlgorithmList": "actual_algorithms phải là một danh sách.",
+  "benchmarkErrMissingField": "Thiếu hoặc sai định dạng {field}.",
+  "@benchmarkErrMissingField": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      }
+    }
+  },
+  "jobPollerTempError": "Bộ lập lịch tạm lỗi.",
+  "jobPollerRetryAt": "{message} Máy chủ sẽ thử lại lúc {time}.",
+  "@jobPollerRetryAt": {
+    "placeholders": {
+      "message": {
+        "type": "Object"
+      },
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "jobPollerStatusRetry": "Chưa đọc được trạng thái, đang thử lại… ({message})",
+  "@jobPollerStatusRetry": {
+    "placeholders": {
+      "message": {
+        "type": "Object"
+      }
+    }
+  },
+  "jobPollerConnectionLost": "Mất kết nối tới máy chủ, đang thử lại…",
+  "locationServiceDisabled": "Định vị trên máy đang tắt. Hãy bật định vị rồi thử lại.",
+  "locationPermissionDenied": "Bạn chưa cấp quyền vị trí cho app.",
+  "locationPermissionForever": "Quyền vị trí đang bị chặn. Hãy mở lại trong Cài đặt của máy.",
+  "locationUnavailable": "Không lấy được vị trí hiện tại. Hãy thử lại.",
+  "plateCarExamples": "Ô tô: 43A-123.45 hoặc 43A-1234",
+  "plateMotorbikeExamples": "Xe máy: 43-B1 123.45 hoặc 43-B1 1234",
+  "plateErrRequired": "Vui lòng nhập biển số xe.",
+  "plateVehicleCar": "ô tô",
+  "plateVehicleMotorbike": "xe máy",
+  "plateVehicleGeneric": "xe",
+  "plateErrInvalid": "Biển số {vehicleLabel} không hợp lệ. Ví dụ đúng: {examples}.",
+  "@plateErrInvalid": {
+    "placeholders": {
+      "vehicleLabel": {
+        "type": "Object"
+      },
+      "examples": {
+        "type": "Object"
+      }
+    }
+  },
+  "statusRequestPending": "Chờ xếp lịch",
+  "statusRequestScheduled": "Đã xếp lịch",
+  "statusRequestConfirmed": "Đã xác nhận",
+  "statusRequestCharging": "Đang sạc",
+  "statusRequestDone": "Hoàn tất",
+  "statusRequestCancelled": "Đã hủy",
+  "statusRequestFailed": "Thất bại",
+  "statusRequestNoShow": "Không đến",
+  "statusStationPending": "Chờ duyệt",
+  "statusStationActive": "Đang hoạt động",
+  "statusStationMaintenance": "Bảo trì",
+  "statusStationOffline": "Ngừng hoạt động",
+  "statusStationRejected": "Bị từ chối",
+  "statusStationLocked": "Bị khóa",
+  "statusPortActive": "Hoạt động",
+  "statusPortMaintenance": "Bảo trì",
+  "statusPortOffline": "Ngừng hoạt động",
+  "statusPortOccupied": "Đang bị chiếm",
+  "statusClusterActive": "Đang hoạt động",
+  "statusClusterInactive": "Ngừng hoạt động",
+  "statusClusterPlanned": "Đang lên kế hoạch",
+  "statusSessionCharging": "Đang sạc",
+  "statusSessionDone": "Hoàn tất",
+  "statusSessionStopped": "Đã dừng",
+  "statusSessionFailed": "Thất bại",
+  "statusJobQueued": "Đang chờ",
+  "statusJobRunning": "Đang giải",
+  "statusJobCompleted": "Hoàn tất",
+  "statusJobFailed": "Lỗi",
+  "statusJobSuperseded": "Bị lượt mới thay",
+  "statusJobDead": "Bỏ qua sau nhiều lần lỗi",
+  "statusJobPending": "Chờ xử lý",
+  "statusJobProcessed": "Đã xử lý",
+  "solverHintOptimal": "Tối ưu trong mô hình",
+  "solverHintFeasible": "Hợp lệ, chưa chứng minh tối ưu",
+  "solverHintFallback": "Dùng lịch dự phòng LLF",
+  "solverHintInfeasible": "Không xếp đủ theo ràng buộc",
+  "solverHintError": "Lỗi, không phát lệnh",
+  "controlContinuous": "Điều chỉnh liên tục",
+  "controlOnOff": "Bật/tắt",
+  "dayTypeMonSat": "Thứ 2 – Thứ 7",
+  "dayTypeSunday": "Chủ nhật",
+  "dayTypeHoliday": "Ngày lễ",
+  "dayTypeWeekday": "Ngày thường",
+  "dayTypeWeekend": "Cuối tuần",
+  "tariffOffPeak": "Thấp điểm",
+  "tariffNormal": "Bình thường",
+  "tariffPeak": "Cao điểm",
+  "forecastBest": "Tốt nhất đã huấn luyện",
+  "forecastHourlyMean": "Trung bình theo giờ",
+  "vehicleTypeCar": "Ô tô",
+  "vehicleTypeMotorbike": "Xe máy",
+  "vehicleTypeBoth": "Ô tô và xe máy",
+  "sourceReal": "Thực tế",
+  "sourceSurvey": "Khảo sát",
+  "sourceSimulated": "Mô phỏng",
+  "refRequest": "Yêu cầu #{id}",
+  "@refRequest": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "refSession": "Phiên sạc #{id}",
+  "@refSession": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "optionKindAi": "AI đề xuất",
+  "optionKindChargeNow": "Sạc ngay",
+  "optionKindEarliest": "Xong sớm nhất",
+  "optionKindCustom": "Tự chọn giờ",
+  "optionBadgeAi": "AI đề xuất · Rẻ nhất",
+  "optionBadgeChargeNow": "Sạc ngay khi cắm",
+  "optionBadgeEarliest": "Xong sớm nhất",
+  "optionBadgeCustom": "Tự chọn giờ",
+  "optionSourceUser": "Bạn chọn: {label}",
+  "@optionSourceUser": {
+    "placeholders": {
+      "label": {
+        "type": "Object"
+      }
+    }
+  },
+  "navHome": "Trang chủ",
+  "navMap": "Bản đồ",
+  "navSmart": "Thông minh",
+  "navBookings": "Lịch đặt",
+  "navProfile": "Cá nhân",
+  "hostNavStations": "Trạm của tôi",
+  "hostNavPorts": "Cổng sạc & bảo trì",
+  "hostNavSchedule": "Lịch sạc tại trạm",
+  "hostNavReport": "Báo cáo tháng",
+  "adminNavClusters": "Cụm điều phối",
+  "adminNavReview": "Duyệt trạm",
+  "adminNavTariff": "Biểu giá điện",
+  "adminNavSolver": "Giám sát solver",
+  "adminNavBenchmark": "Mô phỏng & Benchmark",
+  "adminNavForecast": "Dự báo nhu cầu (thử nghiệm)",
+  "adminNavAudit": "Audit log",
+  "portalHostTitle": "Cổng chủ trạm",
+  "portalAdminTitle": "Quản trị",
+  "portalHostSubtitle": "Cổng chủ trạm (HOST)",
+  "portalAdminSubtitle": "Bảng quản trị (ADMIN)",
+  "portalHostAvatar": "CT",
+  "portalAdminAvatar": "QT",
+  "portalHostFallbackName": "Chủ trạm",
+  "portalAdminFallbackName": "Quản trị viên",
+  "portalOpenUserApp": "Mở app người dùng",
+  "chartNoTariffSemantics": "Chưa có biểu giá theo giờ",
+  "chartTariffSemantics": "Biểu giá theo giờ từ máy chủ",
+  "chartSlotScheduleSemantics": "Biểu đồ lịch sạc theo slot 15 phút, trục giờ {ticks}",
+  "@chartSlotScheduleSemantics": {
+    "placeholders": {
+      "ticks": {
+        "type": "Object"
+      }
+    }
+  },
+  "chartFreeGraceLegend": "Thời gian rời cổng miễn phí",
+  "chartLineDefaultSemantics": "Biểu đồ đường",
+  "locationPickerTitle": "Chọn vị trí trạm",
+  "locationPickerHint": "Chạm vào bản đồ để đặt vị trí trạm.",
+  "locationPickerEmpty": "Chưa chọn vị trí.",
+  "locationPickerCoords": "Vĩ độ {lat} · Kinh độ {lng}",
+  "@locationPickerCoords": {
+    "placeholders": {
+      "lat": {
+        "type": "Object"
+      },
+      "lng": {
+        "type": "Object"
+      }
+    }
+  },
+  "locationPickerUseButton": "Dùng vị trí này",
+  "portalOptDone": "Đã tối ưu lại lịch cụm ({detail})",
+  "@portalOptDone": {
+    "placeholders": {
+      "detail": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalOptQueued": "Đã gửi tối ưu lại lịch cụm",
+  "portalOptNotNeeded": "Không cần tối ưu lại lịch",
+  "portalOptWaiting": "Đang chờ máy chủ tối ưu lại lịch",
+  "portalFieldRequired": "Vui lòng nhập {field}.",
+  "@portalFieldRequired": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalFieldMinLength": "{field} cần ít nhất {min} ký tự.",
+  "@portalFieldMinLength": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      },
+      "min": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalFieldMustBeNumber": "{field} phải là số.",
+  "@portalFieldMustBeNumber": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalFieldMustBeInteger": "{field} phải là số nguyên.",
+  "@portalFieldMustBeInteger": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalFieldMinInclusive": "{field} phải từ {min} trở lên.",
+  "@portalFieldMinInclusive": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      },
+      "min": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalFieldMinExclusive": "{field} phải lớn hơn {min}.",
+  "@portalFieldMinExclusive": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      },
+      "min": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalFieldMax": "{field} không được lớn hơn {max}.",
+  "@portalFieldMax": {
+    "placeholders": {
+      "field": {
+        "type": "Object"
+      },
+      "max": {
+        "type": "Object"
+      }
+    }
+  },
+  "portalStationPickerLabel": "Trạm (gõ tên để tìm)",
+  "sourceBadgeVerified": "Xác nhận",
+  "sourceBadgeListed": "Niêm yết",
+  "sourceBadgeAssumed": "Giả định",
+  "sourceBadgeSimulated": "Mô phỏng",
+  "sourceBadgeConfig": "Cấu hình",
+  "sourceBadgeUnknown": "Chưa rõ",
+  "sourceBadgeHostDeclared": "Chủ trạm khai",
+  "stationSourcePowerCap": "Trần trạm {kw} kW",
+  "@stationSourcePowerCap": {
+    "placeholders": {
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationSourceOpen24h": "Mở 24h",
+  "stationSourceOpenRange": "Mở {open}–{close}",
+  "@stationSourceOpenRange": {
+    "placeholders": {
+      "open": {
+        "type": "Object"
+      },
+      "close": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationSourcePorts": "Cổng: {count}",
+  "@stationSourcePorts": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationSourcePortsWithActive": "Cổng: {count} ({active} hoạt động)",
+  "@stationSourcePortsWithActive": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "active": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationSourceCoordinates": "Tọa độ",
+  "stationSourceCoordinatesMissing": "Tọa độ: chưa có",
+  "stationSourceApproved": "Đã duyệt",
+  "slotGridEmpty": "Trạm chưa có lịch được phân bổ.",
+  "slotGridTooltip": "Cổng {port} · yêu cầu #{requestId} · {kw} kW",
+  "@slotGridTooltip": {
+    "placeholders": {
+      "port": {
+        "type": "Object"
+      },
+      "requestId": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "slotGridHint": "Mỗi ô là một slot 15 phút; màu đậm hơn là công suất cao hơn. Chạm hoặc rê chuột vào ô để xem yêu cầu.",
+  "notFoundTitle": "Không tìm thấy trang",
+  "notFoundBody": "Địa chỉ \"{path}\" không có trong ứng dụng. Có thể liên kết đã cũ hoặc gõ sai.",
+  "@notFoundBody": {
+    "placeholders": {
+      "path": {
+        "type": "Object"
+      }
+    }
+  },
+  "notFoundGoHome": "Về trang chính",
+  "onboardingTitle1": "Tìm trạm sạc khắp Đà Nẵng",
+  "onboardingTitle2": "Sạc đúng giờ, trả ít tiền hơn",
+  "onboardingTitle3": "Chia sẻ trụ sạc, cùng giảm tải lưới điện",
+  "onboardingBody1": "Trạm công cộng và điểm sạc chia sẻ của người dân trên cùng một bản đồ, xem cổng trống, công suất và giá trước khi đi.",
+  "onboardingBody2": "Cho biết pin hiện tại và giờ cần xe. Hệ thống xếp lịch vào khung giờ giá thấp, không vượt trần công suất trạm, và xe vẫn đủ pin trước giờ lấy.",
+  "onboardingBody3": "Có trụ sạc ở nhà hoặc cửa hàng? Mở cho cộng đồng vào giờ rảnh, tự đặt giá và nhận thêm thu nhập.",
+  "onboardingSkip": "Bỏ qua",
+  "onboardingStart": "Bắt đầu",
+  "onboardingContinue": "Tiếp tục",
+  "onboardingAlreadyHaveAccount": "Tôi đã có tài khoản",
+  "onboardingTagAvailable": "60 kW · 2 trống",
+  "onboardingTagFull": "Hết cổng",
+  "onboardingMapSea": "BIỂN MỸ KHÊ",
+  "onboardingMapRiver": "SÔNG HÀN",
+  "onboardingGoodHoursTitle": "Giờ sạc tốt hôm nay",
+  "onboardingAvoidPeakTitle": "Tránh khung giờ cao điểm",
+  "onboardingClusterTariffNote": "Giá theo biểu giá của cụm",
+  "onboardingNodeHome": "Nhà riêng",
+  "onboardingNodeShop": "Cửa hàng",
+  "onboardingNodeApartment": "Chung cư",
+  "onboardingNodeParking": "Bãi đỗ",
+  "loginDemoDriver": "Tài xế",
+  "loginDemoHost": "Chủ trạm",
+  "loginDemoAdmin": "Quản trị",
+  "loginErrNameLength": "Họ tên cần từ 1 đến 100 ký tự.",
+  "loginErrEmailInvalid": "Địa chỉ email không hợp lệ.",
+  "loginErrPasswordLength": "Mật khẩu cần từ 8 đến 128 ký tự.",
+  "loginErrPasswordMismatch": "Hai mật khẩu chưa khớp.",
+  "loginErrPasswordRequired": "Vui lòng nhập mật khẩu.",
+  "loginErrWrongCredentials": "Email hoặc mật khẩu không đúng.",
+  "loginErrNetwork": "Không thể kết nối máy chủ. Hãy kiểm tra kết nối và thử lại.",
+  "loginErrInvalidData": "Máy chủ trả dữ liệu không hợp lệ.",
+  "loginErrActionFailed": "Chưa thể hoàn tất thao tác. Vui lòng thử lại.",
+  "loginActionCreatedAccount": "Đã tạo tài khoản",
+  "loginActionAuthenticated": "Đã xác thực",
+  "loginProfileLoadFailed": "{action} nhưng chưa tải được hồ sơ. {message}",
+  "@loginProfileLoadFailed": {
+    "placeholders": {
+      "action": {
+        "type": "Object"
+      },
+      "message": {
+        "type": "Object"
+      }
+    }
+  },
+  "loginWelcome": "Chào mừng đến\nEV ShareGrid",
+  "loginSubtitle": "Mạng lưới sạc xe điện của người Đà Nẵng",
+  "loginTabRegister": "Đăng ký",
+  "loginSessionExpired": "Phiên đăng nhập đã hết hạn",
+  "loginFieldFullName": "Họ tên",
+  "loginFieldEmail": "Email",
+  "loginFieldPassword": "Mật khẩu",
+  "loginFieldConfirmPassword": "Nhập lại mật khẩu",
+  "loginShowPassword": "Hiện mật khẩu",
+  "loginHidePassword": "Ẩn mật khẩu",
+  "loginSubmitting": "Đang gửi…",
+  "loginCreateAccount": "Tạo tài khoản",
+  "loginEnterApp": "Vào ứng dụng",
+  "loginSessionHintWeb": "Phiên đăng nhập được khôi phục khi tải lại trang.",
+  "loginSessionHintApp": "Phiên đăng nhập được giữ khi mở lại ứng dụng.",
+  "loginDemoTitle": "Đăng nhập nhanh (Demo)",
+  "profileTitle": "Tài khoản",
+  "profileSignInPrompt": "Đăng nhập để xem thông tin tài khoản.",
+  "profileEditTitle": "Chỉnh sửa hồ sơ",
+  "profileFieldFullName": "Họ và tên",
+  "profileErrFullNameRequired": "Vui lòng nhập họ và tên",
+  "profileFieldPhone": "Số điện thoại",
+  "profilePhoneHint": "Ví dụ: 0901234567",
+  "profileUpdated": "Cập nhật hồ sơ thành công!",
+  "profileChangePasswordTitle": "Đổi mật khẩu",
+  "profileFieldCurrentPassword": "Mật khẩu hiện tại",
+  "profileErrCurrentPasswordRequired": "Vui lòng nhập mật khẩu hiện tại",
+  "profileFieldNewPassword": "Mật khẩu mới",
+  "profilePasswordHelper": "Từ 8 đến 128 ký tự",
+  "profileErrNewPasswordLength": "Mật khẩu mới cần từ 8 đến 128 ký tự.",
+  "profileFieldConfirmNewPassword": "Xác nhận mật khẩu mới",
+  "profileErrConfirmMismatch": "Mật khẩu xác nhận không khớp",
+  "profileChangingPassword": "Đang đổi…",
+  "profilePasswordChanged": "Đổi mật khẩu thành công!",
+  "profileManageVehicles": "Quản lý xe",
+  "profileNotifications": "Thông báo",
+  "homeCityDaNang": "Đà Nẵng",
+  "homeGreetingGeneric": "Chào bạn",
+  "homeGreetingNamed": "Chào {name}",
+  "@homeGreetingNamed": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "homeNotificationsUnread": "Thông báo ({count} chưa đọc)",
+  "@homeNotificationsUnread": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeTariffTitle": "Khung giờ biểu giá",
+  "homeCurrentHour": "Hiện tại: {hour}h",
+  "@homeCurrentHour": {
+    "placeholders": {
+      "hour": {
+        "type": "Object"
+      }
+    }
+  },
+  "homeTariffLoadFailed": "Chưa tải được biểu giá từ máy chủ.",
+  "homeActionBook": "Đặt lịch",
+  "homeActionSchedule": "Lịch",
+  "homeActionMyVehicles": "Xe của tôi",
+  "homeActiveStations": "Trạm đang hoạt động",
+  "homeViewMap": "Xem bản đồ",
+  "homeNoActiveStations": "Chưa có trạm đang hoạt động.",
+  "homeStationFallback": "Trạm sạc",
+  "homeLatestSchedule": "Lịch gần nhất",
+  "homeSignInForSchedules": "Đăng nhập bằng tài khoản User để xem lịch sạc.",
+  "homeNoSchedules": "Chưa có lịch sạc.",
+  "homeChargeSpan": "Sạc {start}–{end}",
+  "@homeChargeSpan": {
+    "placeholders": {
+      "start": {
+        "type": "Object"
+      },
+      "end": {
+        "type": "Object"
+      }
+    }
+  },
+  "homePortLabel": "Cổng {port}",
+  "@homePortLabel": {
+    "placeholders": {
+      "port": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageTitle": "Xe của tôi",
+  "garageAddButton": "+ Thêm xe",
+  "garageSignInPrompt": "Đăng nhập để xem xe đã đăng ký.",
+  "garageEmptyTitle": "Tài khoản chưa có xe đăng ký.",
+  "garageEmptyBody": "Thêm phương tiện để bắt đầu đặt lịch sạc tại các trạm.",
+  "garageAddNow": "Thêm xe ngay",
+  "garageDefaultSet": "Đã đặt {vehicle} làm xe mặc định.",
+  "@garageDefaultSet": {
+    "placeholders": {
+      "vehicle": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageDefaultSetError": "Không thể đặt mặc định: {error}",
+  "@garageDefaultSetError": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageThisVehicle": "xe này",
+  "garageDeleteTitle": "Xóa xe {plate}?",
+  "@garageDeleteTitle": {
+    "placeholders": {
+      "plate": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageDeleteBody": "Hành động này sẽ xóa xe khỏi tài khoản của bạn. Không thể hoàn tác.",
+  "garageDeleteConfirm": "Xác nhận xóa",
+  "garageDeleted": "Đã xóa xe {plate} thành công.",
+  "@garageDeleted": {
+    "placeholders": {
+      "plate": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageDeleteError": "Lỗi khi xóa xe: {error}",
+  "@garageDeleteError": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageModelFallback": "Mẫu xe",
+  "garageDefaultBadge": "Mặc định",
+  "garageVehicleSpecs": "{connector} · Pin {battery} kWh · Tối đa {maxKw} kW",
+  "@garageVehicleSpecs": {
+    "placeholders": {
+      "connector": {
+        "type": "Object"
+      },
+      "battery": {
+        "type": "Object"
+      },
+      "maxKw": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageVehicleSpecsWithTarget": "{connector} · Pin {battery} kWh · Tối đa {maxKw} kW · Sạc tới {target}%",
+  "@garageVehicleSpecsWithTarget": {
+    "placeholders": {
+      "connector": {
+        "type": "Object"
+      },
+      "battery": {
+        "type": "Object"
+      },
+      "maxKw": {
+        "type": "Object"
+      },
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageSetDefaultButton": "Đặt làm mặc định",
+  "garageEditShort": "Sửa",
+  "garageDialogEditTitle": "Chỉnh sửa xe",
+  "garageDialogAddTitle": "Đăng ký xe mới",
+  "garageFieldModel": "Mẫu xe",
+  "garageErrModelRequired": "Vui lòng chọn mẫu xe",
+  "garageFieldPlate": "Biển số xe",
+  "garagePlateHintMotorbike": "Ví dụ: 43-B1 123.45",
+  "garagePlateHintCar": "Ví dụ: 43A-123.45",
+  "garageFieldNickname": "Tên gợi nhớ (tùy chọn)",
+  "garageNicknameHint": "Ví dụ: Xe Cưng, VF8 Đi Làm",
+  "garageDefaultSocLabel": "Mức pin mục tiêu mặc định: {soc}%",
+  "@garageDefaultSocLabel": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageDefaultSocSemantics": "Mức pin mục tiêu {soc} phần trăm",
+  "@garageDefaultSocSemantics": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "garageSetDefaultSwitch": "Đặt làm xe mặc định",
+  "garageAddSubmit": "Thêm xe",
+  "mapTitle": "Bản đồ trạm sạc",
+  "mapSearchLabel": "Tìm trạm theo tên hoặc địa chỉ",
+  "mapAllVehicles": "Mọi loại xe",
+  "mapAllConnectors": "Mọi đầu nối",
+  "mapAllDistances": "Mọi khoảng cách",
+  "mapFilterCollapse": "Thu gọn",
+  "mapFilterMoreCount": "Xem thêm ({count})",
+  "@mapFilterMoreCount": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "mapFilterMore": "Xem thêm",
+  "mapFilterOpenNow": "Đang mở cửa",
+  "mapDistanceFromCenter": "Khoảng cách tính từ trung tâm Đà Nẵng (chưa định vị).",
+  "mapDistanceFromUser": "Khoảng cách tính từ vị trí của bạn.",
+  "mapNoMatch": "Không tìm thấy trạm phù hợp bộ lọc.",
+  "mapStatusClosed": "Chưa mở",
+  "mapDistanceAway": "Cách {km} km",
+  "@mapDistanceAway": {
+    "placeholders": {
+      "km": {
+        "type": "Object"
+      }
+    }
+  },
+  "mapViewDetail": "Xem chi tiết",
+  "mapStationCountHint": "{count} trạm trên bản đồ · bấm vào điểm để xem nhanh",
+  "@mapStationCountHint": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mapFreePortsSummary": "{free}/{total} cổng trống",
+  "@mapFreePortsSummary": {
+    "placeholders": {
+      "free": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "mapServiceFeeSummary": "phí dịch vụ {fee}",
+  "@mapServiceFeeSummary": {
+    "placeholders": {
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "mapMyLocationTooltip": "Vị trí của tôi",
+  "mapOsmBadge": "Bản đồ OpenStreetMap",
+  "stationDetailTitle": "Chi tiết trạm",
+  "stationDetailInvalidId": "Mã trạm không hợp lệ.",
+  "stationDetailNotActive": "Chưa hoạt động",
+  "stationDetailNoAddress": "Chưa có địa chỉ",
+  "stationDetailOpen247": "Mở 24/7",
+  "stationDetailPowerCap": "Công suất trạm {kw} kW",
+  "@stationDetailPowerCap": {
+    "placeholders": {
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationDetailFreePortsNow": "{free}/{total} cổng trống lúc này",
+  "@stationDetailFreePortsNow": {
+    "placeholders": {
+      "free": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationDetailCurrentPrice": "Giá điện hiện tại {price}",
+  "@stationDetailCurrentPrice": {
+    "placeholders": {
+      "price": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationDetailServiceFee": "Phí dịch vụ {fee}",
+  "@stationDetailServiceFee": {
+    "placeholders": {
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationDetailDirections": "Chỉ đường",
+  "stationDetailMapsError": "Không thể mở Google Maps.",
+  "stationDetailWalkInAction": "Đang ở trạm? Sạc không đặt trước",
+  "stationDetailTariffHeader": "Biểu giá điện 24 giờ",
+  "stationDetailTariffFootnote": "Giá điện theo khung giờ của cụm (giờ Việt Nam); phí dịch vụ của trạm tính riêng.",
+  "stationDetailPortsHeader": "Cổng sạc",
+  "stationDetailNoPorts": "Chưa có cổng sạc trong danh mục.",
+  "stationDetailQuickCharge": "Sạc ngay\nRời {time} · cần {soc}%",
+  "@stationDetailQuickCharge": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      },
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "stationDetailDetailedBooking": "Đặt chi tiết",
+  "notificationsTitle": "Thông báo",
+  "notificationsSignInPrompt": "Đăng nhập để xem thông báo.",
+  "notificationsEmpty": "Chưa có thông báo.",
+  "notificationsUnreadCount": "{count} chưa đọc",
+  "@notificationsUnreadCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notificationsLive": "Cập nhật trực tiếp",
+  "notificationsPolling": "Mất kết nối trực tiếp · tự tải lại định kỳ",
+  "notificationsUrgentBadge": "Khẩn · Cần chọn lịch mới",
+  "notificationsIdleFeeBadge": "Phí chiếm cổng",
+  "notificationsUnreadDot": "Chưa đọc",
+  "notificationsViewSchedule": "Xem lịch sạc",
+  "notificationsMarkRead": "Đánh dấu đã đọc",
+  "notificationsPortOnlyChange": "Đổi cổng · Giờ giữ nguyên",
+  "notificationsVersionSingle": "Phiên bản {version}",
+  "@notificationsVersionSingle": {
+    "placeholders": {
+      "version": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsVersionTransition": "Phiên bản {previous} → {version}",
+  "@notificationsVersionTransition": {
+    "placeholders": {
+      "previous": {
+        "type": "Object"
+      },
+      "version": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsDiffBefore": "Trước: {value}",
+  "@notificationsDiffBefore": {
+    "placeholders": {
+      "value": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsDiffAfter": "Sau: {value}",
+  "@notificationsDiffAfter": {
+    "placeholders": {
+      "value": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsDiffReason": "Lý do: {reason}",
+  "@notificationsDiffReason": {
+    "placeholders": {
+      "reason": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsDiffShortfall": "Điện còn thiếu: {oldKwh} → {newKwh} kWh",
+  "@notificationsDiffShortfall": {
+    "placeholders": {
+      "oldKwh": {
+        "type": "Object"
+      },
+      "newKwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsNoSlots": "không còn slot nào",
+  "notificationsPortLower": "cổng {port}",
+  "@notificationsPortLower": {
+    "placeholders": {
+      "port": {
+        "type": "Object"
+      }
+    }
+  },
+  "notificationsUrgentOptionsTitle": "Phương án gợi ý mới",
+  "notificationsChooseNewOption": "Chọn phương án mới",
+  "walkInTitle": "Sạc không đặt trước",
+  "walkInIntro": "Đang ở trạm? Nhập mã trạm in trên trụ sạc (hoặc mở bằng mã QR). Giờ đến tính từ bây giờ; bạn vào hàng chờ của trạm.",
+  "walkInStationCodeLabel": "Mã trạm (in trên trạm/QR)",
+  "walkInErrStationCode": "Nhập mã trạm là số in trên trạm hoặc mã QR.",
+  "walkInErrSignInVehicle": "Cần đăng nhập và có ít nhất một xe.",
+  "walkInErrMissingIds": "Máy chủ không trả request_id/job_id cho yêu cầu sạc.",
+  "walkInNoVehicles": "Tài khoản chưa có xe. Thêm xe ở Garage trước khi sạc.",
+  "walkInVehicleLabel": "Xe",
+  "walkInLeaveAfter": "Rời trạm sau",
+  "walkInHoursChip": "{hours} giờ",
+  "@walkInHoursChip": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "walkInLeaveApprox": "Rời lúc khoảng {time}",
+  "@walkInLeaveApprox": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInCurrentSoc": "Pin hiện tại {soc}%",
+  "@walkInCurrentSoc": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInTargetSoc": "Pin cần đạt {soc}%",
+  "@walkInTargetSoc": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInJoinQueue": "Vào hàng chờ",
+  "walkInSchedulerFailed": "Bộ lập lịch chưa xếp được lịch.",
+  "walkInRequestHeader": "Yêu cầu #{requestId} · trạm #{stationId}",
+  "@walkInRequestHeader": {
+    "placeholders": {
+      "requestId": {
+        "type": "Object"
+      },
+      "stationId": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInQueuePosition": "Vị trí {position} / {total}",
+  "@walkInQueuePosition": {
+    "placeholders": {
+      "position": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInEtaUnavailable": "Chưa ước tính được giờ tới lượt trước giờ rời.",
+  "walkInEtaApprox": "Tới lượt khoảng {time} (ước tính)",
+  "@walkInEtaApprox": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInEtaDisclaimer": "Giờ tới lượt là ước tính từ lịch đã xếp, không phải cam kết.",
+  "walkInPortHeld": "Đã giữ cổng {port} cho bạn tới {time}",
+  "@walkInPortHeld": {
+    "placeholders": {
+      "port": {
+        "type": "Object"
+      },
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInHoldWarning": "Check-in trong {minutes} phút; quá hạn cổng chuyển cho người kế tiếp.",
+  "@walkInHoldWarning": {
+    "placeholders": {
+      "minutes": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInPortSeated": "Đã nhận cổng {port}",
+  "@walkInPortSeated": {
+    "placeholders": {
+      "port": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInHoldExpiredTitle": "Đã hết giờ giữ cổng",
+  "walkInHoldExpiredBody": "Yêu cầu được đóng (không đến). Có thể vào hàng chờ lại.",
+  "walkInQueueState": "Trạng thái hàng chờ: {state}",
+  "@walkInQueueState": {
+    "placeholders": {
+      "state": {
+        "type": "Object"
+      }
+    }
+  },
+  "walkInStateUnknown": "chưa rõ",
+  "walkInSchedulingCluster": "Đang xếp lịch cho cụm…",
+  "walkInCheckIn": "Check-in",
+  "walkInLeaveQueue": "Rời hàng chờ",
+  "walkInRejoinQueue": "Vào hàng chờ lại",
+  "sessionsTitle": "Lịch đặt của tôi",
+  "sessionsFilterUpcoming": "Sắp tới",
+  "sessionsSignInPrompt": "Đăng nhập để xem lịch sạc.",
+  "sessionsEmptyAll": "Bạn chưa có yêu cầu sạc nào được tạo.",
+  "sessionsEmptyFiltered": "Không có yêu cầu nào ở trạng thái \"{filter}\".",
+  "@sessionsEmptyFiltered": {
+    "placeholders": {
+      "filter": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsNewBooking": "Đặt lịch sạc mới",
+  "sessionsStopTitle": "Dừng sạc?",
+  "sessionsCompleteTitle": "Hoàn tất sạc?",
+  "sessionsStopBody": "Phiên sạc của {ref} kết thúc ngay; các slot còn lại được nhả cho xe khác và cụm được tối ưu lại. Không thể hoàn tác.",
+  "@sessionsStopBody": {
+    "placeholders": {
+      "ref": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsCompleteBody": "Phiên sạc của {ref} được đóng với lượng điện đã nạp tới lúc này. Không thể hoàn tác.",
+  "@sessionsCompleteBody": {
+    "placeholders": {
+      "ref": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsStopAction": "Dừng sạc",
+  "sessionsCompleteAction": "Hoàn tất sạc",
+  "sessionsEndedNotice": "Đã kết thúc phiên sạc của {ref}",
+  "@sessionsEndedNotice": {
+    "placeholders": {
+      "ref": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsDeliveredSim": "đã nạp {kwh} kWh (Mô phỏng)",
+  "@sessionsDeliveredSim": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsClusterReoptimizing": "cụm đang được tối ưu lại",
+  "sessionsReportLateTitle": "Báo đến trễ",
+  "sessionsReportLateBody": "Giờ đến mới = giờ đã đặt + số phút trễ. Lịch của cụm sẽ được tối ưu lại.",
+  "sessionsLateCommitmentWarning": "Lịch này đang được cam kết cấp {kwh} kWh. Báo đến trễ sẽ bỏ cam kết đó; lịch mới có thể cấp ít điện hơn.",
+  "@sessionsLateCommitmentWarning": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsLateMinutesOption": "Trễ {minutes} phút",
+  "@sessionsLateMinutesOption": {
+    "placeholders": {
+      "minutes": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsLateReported": "Đã báo đến trễ #{id}",
+  "@sessionsLateReported": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsNewArrivalTime": "giờ đến mới {time}",
+  "@sessionsNewArrivalTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsOverstaySimNotice": "Mô phỏng rời trễ {minutes} phút (#{id})",
+  "@sessionsOverstaySimNotice": {
+    "placeholders": {
+      "minutes": {
+        "type": "Object"
+      },
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsIdleFeeCharged": "phí chiếm cổng {fee}",
+  "@sessionsIdleFeeCharged": {
+    "placeholders": {
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsWithinGrace": "trong thời gian ân hạn miễn phí",
+  "sessionsNextCarReallocated": "đã điều phối lại xe kế tiếp",
+  "sessionsArrivalDeparture": "Đến {arrival}  —  Rời {departure}",
+  "@sessionsArrivalDeparture": {
+    "placeholders": {
+      "arrival": {
+        "type": "Object"
+      },
+      "departure": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsNeedEnergy": "Nhu cầu: {kwh} kWh",
+  "@sessionsNeedEnergy": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsCostLabel": "Chi phí: {cost}",
+  "@sessionsCostLabel": {
+    "placeholders": {
+      "cost": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsIdleFeeLabel": "Phí chiếm cổng: {fee}",
+  "@sessionsIdleFeeLabel": {
+    "placeholders": {
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsCheckingIn": "Đang check-in…",
+  "sessionsCheckInFrom": "Check-in từ {time}",
+  "@sessionsCheckInFrom": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsCheckInAtStation": "Check-in tại trạm",
+  "sessionsOverstayDemoTitle": "Trình diễn rời trễ & phí chiếm cổng",
+  "sessionsOverstayDemoTag": "Mô phỏng rời trễ",
+  "sessionsOverstay20": "Rời trễ 20 phút",
+  "sessionsOverstay40": "Rời trễ 40 phút",
+  "sessionsProgressTitle": "Tiến độ phiên sạc",
+  "sessionsBatteryTarget": "Pin ~{soc}% / {target}%",
+  "@sessionsBatteryTarget": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      },
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsBatteryCurrent": "Pin ~{soc}%",
+  "@sessionsBatteryCurrent": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsDeliveredKwh": "Đã nạp {kwh} kWh",
+  "@sessionsDeliveredKwh": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsRemainingMinutes": "Còn {minutes} phút",
+  "@sessionsRemainingMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsIdleChargingBanner": "Đang tính phí chiếm cổng: {rate} / 15 phút · đã tính {accrued}",
+  "@sessionsIdleChargingBanner": {
+    "placeholders": {
+      "rate": {
+        "type": "Object"
+      },
+      "accrued": {
+        "type": "Object"
+      }
+    }
+  },
+  "sessionsGraceCountdownBanner": "Còn {countdown} để rời cổng miễn phí",
+  "@sessionsGraceCountdownBanner": {
+    "placeholders": {
+      "countdown": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingTitle": "Đặt lịch sạc",
+  "bookingRescheduleTitle": "Đổi phương án lịch",
+  "bookingErrSignInLoad": "Đăng nhập để tải xe và trạm sạc của máy chủ.",
+  "bookingErrNoActiveStations": "Chưa có trạm nào đang hoạt động để đặt lịch.",
+  "bookingErrStationInactive": "Trạm được chọn chưa hoạt động. Hãy chọn trạm khác.",
+  "bookingErrMissingContext": "Thiếu thông tin tài khoản, xe hoặc trạm từ máy chủ.",
+  "bookingErrQuoteExpired": "Báo giá đã hết hạn. Vui lòng làm mới báo giá.",
+  "bookingRescheduledSuccess": "Đã đổi sang phương án lịch sạc mới.",
+  "bookingErrMissingIds": "Máy chủ không trả request_id/job_id cho yêu cầu đặt lịch.",
+  "bookingErrQuoteExpired2Min": "Báo giá đã hết hạn 2 phút. Hãy bấm Làm mới báo giá để cập nhật.",
+  "bookingCustomStartTitle": "Tự chọn giờ bắt đầu sạc",
+  "bookingCustomStartHint": "Bước 15 phút trong khoảng xe đỗ {arrival}–{departure}. Báo giá tự cập nhật khi bạn chọn.",
+  "@bookingCustomStartHint": {
+    "placeholders": {
+      "arrival": {
+        "type": "Object"
+      },
+      "departure": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingJobTimedOut": "Máy chủ vẫn đang xếp lịch cho yêu cầu #{requestId}. Bấm gửi lại để theo dõi tiếp (không tạo yêu cầu mới) hoặc xem ở mục Phiên sạc.",
+  "@bookingJobTimedOut": {
+    "placeholders": {
+      "requestId": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingJobFailedFallback": "Bộ lập lịch không xếp được lịch.",
+  "bookingJobStillPending": "{message} Yêu cầu #{requestId} vẫn chờ xếp lịch.",
+  "@bookingJobStillPending": {
+    "placeholders": {
+      "message": {
+        "type": "Object"
+      },
+      "requestId": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingJobRejectedFallback": "Không đọc được lượt tối ưu.",
+  "bookingErrDepartureBeforeArrival": "Giờ lấy xe phải sau giờ đến.",
+  "bookingErrExceeds24h": "Chọn giờ trong 24 giờ xếp lịch, đến {end}.",
+  "@bookingErrExceeds24h": {
+    "placeholders": {
+      "end": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingPickArrivalDate": "Chọn ngày đến",
+  "bookingPickDepartureDate": "Chọn ngày lấy xe",
+  "bookingToday": "Hôm nay",
+  "bookingTomorrow": "Ngày mai",
+  "bookingPickArrivalTime": "Chọn giờ đến",
+  "bookingPickDepartureTime": "Chọn giờ lấy xe",
+  "bookingPickAction": "Chọn",
+  "bookingHourLabel": "Giờ",
+  "bookingMinuteLabel": "Phút",
+  "bookingStepInfo": "Thông tin",
+  "bookingStepOptions": "Chọn lịch",
+  "bookingQuickStep2Title": "2. Rời lúc mấy giờ, cần bao nhiêu %?",
+  "bookingQuickPlugInHint": "Cắm sạc từ {arrival} (slot 15 phút kế tiếp).",
+  "@bookingQuickPlugInHint": {
+    "placeholders": {
+      "arrival": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingLeaveAtLabel": "Rời lúc",
+  "bookingQuickHourChip": "{time} (+{hours} giờ)",
+  "@bookingQuickHourChip": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      },
+      "hours": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingOtherTime": "Giờ khác",
+  "bookingDepartureSummary": "Giờ rời: {time}",
+  "@bookingDepartureSummary": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingChargeToLabel": "Cần sạc tới",
+  "bookingPlugInSocLabel": "Pin lúc cắm (ước tính)",
+  "bookingQuickEnergyEstimate": "Cần khoảng {energy} kWh (ước tính từ {now}% → {target}%, pin {battery} kWh). Máy chủ xếp lịch dưới trần trạm/cụm và báo nếu thiếu.",
+  "@bookingQuickEnergyEstimate": {
+    "placeholders": {
+      "energy": {
+        "type": "Object"
+      },
+      "now": {
+        "type": "Object"
+      },
+      "target": {
+        "type": "Object"
+      },
+      "battery": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingErrTargetGreaterThanPlugIn": "Mức cần sạc phải lớn hơn pin lúc cắm.",
+  "bookingJobRunningHint": "Bộ lập lịch đang xếp cổng, khung 15 phút và công suất cho toàn cụm.",
+  "bookingJobRetryingHint": "Lượt tối ưu vừa lỗi, máy chủ sẽ tự thử lại.",
+  "bookingJobQueuedHint": "Yêu cầu đã vào hàng đợi của cụm, chờ bộ lập lịch.",
+  "bookingOptimizingButton": "Đang tối ưu…",
+  "bookingOptimizingTitle": "Đang tối ưu lịch",
+  "bookingOptimizingSub": "Yêu cầu #{requestId} · lượt tối ưu #{jobId}",
+  "@bookingOptimizingSub": {
+    "placeholders": {
+      "requestId": {
+        "type": "Object"
+      },
+      "jobId": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingOptimizingFoot": "Lịch được xếp chung với các yêu cầu đang hoạt động trong cụm; màn kết quả mở khi máy chủ có lịch.",
+  "bookingChooseOptionsTitle": "Chọn lịch sạc",
+  "bookingParkedSpan": "Đỗ {start}–{end}",
+  "@bookingParkedSpan": {
+    "placeholders": {
+      "start": {
+        "type": "Object"
+      },
+      "end": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingQuoteExpiredBar": "Báo giá đã hết hạn",
+  "bookingQuoteValidBar": "Báo giá còn hiệu lực {countdown}",
+  "@bookingQuoteValidBar": {
+    "placeholders": {
+      "countdown": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingRefreshQuote": "Làm mới báo giá",
+  "bookingCustomStartCardSub": "Chọn giờ bắt đầu bước 15 phút trong khoảng xe đỗ",
+  "bookingPolicyWithFee": "Sau khi xác nhận, giờ sạc được giữ cố định. Sạc xong có {grace} phút để rời cổng; quá {grace} phút tính {rate}% phí sạc (≈ {fee}) mỗi 15 phút.",
+  "@bookingPolicyWithFee": {
+    "placeholders": {
+      "grace": {
+        "type": "Object"
+      },
+      "rate": {
+        "type": "Object"
+      },
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingPolicyNoFee": "Sau khi xác nhận, giờ sạc được giữ cố định. Sạc xong có {grace} phút để rời cổng; quá {grace} phút tính {rate}% phí sạc mỗi 15 phút.",
+  "@bookingPolicyNoFee": {
+    "placeholders": {
+      "grace": {
+        "type": "Object"
+      },
+      "rate": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingConfirmRescheduleVerb": "Đổi sang lịch này",
+  "bookingConfirmBookVerb": "Đặt lịch này",
+  "bookingFindingOptions": "Đang tìm lịch phù hợp…",
+  "bookingViewOptionsBtn": "Xem lịch sạc phù hợp",
+  "bookingSignInToBook": "Đăng nhập để đặt lịch",
+  "bookingOpen247Lower": "mở 24/7",
+  "bookingModeQuick": "Nhanh 1 bước",
+  "bookingModeDetailed": "Chi tiết",
+  "bookingNoStationSelected": "Chưa chọn trạm",
+  "bookingLoadingStations": "Đang tải danh sách trạm từ máy chủ.",
+  "bookingStationMeta": "Cụm {clusterId} · {hours} · trần trạm {power} kW",
+  "@bookingStationMeta": {
+    "placeholders": {
+      "clusterId": {
+        "type": "Object"
+      },
+      "hours": {
+        "type": "Object"
+      },
+      "power": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingChangeStation": "Đổi trạm",
+  "bookingStationShortFallback": "Trạm",
+  "bookingStep1Vehicle": "1. Chọn xe",
+  "bookingNoVehiclesPrompt": "Bạn chưa đăng ký xe nào. Thêm xe để đặt lịch sạc.",
+  "bookingDefaultSuffix": " (mặc định)",
+  "bookingMaxKwPill": "Tối đa {kw} kW",
+  "@bookingMaxKwPill": {
+    "placeholders": {
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingVehicleFromServer": "Xe và thông số được tải từ tài khoản máy chủ. ",
+  "bookingStep2Time": "2. Thời gian xe ở trạm",
+  "bookingArrivalLabel": "Giờ đến",
+  "bookingDepartureLabel": "Giờ lấy xe",
+  "bookingHourlyRoundingTitle": "Làm tròn theo giờ",
+  "bookingHourlyRoundingSub": "Khối sạc bắt đầu lúc :00 và dài tròn giờ. Sau khi sạc xong có 15 phút rời cổng miễn phí.",
+  "bookingStep3Soc": "3. Mức pin",
+  "bookingCurrentSocLabel": "Pin hiện tại",
+  "bookingTargetSocLabel": "Pin mục tiêu",
+  "bookingEnergyNeededLabel": "Năng lượng cần nạp",
+  "bookingEnergyFormula": "Ước tính ({target} − {now})% × {battery} kWh ÷ {eta} = {energy} kWh",
+  "@bookingEnergyFormula": {
+    "placeholders": {
+      "target": {
+        "type": "Object"
+      },
+      "now": {
+        "type": "Object"
+      },
+      "battery": {
+        "type": "Object"
+      },
+      "eta": {
+        "type": "Object"
+      },
+      "energy": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingErrSocOrder": "Pin mục tiêu phải lớn hơn pin hiện tại",
+  "bookingPrecheckLabel": "Kiểm tra trước khi xem lịch",
+  "bookingPrecheckConnectorTitle": "Đầu nối khớp",
+  "bookingPrecheckConnectorOk": "Xe {connector} – trạm có {count} cổng {connector} đang hoạt động ({codes}).",
+  "@bookingPrecheckConnectorOk": {
+    "placeholders": {
+      "connector": {
+        "type": "Object"
+      },
+      "count": {
+        "type": "Object"
+      },
+      "codes": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingPrecheckConnectorFail": "Máy chủ chưa xác nhận cổng {connector} đang hoạt động tại trạm này.",
+  "@bookingPrecheckConnectorFail": {
+    "placeholders": {
+      "connector": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingPrecheckSocTimeTitle": "SOC & giờ hợp lệ",
+  "bookingPrecheckSocTimeOk": "{now}% < {target}% ≤ 100%, giờ lấy xe sau giờ đến.",
+  "@bookingPrecheckSocTimeOk": {
+    "placeholders": {
+      "now": {
+        "type": "Object"
+      },
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingPrecheckSocTimeFail": "Cần pin hiện tại < pin mục tiêu ≤ 100% và giờ lấy xe sau giờ đến.",
+  "bookingViewConflictRequest": "Xem {ref} đang trùng",
+  "@bookingViewConflictRequest": {
+    "placeholders": {
+      "ref": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingFallbackAutoBook": "Đặt lịch để hệ thống tự xếp",
+  "bookingOptionUnavailable": "Không khả dụng",
+  "bookingOptionShortfall": "Thiếu {kwh} kWh",
+  "@bookingOptionShortfall": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingOptionChargeArrow": "Sạc {start} → {end}",
+  "@bookingOptionChargeArrow": {
+    "placeholders": {
+      "start": {
+        "type": "Object"
+      },
+      "end": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingOptionExpectedSoc": "Pin {soc}%",
+  "@bookingOptionExpectedSoc": {
+    "placeholders": {
+      "soc": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingOptionDeltaVsAi": "+{delta} so với AI đề xuất",
+  "@bookingOptionDeltaVsAi": {
+    "placeholders": {
+      "delta": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingEditCustomStart": "Đổi giờ bắt đầu",
+  "bookingStationNumber": "Trạm #{id}",
+  "@bookingStationNumber": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingSuggestionPorts": "{count} cổng {connector}",
+  "@bookingSuggestionPorts": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "connector": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingServerSuggestions": "Gợi ý từ máy chủ",
+  "bookingUseWindow": "Dùng khung giờ {window}",
+  "@bookingUseWindow": {
+    "placeholders": {
+      "window": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingOtherStationsHint": "Trạm khác phù hợp (giữ nguyên giờ):",
+  "resultTitle": "Kết quả lịch sạc",
+  "resultLoadErrorFallback": "Không thể tải lịch từ máy chủ.",
+  "resultConfirmedSnack": "Đã xác nhận lịch. Khung giờ sạc của bạn đã được cố định.",
+  "resultCancelDialogTitle": "Hủy lịch sạc?",
+  "resultCancelDialogBody": "Hủy {ref} sẽ giải phóng cổng sạc cho xe khác. Không thể hoàn tác.",
+  "@resultCancelDialogBody": {
+    "placeholders": {
+      "ref": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultKeepSchedule": "Giữ lại",
+  "resultCancelAction": "Hủy lịch",
+  "resultCancelling": "Đang hủy…",
+  "resultCancelledSnack": "Đã hủy lịch sạc.",
+  "resultRescheduleAction": "Đổi phương án",
+  "resultConfirmAction": "Xác nhận lịch",
+  "resultConfirming": "Đang xác nhận…",
+  "resultCommitmentExact": "Giữ khung {start}–{end} ngày {date} tại {station}. Hệ thống chỉ có thể đổi cổng, không đổi giờ.",
+  "@resultCommitmentExact": {
+    "placeholders": {
+      "start": {
+        "type": "Object"
+      },
+      "end": {
+        "type": "Object"
+      },
+      "date": {
+        "type": "Object"
+      },
+      "station": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultCommitmentGeneric": "Sau khi xác nhận, hệ thống giữ cứng khung giờ sạc và chỉ đổi cổng nếu cần.",
+  "resultEmptyPrompt": "Chưa có lịch sạc. Hãy gửi yêu cầu ở màn Đặt lịch.",
+  "resultPendingTitle": "Yêu cầu đang chờ bộ xếp lịch.",
+  "resultPendingSub": "Hệ thống sẽ tự cập nhật khi lượt tối ưu của cụm hoàn tất.",
+  "resultDoneBanner": "Phiên sạc đã hoàn tất. Các con số dưới đây phản ánh kết quả phiên sạc.",
+  "resultMetricSocUnplug": "Pin lúc rút",
+  "resultMetricSocLeave": "Pin lúc rời",
+  "resultMetricEnergy": "Điện nạp",
+  "resultMetricTotal": "Tổng",
+  "resultShortfallAlert": "Thiếu {kwh} kWh so với mục tiêu pin do giới hạn công suất trạm/cụm.",
+  "@resultShortfallAlert": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultChartDoneTitle": "Slot đã sạc",
+  "resultChartTitle": "Lịch sạc theo thời gian",
+  "resultChartSlotsSummary": "{count} slot · {duration}",
+  "@resultChartSlotsSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "duration": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultCommitmentTitle": "Cam kết & quy định",
+  "resultIdleRuleBody": "Quy định rời cổng: miễn phí {grace} phút sau khi sạc xong; quá {grace} phút tính {rate}% phí sạc (≈ {fee}) mỗi 15 phút.",
+  "@resultIdleRuleBody": {
+    "placeholders": {
+      "grace": {
+        "type": "Object"
+      },
+      "rate": {
+        "type": "Object"
+      },
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultWhyTitle": "Vì sao có lịch này",
+  "resultWhyFallback": "Lịch được xếp theo biểu giá điện và trần công suất hiện hữu của trạm/cụm.",
+  "resultFallbackNotice": "Lịch dự phòng được tạo khi bộ giải chính quá giới hạn thời gian hoặc quy mô.",
+  "resultSolveSeconds": "{seconds} giây",
+  "@resultSolveSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultConfirmedLockedBadge": "Đã xác nhận · Giờ đã cố định",
+  "resultAwaitingConfirmBadge": "Chờ xác nhận",
+  "resultNoWindow": "Chưa có khung giờ",
+  "resultYourSchedule": "Lịch sạc của bạn",
+  "resultPlugInMilestone": "Cắm xe {time}",
+  "@resultPlugInMilestone": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultFinishMilestone": "Sạc xong {time}",
+  "@resultFinishMilestone": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultLeaveMilestone": "Rời trạm {time}",
+  "@resultLeaveMilestone": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultConfirmedTicketTitle": "Phiếu lịch đã chốt",
+  "resultTicketWindow": "Khung giờ",
+  "resultTicketStationPort": "Trạm & cổng",
+  "resultTotalPayment": "Tổng thanh toán",
+  "resultTicketIdleFooter": "Rời cổng trong {grace} phút miễn phí · quá hạn {rate}% ({fee}) / 15 phút.",
+  "@resultTicketIdleFooter": {
+    "placeholders": {
+      "grace": {
+        "type": "Object"
+      },
+      "rate": {
+        "type": "Object"
+      },
+      "fee": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultMoreExpensiveThanAi": "Đắt hơn AI đề xuất {amount}",
+  "@resultMoreExpensiveThanAi": {
+    "placeholders": {
+      "amount": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultSavedVsChargeNow": "Tiết kiệm {amount} so với Sạc ngay",
+  "@resultSavedVsChargeNow": {
+    "placeholders": {
+      "amount": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultCostCardTitle": "Chi phí",
+  "resultUnitPriceMissing": "Đơn giá: —",
+  "resultUnitPriceValue": "Đơn giá: {price}",
+  "@resultUnitPriceValue": {
+    "placeholders": {
+      "price": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultServiceFee": "Phí dịch vụ",
+  "resultIdleFee": "Phí chiếm cổng",
+  "resultViewEachSlot": "Xem từng slot ({count})",
+  "@resultViewEachSlot": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "resultCancelledNotice": "Yêu cầu sạc đã hủy. Các slot tương lai đã được giải phóng.",
+  "resultNoShowNotice": "Yêu cầu đã chuyển sang không đến do không check-in trong thời gian ân hạn.",
+  "resultFailedNotice": "Yêu cầu không được xếp lịch và đã đóng.",
+  "resultNoActiveSchedule": "Không còn lịch hiệu lực.",
+  "resultFeasibilityFull": "Đủ nhu cầu",
+  "resultFeasibilityPartial": "Thiếu một phần",
+  "resultFeasibilityInfeasible": "Không khả thi",
+  "resultFeasibilityTitle": "Kiểm tra khả thi khi đặt",
+  "resultFeasibilityExpected": "Dự kiến {expected}/{needed} kWh",
+  "@resultFeasibilityExpected": {
+    "placeholders": {
+      "expected": {
+        "type": "Object"
+      },
+      "needed": {
+        "type": "Object"
+      }
+    }
+  },
+  "resultFeasibilityAlternatives": "Phương án khác",
+  "resultAltOtherStation": "Trạm khác cùng cụm",
+  "resultAltShiftTime": "Dời giờ",
+  "resultAltGeneric": "Phương án",
+  "resultAltExpectedKwh": "{kwh} kWh dự kiến",
+  "@resultAltExpectedKwh": {
+    "placeholders": {
+      "kwh": {
+        "type": "Object"
+      }
+    }
+  },
+  "commonDone": "Xong",
+  "bookingBatteryKwhPill": "Pin {battery} kWh",
+  "@bookingBatteryKwhPill": {
+    "placeholders": {
+      "battery": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostBackInUnknown": "Chưa rõ",
+  "hostBackIn1h": "Sau 1 giờ",
+  "hostBackIn2h": "Sau 2 giờ",
+  "hostBackIn4h": "Sau 4 giờ",
+  "hostBackIn1d": "Sau 1 ngày",
+  "hostExpectedBackLabel": "Dự kiến hoạt động lại",
+  "hostExpectedBackAt": "Dự kiến hoạt động lại {time} {date}",
+  "@hostExpectedBackAt": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      },
+      "date": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostNoStationsAccount": "Chưa có trạm của tài khoản này.",
+  "hostStationNotOwned": "Trạm không thuộc tài khoản này.",
+  "hostStationNotOwnedBack": "Trạm không thuộc tài khoản này · Quay về danh sách",
+  "hostScheduleGridTitle": "Sử dụng cổng theo slot 15 phút",
+  "hostScheduleActiveSlotsTitle": "Slot theo lịch còn hiệu lực · {count}",
+  "@hostScheduleActiveSlotsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostScheduleSlotSubtitle": "Yêu cầu #{requestId} · Cổng {port} · Lịch v{version}",
+  "@hostScheduleSlotSubtitle": {
+    "placeholders": {
+      "requestId": {
+        "type": "Object"
+      },
+      "port": {
+        "type": "Object"
+      },
+      "version": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostPortsTitle": "Cổng sạc và bảo trì",
+  "hostPortsAddDialogTitle": "Thêm cổng sạc",
+  "hostPortsFieldCode": "Mã cổng",
+  "hostPortsFieldConnector": "Đầu nối",
+  "hostPortsFieldControl": "Kiểu điều khiển",
+  "hostPortsFieldMinPower": "Công suất nhỏ nhất (kW)",
+  "hostPortsFieldMaxPower": "Công suất lớn nhất (kW)",
+  "hostPortsAddedMessage": "Đã thêm cổng {code} · {status}",
+  "@hostPortsAddedMessage": {
+    "placeholders": {
+      "code": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostPortsEnableTitle": "Bật lại cổng {code}?",
+  "@hostPortsEnableTitle": {
+    "placeholders": {
+      "code": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostPortsMaintTitle": "Đưa cổng {code} vào bảo trì?",
+  "@hostPortsMaintTitle": {
+    "placeholders": {
+      "code": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostPortsOfflineTitle": "Ngừng cổng {code}?",
+  "@hostPortsOfflineTitle": {
+    "placeholders": {
+      "code": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostPortsEnableBody": "Cổng sẽ nhận xe trở lại. Thao tác này tối ưu lại lịch của cả cụm và có thể đổi lịch của người dùng khác.",
+  "hostPortsDisableBody": "Lịch tương lai trên cổng này được chuyển sang cổng khác nếu còn; nếu không, người dùng bị thiếu điện sẽ được báo. Thao tác này tối ưu lại lịch của cả cụm.",
+  "hostPortsChangedMessage": "Cổng {code} · {status} · {opt}",
+  "@hostPortsChangedMessage": {
+    "placeholders": {
+      "code": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      },
+      "opt": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostPortsAddButton": "Thêm cổng",
+  "hostPortsViewScheduleButton": "Xem lịch trạm",
+  "hostPortsReoptNote": "Đổi trạng thái cổng sẽ tối ưu lại lịch của cả cụm.",
+  "hostPortsEmpty": "Trạm chưa có cổng.",
+  "hostPortsActionEnable": "Bật lại cổng",
+  "hostPortsActionMaint": "Đưa vào bảo trì",
+  "hostPortsActionOffline": "Ngừng cổng",
+  "hostReportCsvDownloaded": "Đã tải {filename}",
+  "@hostReportCsvDownloaded": {
+    "placeholders": {
+      "filename": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportCsvCopied": "Thiết bị không tải tệp được: đã chép nội dung {filename} vào bộ nhớ tạm",
+  "@hostReportCsvCopied": {
+    "placeholders": {
+      "filename": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportMonthLabel": "Tháng",
+  "hostReportDownloadCsv": "Tải CSV",
+  "hostReportSimFallbackNote": "Mô phỏng: số liệu ước tính theo lịch.",
+  "hostReportKpiRequests": "Yêu cầu trong tháng",
+  "hostReportKpiRequestsNote": "Hoàn thành {done} · Không đến {noShow} · Hủy {cancelled} · Thất bại {failed} · Đang mở {open}",
+  "@hostReportKpiRequestsNote": {
+    "placeholders": {
+      "done": {
+        "type": "Object"
+      },
+      "noShow": {
+        "type": "Object"
+      },
+      "cancelled": {
+        "type": "Object"
+      },
+      "failed": {
+        "type": "Object"
+      },
+      "open": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiEnergy": "Điện năng đã nạp",
+  "hostReportKpiSessions": "{count} phiên",
+  "@hostReportKpiSessions": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiSessionsSim": "{count} phiên · Mô phỏng",
+  "@hostReportKpiSessionsSim": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiSavings": "Tiết kiệm so với Sạc ngay",
+  "hostReportKpiSavingsNote": "Theo lịch {scheduled} · Sạc ngay {chargeNow}",
+  "@hostReportKpiSavingsNote": {
+    "placeholders": {
+      "scheduled": {
+        "type": "Object"
+      },
+      "chargeNow": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiPeak": "Đỉnh công suất",
+  "hostReportKpiPeakAt": " lúc {time} {date}",
+  "@hostReportKpiPeakAt": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      },
+      "date": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiPeakNote": "Đỉnh {peakKw} kW theo lịch{peakAt} · {pct}% trần {capKw} kW · {overCap} slot vượt trần",
+  "@hostReportKpiPeakNote": {
+    "placeholders": {
+      "peakKw": {
+        "type": "Object"
+      },
+      "peakAt": {
+        "type": "Object"
+      },
+      "pct": {
+        "type": "Object"
+      },
+      "capKw": {
+        "type": "Object"
+      },
+      "overCap": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiOnTime": "Tỷ lệ đúng hạn",
+  "hostReportKpiOnTimeNote": "{onTime}/{done} yêu cầu hoàn thành",
+  "@hostReportKpiOnTimeNote": {
+    "placeholders": {
+      "onTime": {
+        "type": "Object"
+      },
+      "done": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportKpiNoShow": "Tỷ lệ không đến",
+  "hostReportKpiNoShowNote": "{count}/{total} yêu cầu",
+  "@hostReportKpiNoShowNote": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostReportWithoutRefNote": "{count} yêu cầu không còn lịch nên không có mốc Sạc ngay, không tính vào tiết kiệm.",
+  "@hostReportWithoutRefNote": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostFilterPaused": "Bảo trì / ngừng",
+  "hostFilterClosed": "Bị từ chối / khóa",
+  "hostStationCreatedMsg": "Trạm #{id} · {status}",
+  "@hostStationCreatedMsg": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationUpdatedMsg": "Trạm #{id} · {status} · {opt}",
+  "@hostStationUpdatedMsg": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      },
+      "opt": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationStatusOpenTitle": "Mở lại trạm {name}?",
+  "@hostStationStatusOpenTitle": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationStatusMaintTitle": "Đưa cả trạm {name} vào bảo trì?",
+  "@hostStationStatusMaintTitle": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationStatusOfflineTitle": "Ngừng cả trạm {name}?",
+  "@hostStationStatusOfflineTitle": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationStatusOpenBody": "Trạm nhận đặt lịch trở lại. Thao tác này tối ưu lại lịch của cả cụm.",
+  "hostStationStatusDisableBody": "Mọi yêu cầu đã đặt chưa bắt đầu sạc ở trạm sẽ bị hủy và người dùng được thông báo; phiên đang sạc không bị ngắt. Thao tác này tối ưu lại lịch của cả cụm.",
+  "hostStationAffectedCancelled": "{count} yêu cầu bị hủy",
+  "@hostStationAffectedCancelled": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationActionEdit": "Sửa trạm",
+  "hostStationActionMaint": "Bảo trì cả trạm",
+  "hostStationActionOffline": "Ngừng cả trạm",
+  "hostStationActionReopen": "Mở lại trạm",
+  "hostStationActionPorts": "Xem cổng",
+  "hostStationActionSchedule": "Lịch sạc",
+  "hostStationRegisterNew": "Đăng ký trạm mới",
+  "hostStationSearchLabel": "Tìm theo tên, địa chỉ, tỉnh hoặc mã trạm",
+  "hostStationCountSummary": "{visible}/{total} trạm · trạm mới nhất ở đầu",
+  "@hostStationCountSummary": {
+    "placeholders": {
+      "visible": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationEmptyList": "Chưa có trạm đăng ký.",
+  "hostStationEmptyFilter": "Không có trạm khớp bộ lọc.",
+  "hostStationCardMeta": "{address} · {status} · trần {kw} kW",
+  "@hostStationCardMeta": {
+    "placeholders": {
+      "address": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationFormErrRequired": "Vui lòng nhập giá trị.",
+  "hostStationFormErrNumber": "Vui lòng nhập số hợp lệ.",
+  "hostStationFormEditTitle": "Sửa trạm #{id}",
+  "@hostStationFormEditTitle": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationFormNoClusters": "Chưa có cụm điều phối nào đang hoạt động. Liên hệ ADMIN.",
+  "hostStationFormEditHeader": "Cụm #{clusterId} · {status}",
+  "@hostStationFormEditHeader": {
+    "placeholders": {
+      "clusterId": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationFormEditHeaderRejected": "Cụm #{clusterId} · {status} · lưu sẽ gửi duyệt lại",
+  "@hostStationFormEditHeaderRejected": {
+    "placeholders": {
+      "clusterId": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      }
+    }
+  },
+  "hostStationFormFieldCluster": "Cụm điều phối",
+  "hostStationFormFieldName": "Tên trạm",
+  "hostStationFormFieldAddress": "Địa chỉ",
+  "hostStationFormFieldProvince": "Tỉnh/thành",
+  "hostStationFormFieldVehicleType": "Loại xe phục vụ",
+  "hostStationFormOpen24h": "Mở cửa 24 giờ",
+  "hostStationFormOpenTime": "Giờ mở cửa (HH:MM)",
+  "hostStationFormOpenTimeErr": "Nhập giờ dạng HH:MM, ví dụ 06:00.",
+  "hostStationFormCloseTime": "Giờ đóng cửa (HH:MM)",
+  "hostStationFormCloseTimeErr": "Nhập giờ dạng HH:MM, ví dụ 22:00.",
+  "hostStationFormCloseSameErr": "Giờ đóng phải khác giờ mở (hoặc bật Mở cửa 24 giờ).",
+  "hostStationFormPowerCap": "Trần công suất trạm (kW)",
+  "hostStationFormPowerCapErr": "Trần công suất phải lớn hơn 0 (không phải tổng công suất cổng).",
+  "hostStationFormServiceFee": "Phí dịch vụ (đ/phiên)",
+  "hostStationFormServiceFeeErr": "Phí dịch vụ không được âm.",
+  "hostStationFormMaxSession": "Thời lượng phiên tối đa (phút)",
+  "hostStationFormMaxSessionErr": "Nhập số phút nguyên trong khoảng 15–1440.",
+  "hostStationFormPickOnMap": "Chọn vị trí trên bản đồ",
+  "hostStationFormLat": "Vĩ độ · cần khi duyệt trạm",
+  "hostStationFormLatNeedLng": "Nhập cả kinh độ.",
+  "hostStationFormLatRange": "Vĩ độ trong khoảng -90…90.",
+  "hostStationFormLng": "Kinh độ · cần khi duyệt trạm",
+  "hostStationFormLngNeedLat": "Nhập cả vĩ độ.",
+  "hostStationFormLngRange": "Kinh độ trong khoảng -180…180.",
+  "adminCheckOk": "Đạt",
+  "adminCheckWarn": "Cảnh báo",
+  "adminCheckFail": "Lỗi",
+  "adminAuditActClusterCreated": "Tạo cụm",
+  "adminAuditActClusterUpdated": "Sửa cụm",
+  "adminAuditActTariffsReplaced": "Thay biểu giá",
+  "adminAuditActStationCreated": "Đăng ký trạm",
+  "adminAuditActStationUpdated": "Sửa trạm",
+  "adminAuditActStationStatus": "Đổi trạng thái trạm",
+  "adminAuditActStationVerified": "Duyệt trạm",
+  "adminAuditActStationUnverified": "Gỡ duyệt trạm",
+  "adminAuditActStationRejected": "Từ chối trạm",
+  "adminAuditActStationLocked": "Khóa trạm",
+  "adminAuditActPortCreated": "Thêm cổng",
+  "adminAuditActPortStatus": "Đổi trạng thái cổng",
+  "adminAuditEntityCluster": "Cụm điều phối",
+  "adminAuditEntityStation": "Trạm sạc",
+  "adminAuditEntityPort": "Cổng sạc",
+  "adminAuditFilterEntity": "Đối tượng",
+  "adminAuditFilterAllEntities": "Mọi đối tượng",
+  "adminAuditFilterAction": "Thao tác",
+  "adminAuditFilterAllActions": "Mọi thao tác",
+  "adminAuditFilterRole": "Vai trò",
+  "adminAuditFilterAllRoles": "Mọi vai trò",
+  "adminAuditFilterEntityId": "Mã đối tượng",
+  "adminAuditFilterButton": "Lọc",
+  "adminAuditEmpty": "Không có thay đổi nào khớp bộ lọc.",
+  "adminAuditPrevPage": "Trang trước",
+  "adminAuditNextPage": "Trang sau",
+  "adminClustersEditTitle": "Trần công suất cụm #{id}",
+  "@adminClustersEditTitle": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminClustersFieldGridLimit": "Trần công suất cụm (kW)",
+  "adminClustersUpdatedMsg": "Đã đặt trần cụm #{id} là {kw} kW · {opt}",
+  "@adminClustersUpdatedMsg": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      },
+      "opt": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminClustersCreateTitle": "Tạo cụm điều phối",
+  "adminClustersFieldName": "Tên cụm",
+  "adminClustersFieldLat": "Vĩ độ tâm cụm (tùy chọn)",
+  "adminClustersFieldLng": "Kinh độ tâm cụm (tùy chọn)",
+  "adminClustersCreatedMsg": "Đã tạo cụm #{id} {name} · trần {kw} kW",
+  "@adminClustersCreatedMsg": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      },
+      "name": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminClustersCreatedNoTariff": "Đã tạo cụm #{id} {name} · trần {kw} kW · chưa có biểu giá",
+  "@adminClustersCreatedNoTariff": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      },
+      "name": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminClustersCreateButton": "Tạo cụm",
+  "adminClustersNeedsTariffNote": "Cụm mới chưa có biểu giá: chưa duyệt trạm hay đặt lịch được trong cụm này.",
+  "adminClustersConfigureTariff": "Cấu hình biểu giá",
+  "adminClustersEmpty": "Chưa có cụm điều phối.",
+  "adminClustersRowSubtitle": "{status} · Trần cụm {kw} kW",
+  "@adminClustersRowSubtitle": {
+    "placeholders": {
+      "status": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminClustersEditPower": "Chỉnh công suất",
+  "adminReviewApproveTitle": "Duyệt và kích hoạt trạm #{id}?",
+  "@adminReviewApproveTitle": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminReviewApproveMeta": "Cụm #{clusterId}{clusterName} · trần trạm {kw} kW · {ports} cổng hoạt động",
+  "@adminReviewApproveMeta": {
+    "placeholders": {
+      "clusterId": {
+        "type": "Object"
+      },
+      "clusterName": {
+        "type": "Object"
+      },
+      "kw": {
+        "type": "Object"
+      },
+      "ports": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminReviewApproveBody": "Trạm sẽ hiện trên bản đồ và nhận đặt lịch ngay; cụm sẽ được tối ưu lại.",
+  "adminReviewLater": "Để sau",
+  "adminReviewApproveAction": "Duyệt & kích hoạt",
+  "adminReviewFieldReason": "Lý do",
+  "adminReviewRejectTitle": "Từ chối trạm #{id}",
+  "@adminReviewRejectTitle": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminReviewLockTitle": "Khóa trạm #{id} · request đã đặt sẽ bị hủy",
+  "@adminReviewLockTitle": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminReviewActionReject": "Từ chối",
+  "adminReviewActionUnverify": "Gỡ duyệt · chuyển về chờ duyệt",
+  "adminReviewActionUnlock": "Mở khóa",
+  "adminReviewActionLock": "Khóa trạm",
+  "adminReviewEmpty": "Chưa có trạm ở trạng thái này.",
+  "adminReviewStationMeta": "{address} · Cụm #{clusterId} · {status}",
+  "@adminReviewStationMeta": {
+    "placeholders": {
+      "address": {
+        "type": "Object"
+      },
+      "clusterId": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminReviewRefCoords": "Tọa độ tham khảo · {lat}, {lng}",
+  "@adminReviewRefCoords": {
+    "placeholders": {
+      "lat": {
+        "type": "Object"
+      },
+      "lng": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminReviewNeedCoords": "Cần đủ vĩ độ và kinh độ để duyệt.",
+  "adminForecastTitle": "Dự báo nhu cầu sạc",
+  "adminForecastNoHoldout": "Chưa có sai số holdout",
+  "adminForecastMetrics": "MAE {mae} · RMSE {rmse} lượt/giờ",
+  "@adminForecastMetrics": {
+    "placeholders": {
+      "mae": {
+        "type": "Object"
+      },
+      "rmse": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminForecastLabelSim": "Nhãn: Dự báo · dữ liệu Mô phỏng",
+  "adminForecastLabelReal": "Nhãn: Dự báo · từ lượt check-in thực tế",
+  "adminForecastDisclaimer": "Mô phỏng: dự báo số lượt sạc 24 giờ theo lịch sử check-in của cụm. Không dùng để điều khiển công suất.",
+  "adminForecastClusterLabel": "Cụm",
+  "adminForecastModelLabel": "Mô hình yêu cầu",
+  "adminForecastUseSimTitle": "Dùng lịch sử mô phỏng",
+  "adminForecastUseSimSub": "Thêm lượt check-in mô phỏng vào dữ liệu huấn luyện; kết quả mang nhãn Mô phỏng.",
+  "adminForecastRunning": "Đang chạy…",
+  "adminForecastRunBtn": "Chạy dự báo AI",
+  "adminForecastRetrainBtn": "Huấn luyện lại mô hình",
+  "adminForecastNoHistoryTitle": "Chưa có lịch sử check-in để dự báo",
+  "adminForecastNoHistoryWithSim": "Cụm này chưa có lượt check-in nào, kể cả dữ liệu mô phỏng. Hãy nạp lịch sử mô phỏng (bước seed) rồi thử lại.",
+  "adminForecastNoHistoryRealOnly": "Cụm này chưa có lượt check-in thực tế. Bật \"Dùng lịch sử mô phỏng\" để thử mô hình với dữ liệu mô phỏng.",
+  "adminForecastEnableSimBtn": "Bật dữ liệu mô phỏng",
+  "adminForecastTrainedHeader": "Đã huấn luyện {hours} giờ lịch sử · Tốt nhất: {best}",
+  "@adminForecastTrainedHeader": {
+    "placeholders": {
+      "hours": {
+        "type": "Object"
+      },
+      "best": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminForecastResultHeader": "Cụm #{clusterId} · Mô hình đã dùng: {model} · chạy {seconds} giây",
+  "@adminForecastResultHeader": {
+    "placeholders": {
+      "clusterId": {
+        "type": "Object"
+      },
+      "model": {
+        "type": "Object"
+      },
+      "seconds": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminForecastArrivalsUnit": "{count} lượt",
+  "@adminForecastArrivalsUnit": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffTitle": "Biểu giá điện theo cụm",
+  "adminTariffErrPrice": "{day} dòng {row}: giá điện phải là số không âm",
+  "@adminTariffErrPrice": {
+    "placeholders": {
+      "day": {
+        "type": "Object"
+      },
+      "row": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffErrClock": "{day} dòng {row}: giờ phải có dạng HH:MM",
+  "@adminTariffErrClock": {
+    "placeholders": {
+      "day": {
+        "type": "Object"
+      },
+      "row": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffErrEndBeforeStart": "{day}: giờ kết thúc phải sau giờ bắt đầu ({start})",
+  "@adminTariffErrEndBeforeStart": {
+    "placeholders": {
+      "day": {
+        "type": "Object"
+      },
+      "start": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffIssueOverlap": "chồng",
+  "adminTariffIssueGap": "hở",
+  "adminTariffErrGapOverlap": "{day}: biểu giá bị {issue} tại {time}",
+  "@adminTariffErrGapOverlap": {
+    "placeholders": {
+      "day": {
+        "type": "Object"
+      },
+      "issue": {
+        "type": "Object"
+      },
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffErrCover24h": "{day}: biểu giá phải phủ tới 24:00",
+  "@adminTariffErrCover24h": {
+    "placeholders": {
+      "day": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffErrNeedMonSatSun": "Biểu giá phải có đủ Thứ 2 – Thứ 7 và Chủ nhật",
+  "adminTariffErrDateFmt": "Ngày hiệu lực phải có dạng YYYY-MM-DD",
+  "adminTariffErrDatePast": "Ngày hiệu lực không được ở quá khứ",
+  "adminTariffSavedMsg": "Đã lưu {count} khung giá, hiệu lực từ {validFrom} · {opt}",
+  "@adminTariffSavedMsg": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "validFrom": {
+        "type": "Object"
+      },
+      "opt": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffIntroNote": "Lưu sẽ thay toàn bộ biểu giá của cụm từ ngày hiệu lực. Mỗi loại ngày phải phủ kín 00:00–24:00, không hở, không chồng. Bộ cũ được đóng lại để giữ lịch sử; sau khi lưu, cụm được tối ưu lại theo giá mới.",
+  "adminTariffConvertedNote": "Cụm đang dùng biểu giá WEEKDAY/WEEKEND. Editor đã chép sang MON_SAT/SUNDAY; hãy kiểm tra giá thứ Bảy trước khi lưu.",
+  "adminTariffEditorHeading": "Soạn biểu giá",
+  "adminTariffHolidayNote": "Khung ngày lễ được lưu nhưng chưa được áp dụng khi tính lịch (chưa có lịch ngày lễ). Để trống nếu không dùng.",
+  "adminTariffDayEmpty": "{day} chưa có khung giá.",
+  "@adminTariffDayEmpty": {
+    "placeholders": {
+      "day": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffAddWindow": "Thêm khung",
+  "adminTariffValidFromLabel": "Ngày hiệu lực (YYYY-MM-DD)",
+  "adminTariffValidationHeader": "Chưa lưu, biểu giá còn lỗi:\n{errors}",
+  "@adminTariffValidationHeader": {
+    "placeholders": {
+      "errors": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminTariffSaveBtn": "Lưu biểu giá",
+  "adminTariffDiscardTitle": "Bỏ biểu giá đang soạn?",
+  "adminTariffDiscardBody": "Biểu giá đang soạn chưa được lưu. Rời đi sẽ mất các thay đổi này.",
+  "adminTariffStayBtn": "Ở lại",
+  "adminTariffDiscardBtn": "Bỏ thay đổi",
+  "adminTariffFieldStart": "Bắt đầu",
+  "adminTariffFieldEnd": "Kết thúc",
+  "adminTariffFieldBand": "Khung",
+  "adminTariffFieldPrice": "Giá (đ/kWh)",
+  "adminTariffRemoveTooltip": "Xóa khung",
+  "adminTariffCurrentHeading": "Khung giá đang có hiệu lực hôm nay",
+  "adminTariffCurrentEmpty": "Chưa có biểu giá cho cụm này.",
+  "adminSolverEyebrow": "Quản trị · optimization_job & optimization_run",
+  "adminSolverTitle": "Giám sát solver & hàng đợi",
+  "adminSolverReload": "Tải lại",
+  "adminSolverClusterFallback": "Cụm #{id}",
+  "@adminSolverClusterFallback": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverStaleItem": "{cluster} (từ {time})",
+  "@adminSolverStaleItem": {
+    "placeholders": {
+      "cluster": {
+        "type": "Object"
+      },
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverStaleBanner": "Có event chờ hơn 1 giờ chưa được xử lý: {items}. Kiểm tra worker và hàng đợi tối ưu.",
+  "@adminSolverStaleBanner": {
+    "placeholders": {
+      "items": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverFallbackThreshold": "số request vượt ngưỡng của bộ giải chính",
+  "adminSolverFallbackTime": "bộ giải chính hết thời gian cho phép",
+  "adminSolverFallbackSeed": "bộ giải chính không cải thiện được nghiệm ban đầu",
+  "adminSolverFallbackError": "bộ giải chính gặp lỗi",
+  "adminSolverAckFailed": "Không đánh dấu được: {message}",
+  "@adminSolverAckFailed": {
+    "placeholders": {
+      "message": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverDeadUrgent": "{count} event hết lượt thử (DEAD) chưa có lượt tối ưu nào chạy sau đó{clusters}. Kiểm tra AI Engine và worker rồi tối ưu lại cụm.{covered}",
+  "@adminSolverDeadUrgent": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "clusters": {
+        "type": "Object"
+      },
+      "covered": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverDeadCoveredExtra": " {count} event DEAD khác đã được lượt tối ưu sau phản ánh.",
+  "@adminSolverDeadCoveredExtra": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverDeadCoveredOnly": "{count} event hết lượt thử (DEAD) đã được lượt tối ưu chạy sau đó phản ánh vào lịch; lịch hiện tại không bị ảnh hưởng.",
+  "@adminSolverDeadCoveredOnly": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverAckButton": "Đã xử lý",
+  "adminSolverKpiQueueDepth": "Độ sâu hàng đợi",
+  "adminSolverKpiQueueNote": "{pending} chờ · {retrying} thử lại · {dead} event hết lượt thử",
+  "@adminSolverKpiQueueNote": {
+    "placeholders": {
+      "pending": {
+        "type": "Object"
+      },
+      "retrying": {
+        "type": "Object"
+      },
+      "dead": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverKpiJobs": "Job chờ / đang chạy",
+  "adminSolverKpiJobsNote": "Job lỗi chưa xếp lại: {failed}",
+  "@adminSolverKpiJobsNote": {
+    "placeholders": {
+      "failed": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverKpiFallback": "FALLBACK / tổng run",
+  "adminSolverNoRunsYet": "Chưa có lượt tối ưu",
+  "adminSolverKpiSolveMs": "solve_ms trung bình",
+  "adminSolverKpiSolveMsNote": "Cao nhất {max} · do AI báo, không gồm độ trễ API",
+  "@adminSolverKpiSolveMsNote": {
+    "placeholders": {
+      "max": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverQueueCardTitle": "Hàng đợi theo cụm",
+  "adminSolverUpdatedAt": "Cập nhật {time}",
+  "@adminSolverUpdatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminSolverColDepth": "Độ sâu",
+  "adminSolverColQueued": "Job chờ",
+  "adminSolverColRunning": "Đang chạy",
+  "adminSolverColFailed": "Job lỗi",
+  "adminSolverColPendingEvents": "Event chờ",
+  "adminSolverColRetrying": "Thử lại",
+  "adminSolverColDead": "Hết lượt",
+  "adminSolverColOldest": "Event cũ nhất",
+  "adminSolverQueueFootnote": "Độ sâu = event chờ + event chờ thử lại. Nhiều event cùng cụm được gom (coalesce) thành một job; event hết lượt thử không tính vào độ sâu.",
+  "adminSolverJobsCardTitle": "Job tối ưu gần đây",
+  "adminSolverJobsEmpty": "Chưa có job tối ưu nào.",
+  "adminSolverColTrigger": "Kích hoạt",
+  "adminSolverColAttempts": "Thử",
+  "adminSolverColQueuedAt": "Xếp hàng",
+  "adminSolverColStatus": "Trạng thái",
+  "adminSolverRunsCardTitle": "Các lần chạy gần đây",
+  "adminSolverRunsSubtitle": "Lượt vận hành, không gồm benchmark",
+  "adminSolverRunsEmpty": "Chưa có lượt tối ưu vận hành nào.",
+  "adminSolverColAlgorithm": "Thuật toán",
+  "adminSolverColShortfall": "Thiếu kWh",
+  "adminSolverColStartedAt": "Lúc",
+  "adminSolverRunsFootnote": "FEASIBLE: lịch hợp lệ nhưng chưa chứng minh tối ưu · FALLBACK: dùng LLF, kèm lý do AI trả · INFEASIBLE/ERROR: không phát lịch.",
+  "adminSolverLeaseExpired": "lease hết hạn – worker có thể đã dừng",
+  "adminSolverErrorFallbackCode": "LỖI",
+  "adminSolverRetryAt": "Thử lại lúc {time}",
+  "@adminSolverRetryAt": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchMilpLimitNote": "MILP_MPC giải cả cụm bằng SCIP (chọn cả cổng), chỉ dùng để đối chiếu và kiểm chứng bài nhỏ; hệ thống xếp lịch bằng MASTER_LP. Số đo 14/12/2026 (seed 42, giá TOU, 10 s mỗi cụm, Intel i5-13420H): bài 8 request giải tối ưu; trên 22 kịch bản benchmark (47–344 request mỗi cụm) MILP_MPC tự xếp được 1/34 cụm (59 request), 30 cụm trả lịch LLF (FALLBACK), 3 cụm trên 250 request chuyển sang MASTER_LP.",
+  "adminBenchErrScenariosTimeout": "Máy chủ không trả danh sách kịch bản trong 10 giây.",
+  "adminBenchErrScenariosLoad": "Không tải được danh sách kịch bản benchmark.",
+  "adminBenchRunningProgress": "Đang chạy {algorithm} ({index}/{total}) · {requests} request",
+  "@adminBenchRunningProgress": {
+    "placeholders": {
+      "algorithm": {
+        "type": "Object"
+      },
+      "index": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      },
+      "requests": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchErrRunTimeout": "Máy chủ chưa trả kết quả sau 125 giây.",
+  "adminBenchErrRunFailed": "Không thể chạy benchmark cho kịch bản đã chọn.",
+  "adminBenchErrReportFormat": "Báo cáo benchmark bị thiếu hoặc sai định dạng. {message}",
+  "@adminBenchErrReportFormat": {
+    "placeholders": {
+      "message": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchErrReportTimeout": "Máy chủ benchmark không phản hồi trong 10 giây. Hãy thử tải lại.",
+  "adminBenchErrUnauthorized": "Hãy đăng nhập bằng tài khoản quản trị để xem benchmark.",
+  "adminBenchErrForbidden": "Tài khoản hiện tại không có quyền xem benchmark.",
+  "adminBenchErrNotFound": "Máy chủ không cung cấp dữ liệu benchmark.",
+  "adminBenchErrServer": "Máy chủ không tải được benchmark. {message}",
+  "@adminBenchErrServer": {
+    "placeholders": {
+      "message": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchErrConnect": "Không kết nối được máy chủ benchmark. Kiểm tra backend và địa chỉ API, rồi thử tải lại.",
+  "adminBenchTariffTouEvnExact": "TOU EVN hạ áp 1.620 / 2.700 / 4.212 đ/kWh",
+  "adminBenchTariffFlatExact": "Giá phẳng 2.700 đ/kWh (giả định)",
+  "adminBenchTariffFixed": "Cố định {prices} đ/kWh",
+  "@adminBenchTariffFixed": {
+    "placeholders": {
+      "prices": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchTariffTouEvn": "TOU EVN hạ áp {prices} đ/kWh",
+  "@adminBenchTariffTouEvn": {
+    "placeholders": {
+      "prices": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchTariffTouAssumed": "TOU giả định {prices} đ/kWh",
+  "@adminBenchTariffTouAssumed": {
+    "placeholders": {
+      "prices": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchSourceDb": "Nguồn: DB (bảng benchmark_result)",
+  "adminBenchSourceFile": "Nguồn: file benchmark_real.json",
+  "adminBenchSourceOther": "Nguồn: {source}",
+  "@adminBenchSourceOther": {
+    "placeholders": {
+      "source": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchMeasuredReal": "Đo thật",
+  "adminBenchCodeVersionMissing": "code_version chưa ghi",
+  "adminBenchClusterItem": "Cụm {id} · {algo} · {status}",
+  "@adminBenchClusterItem": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      },
+      "algo": {
+        "type": "Object"
+      },
+      "status": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchRunnableBadge": "Chạy được",
+  "adminBenchNotRunnableBadge": "Chỉ có mô tả · không chạy được",
+  "adminBenchRealDataTag": "Dữ liệu thật",
+  "adminBenchScenarioId": "Mã {id}",
+  "@adminBenchScenarioId": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchNotInDb": "Chưa đăng ký trong DB",
+  "adminBenchSavedRuns": "{count} lượt đã lưu",
+  "@adminBenchSavedRuns": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchScenarioCardTitle": "Kịch bản",
+  "adminBenchPage20Title": "Ca kiểm chuẩn Trang 20 (snapshot gửi kèm)",
+  "adminBenchPage20Details": "Mô phỏng · 4 request, báo cáo mục 16.5 · đăng ký vào DB sau lần chạy đầu tiên",
+  "adminBenchNotRunnableNote": "Kịch bản này chỉ có mô tả (chưa có dữ liệu đầu vào cho AI Engine) nên không chạy được. Chọn kịch bản có nhãn \"Chạy được\".",
+  "adminBenchRepeatsLabel": "Số lần lặp",
+  "adminBenchAlgosFallbackNote": "Chưa đọc được danh sách thuật toán từ AI Engine; đang hiện các thuật toán theo hợp đồng API.",
+  "adminBenchLargeScenarioNote": "Kịch bản lớn chạy lần lượt từng thuật toán, mỗi cụm một lượt giải; có thể mất vài phút.",
+  "adminBenchPickAtLeastOne": "Chọn ít nhất một thuật toán.",
+  "adminBenchRunningBtn": "Đang chạy benchmark…",
+  "adminBenchRunBtn": "Chạy benchmark",
+  "adminBenchLatestRunTitle": "Lượt chạy vừa lưu · {name}",
+  "@adminBenchLatestRunTitle": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchLatestRunMeta": "code_version {version} · seed {seed} · {repeats} lần lặp · chờ API {wait} (gồm mạng, khác solve_ms)",
+  "@adminBenchLatestRunMeta": {
+    "placeholders": {
+      "version": {
+        "type": "Object"
+      },
+      "seed": {
+        "type": "Object"
+      },
+      "repeats": {
+        "type": "Object"
+      },
+      "wait": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchNotImplemented": "AI Engine chưa hỗ trợ: {list} (không lưu).",
+  "@adminBenchNotImplemented": {
+    "placeholders": {
+      "list": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchLatestItemSub": "Thực chạy {actual} · thời gian giải TB {avg}",
+  "@adminBenchLatestItemSub": {
+    "placeholders": {
+      "actual": {
+        "type": "Object"
+      },
+      "avg": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchHistoryTitleAll": "Kết quả đo · {count} lượt",
+  "@adminBenchHistoryTitleAll": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchHistoryTitleScenario": "Kết quả đo · {count} lượt · kịch bản {id}",
+  "@adminBenchHistoryTitleScenario": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "adminBenchEyebrow": "Quản trị · số đo từ máy chủ",
+  "adminBenchTitle": "Benchmark thuật toán",
+  "adminBenchSimLabel": "Kịch bản mô phỏng",
+  "adminBenchLoadingBtn": "Đang tải…",
+  "adminBenchRetryLoad": "Thử tải lại",
+  "adminBenchEmptyData": "Chưa có dữ liệu benchmark thật. Máy chủ chưa cung cấp báo cáo có kết quả.",
+  "adminBenchFileSourceNote": "Bảng benchmark_result còn rỗng: đang hiển thị báo cáo đo sẵn từ file benchmark_real.json. Chạy một kịch bản để lưu kết quả vào DB.",
+  "adminBenchShowAllScenarios": "Xem mọi kịch bản",
+  "adminBenchColScenario": "Kịch bản / request",
+  "adminBenchColTariff": "Biểu giá",
+  "adminBenchColReqAlgo": "Thuật toán yêu cầu",
+  "adminBenchColActualAlgo": "Thuật toán thực chạy",
+  "adminBenchColOnTime": "Đúng hạn",
+  "adminBenchColCost": "Chi phí VND",
+  "adminBenchColPeak": "Đỉnh kW",
+  "adminBenchColCapViol": "Vượt trần",
+  "adminBenchColStatusReason": "Trạng thái / lý do",
+  "adminBenchColProvenance": "Nhãn · code_version",
+  "adminBenchLlfThroughput": "{milestone}\nbài test thông lượng LLF",
+  "@adminBenchLlfThroughput": {
+    "placeholders": {
+      "milestone": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltTitle": "Gợi ý giờ khác rẻ hơn",
+  "bookingAltSubtitle": "Cùng trạm, giữ nguyên thời lượng đỗ. Tiết kiệm so với AI đề xuất trong khoảng đỗ hiện tại.",
+  "bookingAltWindow": "Đến {start}–{end}",
+  "@bookingAltWindow": {
+    "placeholders": {
+      "start": {
+        "type": "Object"
+      },
+      "end": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltTariffPrice": "Giá {tier} {price}",
+  "@bookingAltTariffPrice": {
+    "placeholders": {
+      "tier": {
+        "type": "Object"
+      },
+      "price": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltSaving": "Tiết kiệm khoảng {amount}",
+  "@bookingAltSaving": {
+    "placeholders": {
+      "amount": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltSavingWithPct": "Tiết kiệm khoảng {amount} ({percent}%)",
+  "@bookingAltSavingWithPct": {
+    "placeholders": {
+      "amount": {
+        "type": "Object"
+      },
+      "percent": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltQuoteAction": "Xem báo giá khung này",
+  "bookingAltHint": "Bấm một khung để xem báo giá mới; giờ đỗ hiện tại chỉ đổi khi báo giá thành công."
+}
