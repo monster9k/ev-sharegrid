@@ -365,6 +365,143 @@ void main() {
       expect(find.textContaining('không đổi giờ'), findsWidgets);
       expect(find.byKey(const ValueKey('cancel-action-btn')), findsOneWidget);
     });
+
+    testWidgets(
+      'AI đề xuất có phí dịch vụ 10.000 đ không hiện Đắt hơn AI đề xuất',
+      (tester) async {
+        await _open(
+          tester,
+          _schedule(
+            firstSlot: '2026-12-16T09:00:00+07:00',
+            extra: {
+              'option_kind': 'AI_RECOMMENDED',
+              'estimated_cost_vnd': 55845.0,
+              'service_fee_vnd': 10000.0,
+              'idle_fee_vnd': 0.0,
+              'total_vnd': 65845.0,
+              'ai_recommended_cost_vnd': 55845.0,
+              'reference_cost_vnd': 55845.0,
+              'savings_vnd': 0.0,
+              'price_breakdown': [
+                {
+                  'from': '2026-12-16T09:00:00+07:00',
+                  'to': '2026-12-16T09:30:00+07:00',
+                  'tariff_tier': 'NORMAL',
+                  'unit_price_vnd': 2700.0,
+                  'energy_kwh': 20.68,
+                  'cost_vnd': 55845.0,
+                },
+              ],
+            },
+          ),
+        );
+
+        expect(find.textContaining('Đắt hơn AI đề xuất'), findsNothing);
+        expect(find.text('65.845 đ'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'lịch tự chọn đắt hơn 5.000 đ tiền điện hiện Đắt hơn AI đề xuất 5.000 đ',
+      (tester) async {
+        await _open(
+          tester,
+          _schedule(
+            firstSlot: '2026-12-16T09:00:00+07:00',
+            extra: {
+              'option_kind': 'CHARGE_NOW',
+              'estimated_cost_vnd': 60845.0,
+              'service_fee_vnd': 10000.0,
+              'idle_fee_vnd': 0.0,
+              'total_vnd': 70845.0,
+              'ai_recommended_cost_vnd': 55845.0,
+              'reference_cost_vnd': 60845.0,
+              'savings_vnd': 0.0,
+              'price_breakdown': [
+                {
+                  'from': '09:00',
+                  'to': '09:30',
+                  'tariff_tier': 'NORMAL',
+                  'unit_price_vnd': 2700.0,
+                  'energy_kwh': 22.54,
+                  'cost_vnd': 60845.0,
+                },
+              ],
+            },
+          ),
+        );
+
+        expect(find.text('Đắt hơn AI đề xuất 5.000 đ'), findsOneWidget);
+        expect(find.textContaining('15.000 đ'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'price_breakdown dạng ISO 8601 định dạng thành 09:00–09:30 giờ Việt Nam',
+      (tester) async {
+        await _open(
+          tester,
+          _schedule(
+            firstSlot: '2026-12-16T09:00:00+07:00',
+            extra: {
+              'option_kind': 'AI_RECOMMENDED',
+              'estimated_cost_vnd': 55845.0,
+              'service_fee_vnd': 10000.0,
+              'total_vnd': 65845.0,
+              'ai_recommended_cost_vnd': 55845.0,
+              'savings_vnd': 0.0,
+              'price_breakdown': [
+                {
+                  'from': '2026-12-16T09:00:00+07:00',
+                  'to': '2026-12-16T09:30:00+07:00',
+                  'tariff_tier': 'NORMAL',
+                  'unit_price_vnd': 2700.0,
+                  'energy_kwh': 20.68,
+                  'cost_vnd': 55845.0,
+                },
+              ],
+            },
+          ),
+        );
+
+        expect(find.text('09:00–09:30 · Bình thường'), findsOneWidget);
+        expect(find.textContaining('2026-12-16T09:00:00'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'lịch tự chọn có tiền điện bằng AI đề xuất kèm phí dịch vụ không ghi Đắt hơn',
+      (tester) async {
+        await _open(
+          tester,
+          _schedule(
+            firstSlot: '2026-12-16T18:00:00+07:00',
+            extra: {
+              'option_kind': 'CHARGE_NOW',
+              'estimated_cost_vnd': 130677.0,
+              'service_fee_vnd': 10000.0,
+              'total_vnd': 140677.0,
+              'ai_recommended_cost_vnd': 130677.0,
+              'reference_cost_vnd': 130677.0,
+              'savings_vnd': 0.0,
+              'price_breakdown': [
+                {
+                  'from': '18:00',
+                  'to': '18:45',
+                  'tariff_tier': 'PEAK',
+                  'unit_price_vnd': 4212.0,
+                  'energy_kwh': 31.02,
+                  'cost_vnd': 130677.0,
+                },
+              ],
+            },
+          ),
+        );
+
+        expect(find.textContaining('Đắt hơn AI đề xuất'), findsNothing);
+        expect(find.text('18:00–18:45 · Cao điểm'), findsOneWidget);
+      },
+    );
   });
 
   group('theo trạng thái request', () {

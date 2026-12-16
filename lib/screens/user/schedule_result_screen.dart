@@ -265,7 +265,14 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
   List<Map<String, dynamic>> get _priceBreakdown {
     final raw = _summary['price_breakdown'];
     if (raw is List && raw.isNotEmpty) {
-      return raw.whereType<Map>().map(Map<String, dynamic>.from).toList();
+      return raw.whereType<Map>().map((entry) {
+        final item = Map<String, dynamic>.from(entry);
+        return {
+          ...item,
+          'from': _formatBreakdownTime(item['from']),
+          'to': _formatBreakdownTime(item['to']),
+        };
+      }).toList();
     }
     final rows = _slotRows;
     if (rows.isEmpty) return const [];
@@ -475,6 +482,7 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
       isDone ? summary['soc_end'] : summary['expected_soc'],
     );
     final breakdown = _priceBreakdown;
+    final hasBreakdownCost = breakdown.any((r) => asNum(r['cost_vnd']) != null);
     final breakdownSum = breakdown.fold<double>(
       0,
       (sum, row) => sum + ((asNum(row['cost_vnd']) ?? 0).toDouble()),
@@ -484,6 +492,9 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
     final energyCost = isDone
         ? (asNum(summary['actual_cost_vnd']) ?? breakdownSum).toDouble()
         : (asNum(summary['estimated_cost_vnd']) ?? breakdownSum).toDouble();
+    final comparisonEnergyCost =
+        asNum(summary['energy_cost_vnd'])?.toDouble() ??
+        (hasBreakdownCost ? breakdownSum : energyCost);
     final totalVnd =
         asNum(summary['total_vnd'])?.toDouble() ??
         ((breakdownSum > 0 ? breakdownSum : energyCost) + serviceFee + idleFee);
@@ -761,6 +772,8 @@ class _ScheduleResultScreenState extends State<ScheduleResultScreen> {
             serviceFeeVnd: serviceFee,
             idleFeeVnd: idleFee,
             totalVnd: totalVnd,
+            energyCostVnd: comparisonEnergyCost,
+            optionKind: optionKind,
             referenceCostVnd: referenceCost,
             savingsVnd: savingsVnd,
             aiRecommendedCostVnd: aiRecommendedCost,
@@ -1198,6 +1211,15 @@ class _MetricTile extends StatelessWidget {
   );
 }
 
+String _formatBreakdownTime(dynamic raw) {
+  final text = raw?.toString().trim() ?? '';
+  if (text.isEmpty) return '—';
+  if (RegExp(r'^\d{2}:\d{2}$').hasMatch(text)) return text;
+  final parsed = DateTime.tryParse(text);
+  if (parsed != null) return formatVietnamTime(parsed);
+  return text;
+}
+
 class ScheduleCostCard extends StatelessWidget {
   const ScheduleCostCard({
     super.key,
@@ -1206,6 +1228,8 @@ class ScheduleCostCard extends StatelessWidget {
     required this.serviceFeeVnd,
     required this.idleFeeVnd,
     required this.totalVnd,
+    this.energyCostVnd,
+    this.optionKind,
     this.referenceCostVnd,
     this.savingsVnd,
     this.aiRecommendedCostVnd,
@@ -1216,6 +1240,8 @@ class ScheduleCostCard extends StatelessWidget {
   final num serviceFeeVnd;
   final num idleFeeVnd;
   final num totalVnd;
+  final num? energyCostVnd;
+  final String? optionKind;
   final num? referenceCostVnd;
   final num? savingsVnd;
   final num? aiRecommendedCostVnd;
@@ -1227,21 +1253,40 @@ class ScheduleCostCard extends StatelessWidget {
     _ => AppColors.muted,
   };
 
+  double get _effectiveEnergyCostVnd {
+    var sum = 0.0;
+    var hasBreakdownCost = false;
+    for (final item in priceBreakdown) {
+      final cost = asNum(item['cost_vnd']);
+      if (cost != null) {
+        sum += cost.toDouble();
+        hasBreakdownCost = true;
+      }
+    }
+    if (hasBreakdownCost) return sum;
+    if (energyCostVnd != null) return energyCostVnd!.toDouble();
+    return math.max(
+      0.0,
+      totalVnd.toDouble() - serviceFeeVnd.toDouble() - idleFeeVnd.toDouble(),
+    );
+  }
+
   String? _comparisonNote() {
-    if (aiRecommendedCostVnd != null &&
-        totalVnd.toDouble() - aiRecommendedCostVnd!.toDouble() >= 1) {
-      final extra = (totalVnd.toDouble() - aiRecommendedCostVnd!.toDouble())
-          .round();
-      return 'Đắt hơn AI đề xuất ${formatVnd(extra)}';
+    final isAiRecommended = optionKind?.toUpperCase() == 'AI_RECOMMENDED';
+    if (!isAiRecommended && aiRecommendedCostVnd != null) {
+      final diff = _effectiveEnergyCostVnd - aiRecommendedCostVnd!.toDouble();
+      if (diff >= 1) {
+        return 'Đắt hơn AI đề xuất ${formatVnd(diff.round())}';
+      }
     }
     if (savingsVnd != null && savingsVnd!.toDouble() >= 1) {
       return 'Tiết kiệm ${formatVnd(savingsVnd!)} so với Sạc ngay';
     }
-    if (referenceCostVnd != null &&
-        referenceCostVnd!.toDouble() - totalVnd.toDouble() >= 1) {
-      final saved = (referenceCostVnd!.toDouble() - totalVnd.toDouble())
-          .round();
-      return 'Tiết kiệm ${formatVnd(saved)} so với Sạc ngay';
+    if (savingsVnd == null && referenceCostVnd != null) {
+      final saved = referenceCostVnd!.toDouble() - _effectiveEnergyCostVnd;
+      if (saved >= 1) {
+        return 'Tiết kiệm ${formatVnd(saved.round())} so với Sạc ngay';
+      }
     }
     return null;
   }
@@ -1279,7 +1324,7 @@ class ScheduleCostCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${item['from'] ?? '—'}–${item['to'] ?? '—'} · ${tariffBandLabel(item['tariff_tier'])}',
+                          '${_formatBreakdownTime(item['from'])}–${_formatBreakdownTime(item['to'])} · ${tariffBandLabel(item['tariff_tier'])}',
                           style: AppFonts.body(
                             size: 13,
                             weight: FontWeight.w600,
