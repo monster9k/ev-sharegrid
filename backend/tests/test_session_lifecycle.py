@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import psycopg2
+import psycopg2.errors
 import pytest
 from fastapi.testclient import TestClient
 
@@ -399,6 +401,72 @@ def test_late_arrival_needs_exactly_one_of_delay_or_eta(booked):
     assert CLIENT.post(f"/api/v1/requests/{booked['request_id']}/late", json={}).status_code == 422
     both = {"delay_minutes": 15, "new_arrival_time": booked["arrival"].isoformat()}
     assert CLIENT.post(f"/api/v1/requests/{booked['request_id']}/late", json=both).status_code == 422
+
+
+def lock_window(db_conn, request_id, start, end):
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            "UPDATE charging_request SET option_kind = 'AI_RECOMMENDED', charge_window_start = %s, "
+            "charge_window_end = %s, window_locked = TRUE WHERE request_id = %s",
+            (start, end, request_id),
+        )
+    db_conn.commit()
+
+
+def test_late_arrival_drops_a_locked_window_that_starts_before_the_new_arrival(booked, db_conn):
+    lock_window(db_conn, booked["request_id"], booked["arrival"], booked["arrival"] + timedelta(minutes=30))
+    as_user(booked["user_id"])
+
+    response = CLIENT.post(f"/api/v1/requests/{booked['request_id']}/late", json={"delay_minutes": 15})
+
+    assert response.status_code == 200, response.text
+    assert fetch(
+        db_conn,
+        "SELECT arrival_time, charge_window_start, charge_window_end, window_locked "
+        "FROM charging_request WHERE request_id = %s",
+        (booked["request_id"],),
+    ) == [(booked["arrival"] + timedelta(minutes=15), None, None, False)]
+
+
+def test_late_arrival_keeps_a_locked_window_that_still_starts_after_the_new_arrival(booked, db_conn):
+    start = booked["arrival"] + timedelta(minutes=60)
+    lock_window(db_conn, booked["request_id"], start, start + timedelta(minutes=30))
+    as_user(booked["user_id"])
+
+    response = CLIENT.post(f"/api/v1/requests/{booked['request_id']}/late", json={"delay_minutes": 15})
+
+    assert response.status_code == 200, response.text
+    assert fetch(
+        db_conn,
+        "SELECT charge_window_start, charge_window_end, window_locked FROM charging_request WHERE request_id = %s",
+        (booked["request_id"],),
+    ) == [(start, start + timedelta(minutes=30), True)]
+
+
+def test_session_action_reports_a_lost_database_as_unavailable(booked, monkeypatch):
+    def lost(*args, **kwargs):
+        raise psycopg2.OperationalError("server closed the connection unexpectedly")
+
+    monkeypatch.setattr(sessions, "transition", lost)
+    as_user(booked["user_id"])
+
+    response = CLIENT.post(f"/api/v1/requests/{booked['request_id']}/late", json={"delay_minutes": 15})
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_session_action_does_not_blame_the_database_for_other_failures(booked, monkeypatch):
+    def broken(*args, **kwargs):
+        raise psycopg2.errors.CheckViolation("chk_request_charge_window")
+
+    monkeypatch.setattr(sessions, "transition", broken)
+    as_user(booked["user_id"])
+
+    response = CLIENT.post(f"/api/v1/requests/{booked['request_id']}/late", json={"delay_minutes": 15})
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "SESSION_ACTION_FAILED"
 
 
 def test_late_arrival_is_rejected_once_charging(charging):
