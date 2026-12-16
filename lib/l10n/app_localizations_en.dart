@@ -3546,4 +3546,38 @@ class AppLocalizationsEn extends AppLocalizations {
   String adminBenchLlfThroughput(Object milestone) {
     return '$milestone\nLLF throughput test';
   }
+
+  @override
+  String get bookingAltTitle => 'Cheaper arrival times';
+
+  @override
+  String get bookingAltSubtitle =>
+      'Same station, same parking duration. Savings vs. AI recommended in your current window.';
+
+  @override
+  String bookingAltWindow(Object start, Object end) {
+    return 'Arrive $start–$end';
+  }
+
+  @override
+  String bookingAltTariffPrice(Object tier, Object price) {
+    return '$tier $price';
+  }
+
+  @override
+  String bookingAltSaving(Object amount) {
+    return 'Save ~$amount';
+  }
+
+  @override
+  String bookingAltSavingWithPct(Object amount, Object percent) {
+    return 'Save ~$amount ($percent%)';
+  }
+
+  @override
+  String get bookingAltQuoteAction => 'Quote this window';
+
+  @override
+  String get bookingAltHint =>
+      'Tap a window to view a new quote; your parking time updates only if the quote succeeds.';
 }

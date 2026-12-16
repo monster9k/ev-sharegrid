@@ -9,10 +9,11 @@ Tài liệu bổ sung hợp đồng API cho các endpoint mới và trường m�
   - `snapshot`: giống `POST /ai/optimize` (`cluster_id`, `grid_limit_kw`, `snapshot_time`, `stations[]`, `requests[]`, `tariffs[]` có thêm `tariff_tier`).
   - `request`: `station_id`, `arrival_time`, `departure_time`, `energy_needed_kwh`, `max_kw`, `connector_type`, `soc_now`, `soc_target`, `battery_kwh`, `eta`, tùy chọn `exclude_request_id`.
   - `custom_start` (tùy chọn, top-level): ISO 8601 bước 15 phút trong `[arrival_time, departure_time)`.
-- **Output**: `{options: ScheduleOption[], reference_cost_vnd, same_price_note, solve_ms}`.
+- **Output**: `{options: ScheduleOption[], reference_cost_vnd, same_price_note, alternatives: AlternativeWindow[], solve_ms}`.
   - Mỗi `ScheduleOption`: `option_kind` (`AI_RECOMMENDED` | `CHARGE_NOW` | `EARLIEST_FINISH` | `CUSTOM`), `available`, `unavailable_reason`, `charge_window_start`, `charge_window_end`, `port_id`, `port_code`, `slots[]` (`slot_start`, `power_kw`, `tariff_tier`, `unit_price_vnd`, `slot_cost_vnd`), `energy_kwh`, `expected_soc`, `shortfall_kwh`, `energy_cost_vnd`, `explanation`, `also_matches` (`OptionKind[]`, mặc định `[]`), `duplicate_of` (`OptionKind | null`, mặc định `null`).
   - Gộp phương án trùng: hai phương án khả dụng có cùng `port_id` và cùng danh sách slot `(slot_start, power_kw)` được coi là trùng. Thứ tự ưu tiên giữ phương án gốc: `AI_RECOMMENDED` → `CHARGE_NOW` → `EARLIEST_FINISH`. Phương án gốc ghi các loại trùng vào `also_matches`; phương án trùng vẫn được trả về kèm `duplicate_of` trỏ tới loại gốc.
   - `same_price_note` (`string | null`): câu giải thích dựa trên khung giờ, tên mức giá và đơn giá thật khi mọi slot hợp lệ trong khoảng đỗ có cùng một mức giá; `null` khi khoảng đỗ đi qua nhiều mức giá hoặc không có phương án khả dụng.
+  - `alternatives` (`AlternativeWindow[]`, mặc định `[]`): tối đa 3 khung giờ đến khác cùng trạm trong 24 giờ tới, giữ nguyên thời lượng đỗ, không chồng lấn nhau, thỏa giờ mở cửa và công suất dư (`_Residual`), rẻ hơn phương án `AI_RECOMMENDED` trong khoảng đỗ hiện tại ít nhất `ALT_MIN_SAVING_VND` (10.000 đ) hoặc `ALT_MIN_SAVING_RATIO` (10%). Mỗi phần tử gồm `arrival_time`, `departure_time`, `charge_window_start`, `charge_window_end`, `port_id`, `port_code`, `energy_kwh`, `energy_cost_vnd`, `saving_vnd`, `saving_ratio`, `tariff_tier`, `unit_price_vnd`, `tariff_summary`.
   - Xếp hạng: `shortfall_kwh` tăng dần → `energy_cost_vnd` tăng dần → kết thúc sớm hơn. `AI_RECOMMENDED` luôn đứng đầu.
 
 ## 2. Backend – Báo giá không ghi DB: `POST /api/v1/requests/quote`
@@ -20,7 +21,7 @@ Tài liệu bổ sung hợp đồng API cho các endpoint mới và trường m�
 - **Quyền**: `USER`.
 - **Validate**: kiểm tra đủ 4 điều kiện như `POST /api/v1/requests` (trạm hoạt động, đầu nối tương thích, giờ mở cửa & horizon 24 h, SOC hợp lệ, không trùng lịch xe; bỏ qua `exclude_request_id` khi đổi phương án).
 - **Hành vi**: đọc snapshot cụm, gọi `POST /ai/options`, rollback không ghi DB, ký `quote_id` (HMAC-SHA256, `QUOTE_TTL_SECONDS=120`).
-- **Response 200**: `{quote_id, expires_at, reference_cost_vnd, same_price_note, options[]}` (mỗi phương án chuyển tiếp `also_matches`, `duplicate_of` và bổ sung `service_fee_vnd`, `total_vnd`, `idle_policy: {grace_minutes, rate, fee_per_block_vnd}`). Đặt lịch bằng `option_kind` của phương án gốc vẫn khớp `quote_id`.
+- **Response 200**: `{quote_id, expires_at, reference_cost_vnd, same_price_note, alternatives[], options[]}` (mỗi phương án chuyển tiếp `also_matches`, `duplicate_of` và bổ sung `service_fee_vnd`, `total_vnd`, `idle_policy: {grace_minutes, rate, fee_per_block_vnd}`; mỗi phần tử `alternatives` bổ sung `service_fee_vnd`, `total_vnd`). Đặt lịch bằng `option_kind` của phương án gốc hoặc báo giá lại theo một khung trong `alternatives` (có kiểm tra trùng lịch xe) rồi đặt lịch đều hợp lệ.
 - **Lỗi**: `422` kèm `suggestions` nếu vi phạm 4 điều kiện; `409 VEHICLE_REQUEST_OVERLAP` nếu trùng xe; `503` tiếng Việt nếu AI lỗi/timeout (App hiện lựa chọn đặt lịch để hệ thống tự xếp).
 
 ## 3. Backend – Tạo yêu cầu: `POST /api/v1/requests`

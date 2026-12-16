@@ -4141,6 +4141,116 @@
     },
     "OptionsResponse": {
       "$defs": {
+        "AlternativeWindow": {
+          "additionalProperties": false,
+          "properties": {
+            "arrival_time": {
+              "description": "Giờ đến gợi ý tại cùng trạm, ISO-8601 +07:00.",
+              "format": "date-time",
+              "title": "Arrival Time",
+              "type": "string"
+            },
+            "departure_time": {
+              "description": "Giờ rời gợi ý, giữ nguyên thời lượng đỗ người dùng đã nhập, ISO-8601 +07:00.",
+              "format": "date-time",
+              "title": "Departure Time",
+              "type": "string"
+            },
+            "charge_window_start": {
+              "description": "Giờ bắt đầu sạc dự kiến trong khung gợi ý, +07:00.",
+              "format": "date-time",
+              "title": "Charge Window Start",
+              "type": "string"
+            },
+            "charge_window_end": {
+              "description": "Giờ kết thúc sạc dự kiến trong khung gợi ý, +07:00.",
+              "format": "date-time",
+              "title": "Charge Window End",
+              "type": "string"
+            },
+            "port_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Mã cổng dự kiến còn công suất dư.",
+              "title": "Port Id"
+            },
+            "port_code": {
+              "description": "Mã cổng hiển thị (P1, P2…).",
+              "title": "Port Code",
+              "type": "string"
+            },
+            "energy_kwh": {
+              "description": "Điện năng dự kiến nạp được trong khung gợi ý, kWh.",
+              "minimum": 0,
+              "title": "Energy Kwh",
+              "type": "number"
+            },
+            "energy_cost_vnd": {
+              "description": "Tiền điện dự kiến của phương án rẻ nhất trong khung gợi ý, VND.",
+              "minimum": 0,
+              "title": "Energy Cost Vnd",
+              "type": "number"
+            },
+            "saving_vnd": {
+              "description": "Số tiền điện tiết kiệm được so với phương án AI đề xuất trong khoảng đỗ hiện tại, VND.",
+              "minimum": 0,
+              "title": "Saving Vnd",
+              "type": "number"
+            },
+            "saving_ratio": {
+              "description": "Tỷ lệ tiết kiệm so với tiền điện AI đề xuất trong khoảng đỗ hiện tại.",
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Saving Ratio",
+              "type": "number"
+            },
+            "tariff_tier": {
+              "description": "Khung giá điện chính của lịch sạc gợi ý.",
+              "enum": [
+                "OFF_PEAK",
+                "NORMAL",
+                "PEAK"
+              ],
+              "title": "Tariff Tier",
+              "type": "string"
+            },
+            "unit_price_vnd": {
+              "description": "Đơn giá điện của khung giá chính (hoặc đơn giá bình quân khi qua nhiều khung), VND/kWh.",
+              "minimum": 0,
+              "title": "Unit Price Vnd",
+              "type": "number"
+            },
+            "tariff_summary": {
+              "description": "Mô tả ngắn mức giá điện thật của khung sạc gợi ý.",
+              "minLength": 1,
+              "title": "Tariff Summary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "arrival_time",
+            "departure_time",
+            "charge_window_start",
+            "charge_window_end",
+            "port_id",
+            "port_code",
+            "energy_kwh",
+            "energy_cost_vnd",
+            "saving_vnd",
+            "saving_ratio",
+            "tariff_tier",
+            "unit_price_vnd",
+            "tariff_summary"
+          ],
+          "title": "AlternativeWindow",
+          "type": "object"
+        },
         "OptionKind": {
           "enum": [
             "AI_RECOMMENDED",
@@ -4397,6 +4507,14 @@
           "default": null,
           "description": "Câu giải thích dựa trên dữ liệu thật khi mọi slot hợp lệ trong khoảng đỗ cùng một mức giá điện.",
           "title": "Same Price Note"
+        },
+        "alternatives": {
+          "description": "Tối đa 3 khung giờ đến khác cùng trạm trong 24 giờ tới rẻ hơn đáng kể so với AI đề xuất trong khoảng đỗ hiện tại, không chồng lấn nhau.",
+          "items": {
+            "$ref": "#/$defs/AlternativeWindow"
+          },
+          "title": "Alternatives",
+          "type": "array"
         },
         "solve_ms": {
           "description": "Thời gian xử lý tính toán các phương án, mili giây.",

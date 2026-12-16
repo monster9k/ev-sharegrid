@@ -692,12 +692,40 @@ class ScheduleOption(APIModel):
     )
 
 
+class AlternativeWindow(APIModel):
+    arrival_time: LocalDatetime = Field(description="Giờ đến gợi ý tại cùng trạm, ISO-8601 +07:00.")
+    departure_time: LocalDatetime = Field(description="Giờ rời gợi ý, giữ nguyên thời lượng đỗ người dùng đã nhập, ISO-8601 +07:00.")
+    charge_window_start: SlotDatetime = Field(description="Giờ bắt đầu sạc dự kiến trong khung gợi ý, +07:00.")
+    charge_window_end: SlotDatetime = Field(description="Giờ kết thúc sạc dự kiến trong khung gợi ý, +07:00.")
+    port_id: Identifier = Field(description="Mã cổng dự kiến còn công suất dư.")
+    port_code: str = Field(description="Mã cổng hiển thị (P1, P2…).")
+    energy_kwh: NonNegativeFloat = Field(description="Điện năng dự kiến nạp được trong khung gợi ý, kWh.")
+    energy_cost_vnd: NonNegativeFloat = Field(description="Tiền điện dự kiến của phương án rẻ nhất trong khung gợi ý, VND.")
+    saving_vnd: NonNegativeFloat = Field(description="Số tiền điện tiết kiệm được so với phương án AI đề xuất trong khoảng đỗ hiện tại, VND.")
+    saving_ratio: float = Field(ge=0, le=1, description="Tỷ lệ tiết kiệm so với tiền điện AI đề xuất trong khoảng đỗ hiện tại.")
+    tariff_tier: Literal["OFF_PEAK", "NORMAL", "PEAK"] = Field(description="Khung giá điện chính của lịch sạc gợi ý.")
+    unit_price_vnd: NonNegativeFloat = Field(description="Đơn giá điện của khung giá chính (hoặc đơn giá bình quân khi qua nhiều khung), VND/kWh.")
+    tariff_summary: str = Field(min_length=1, description="Mô tả ngắn mức giá điện thật của khung sạc gợi ý.")
+
+    @model_validator(mode="after")
+    def validate_alt_times(self) -> AlternativeWindow:
+        if self.departure_time <= self.arrival_time:
+            raise ValueError("departure_time phải > arrival_time")
+        if self.charge_window_end <= self.charge_window_start:
+            raise ValueError("charge_window_end phải > charge_window_start")
+        return self
+
+
 class OptionsResponse(APIModel):
     options: list[ScheduleOption] = Field(description="Danh sách 3–4 phương án lịch sạc, AI_RECOMMENDED luôn đứng đầu.")
     reference_cost_vnd: NonNegativeFloat | None = Field(default=None, description="Chi phí điện mốc Sạc ngay để so sánh tiết kiệm, VND.")
     same_price_note: str | None = Field(
         default=None,
         description="Câu giải thích dựa trên dữ liệu thật khi mọi slot hợp lệ trong khoảng đỗ cùng một mức giá điện.",
+    )
+    alternatives: list[AlternativeWindow] = Field(
+        default_factory=list,
+        description="Tối đa 3 khung giờ đến khác cùng trạm trong 24 giờ tới rẻ hơn đáng kể so với AI đề xuất trong khoảng đỗ hiện tại, không chồng lấn nhau.",
     )
     solve_ms: NonNegativeFloat = Field(description="Thời gian xử lý tính toán các phương án, mili giây.")
 
