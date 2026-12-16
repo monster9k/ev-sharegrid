@@ -401,8 +401,18 @@ def _report_late(cursor: Any, request: Mapping[str, Any], result: TransitionResu
         "slot_start < %s AND slot_start + INTERVAL '15 minutes' > %s", (new_arrival, result.at),
     )
     cursor.execute(
-        "UPDATE charging_request SET arrival_time = %s WHERE request_id = %s",
-        (new_arrival, result.request_id),
+        """
+        UPDATE charging_request
+        SET arrival_time = %(arrival)s,
+            charge_window_start = CASE WHEN charge_window_start < %(arrival)s THEN NULL
+                                       ELSE charge_window_start END,
+            charge_window_end = CASE WHEN charge_window_start < %(arrival)s THEN NULL
+                                     ELSE charge_window_end END,
+            window_locked = CASE WHEN charge_window_start < %(arrival)s THEN FALSE
+                                 ELSE window_locked END
+        WHERE request_id = %(request_id)s
+        """,
+        {"arrival": new_arrival, "request_id": result.request_id},
     )
     result.extra = {"previous_arrival_time": arrival, "arrival_time": new_arrival,
                     "departure_time": departure}
