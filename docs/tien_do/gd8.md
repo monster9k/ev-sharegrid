@@ -1,6 +1,6 @@
 # Tiến độ Giai đoạn 8 – Bảo mật và vận hành
 
-Căn cứ: `docs/Ke_hoach_sua_loi_2026-12-13.md` mục 11, Q9 = A, Q10 = A. Cập nhật 14/12/2026.
+Căn cứ: `docs/luu_tru/Ke_hoach_sua_loi_2026-12-13.md` mục 11, Q9 = A, Q10 = A. Cập nhật 14/12/2026.
 
 ## Trạng thái từng mã
 

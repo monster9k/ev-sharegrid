@@ -1,6 +1,6 @@
 # Tiến độ Giai đoạn 5 và Giai đoạn 9
 
-Theo `docs/Ke_hoach_sua_loi_2026-12-13.md` mục 8 (GĐ5) và mục 12 (GĐ9). Cập nhật 14/12/2026.
+Theo `docs/luu_tru/Ke_hoach_sua_loi_2026-12-13.md` mục 8 (GĐ5) và mục 12 (GĐ9). Cập nhật 14/12/2026.
 
 ## Giai đoạn 5 – Thông báo lỗi, nhãn, định dạng thống nhất
 

@@ -1,6 +1,6 @@
 # Tiến độ Giai đoạn 7 – Hiệu năng
 
-Theo `docs/Ke_hoach_sua_loi_2026-12-13.md` mục 10 (GĐ7, Q8 = A) và phân công `docs/Phan_cong_10k_2026-12-14.md` (C2–C6, C9). Cập nhật 14/12/2026.
+Theo `docs/luu_tru/Ke_hoach_sua_loi_2026-12-13.md` mục 10 (GĐ7, Q8 = A) và phân công `docs/Phan_cong_10k_2026-12-14.md` (C2–C6, C9). Cập nhật 14/12/2026.
 
 Nhánh `fix/gd7-hieu-nang-csdl`, rebase lên `develop` @ 48a88f2 (sau GĐ4 #99, GĐ9 #101, T15 #100).
 
