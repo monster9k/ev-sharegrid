@@ -961,5 +961,13 @@
   "adminBenchColCapViol": "Cap viol.",
   "adminBenchColStatusReason": "Status / reason",
   "adminBenchColProvenance": "Label · code_version",
-  "adminBenchLlfThroughput": "{milestone}\nLLF throughput test"
+  "adminBenchLlfThroughput": "{milestone}\nLLF throughput test",
+  "bookingAltTitle": "Cheaper arrival times",
+  "bookingAltSubtitle": "Same station, same parking duration. Savings vs. AI recommended in your current window.",
+  "bookingAltWindow": "Arrive {start}–{end}",
+  "bookingAltTariffPrice": "{tier} {price}",
+  "bookingAltSaving": "Save ~{amount}",
+  "bookingAltSavingWithPct": "Save ~{amount} ({percent}%)",
+  "bookingAltQuoteAction": "Quote this window",
+  "bookingAltHint": "Tap a window to view a new quote; your parking time updates only if the quote succeeds."
 }

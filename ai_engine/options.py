@@ -12,6 +12,7 @@ from .baselines import solve_llf
 from .normalizer import STEP, NormProblem, iso_to_slot, natural_id, normalize
 from .optimizer_milp import previous_plan
 from .schemas import (
+    AlternativeWindow,
     ControlType,
     OptionKind,
     OptionSlot,
@@ -544,6 +545,144 @@ def _build_same_price_note(
     )
 
 
+def _candidate_tariff_meta(cand: _Candidate) -> tuple[str, float, str]:
+    kwh_by_tier: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for slot in cand.slots:
+        kwh_by_tier[slot.tariff_tier] += _dec(slot.power_kw) * _SLOT_H
+    primary_tier = max(kwh_by_tier.items(), key=lambda item: (item[1], item[0]))[0]
+    unique_pairs = list(dict.fromkeys((s.tariff_tier, _money(_dec(s.unit_price_vnd))) for s in cand.slots))
+    if len(unique_pairs) == 1:
+        tier, unit_price = unique_pairs[0]
+        summary = f"{_TIER_TITLES.get(tier, tier)} {_fmt_vnd(unit_price)} đ/kWh"
+        return primary_tier, float(unit_price), summary
+    avg_unit = _money(cand.cost_vnd / _dec(cand.energy_kwh)) if cand.energy_kwh > EPS_KWH else Decimal("0.00")
+    tier_names = list(dict.fromkeys(_TIER_TITLES.get(s.tariff_tier, s.tariff_tier) for s in cand.slots))
+    return primary_tier, float(avg_unit), " · ".join(tier_names)
+
+
+def _find_cheaper_alternatives(
+    p: NormProblem,
+    res: _Residual,
+    req: OptionsRequestInput,
+    candidate_ports: list[str],
+    arrival_slot: int,
+    departure_slot: int,
+    best_ai: _Candidate | None,
+) -> list[AlternativeWindow]:
+    if not candidate_ports or best_ai is None or best_ai.energy_kwh <= EPS_KWH or best_ai.cost_vnd <= Decimal("0"):
+        return []
+    duration_slots = departure_slot - arrival_slot
+    if duration_slots <= 0 or p.first_mutable_slot + duration_slots > p.T:
+        return []
+    station = p.stations[req.station_id]
+    open_future = [t for t in station.open_slots if p.first_mutable_slot <= t < p.T]
+    open_set = set(open_future)
+    if not open_future:
+        return []
+
+    max_shortfall = best_ai.shortfall_kwh + EPS_KWH
+    tariff_drops = [t for t in open_future if t > p.first_mutable_slot and p.price[t] < p.price[t - 1]]
+    cands_by_start: dict[int, list[_Candidate]] = defaultdict(list)
+
+    for pid in candidate_ports:
+        port = p.ports[pid]
+        for s in open_future:
+            cand = _simulate_max(p, res, req, open_set, p.T, pid, s)
+            if cand is None or cand.energy_kwh <= EPS_KWH:
+                continue
+            if cand.shortfall_kwh <= max_shortfall and cand.end_slot - s <= duration_slots:
+                cands_by_start[s].append(cand)
+            if port.control_type == ControlType.CONTINUOUS and cand.shortfall_kwh <= EPS_KWH:
+                prices_in = {p.price[t] for t, _ in cand.profile}
+                if len(prices_in) > 1 and cand.end_slot - s <= duration_slots:
+                    opt_same = _optimize_span_cost(p, res, req, open_set, pid, s, cand.end_slot)
+                    if opt_same is not None and opt_same.shortfall_kwh <= max_shortfall:
+                        cands_by_start[s].append(opt_same)
+                for drop in tariff_drops:
+                    if s < drop < min(p.T, s + duration_slots):
+                        target_end = min(p.T, s + duration_slots, drop + len(cand.profile))
+                        if target_end > cand.end_slot:
+                            opt_ext = _optimize_span_cost(p, res, req, open_set, pid, s, target_end)
+                            if opt_ext is not None and opt_ext.shortfall_kwh <= max_shortfall:
+                                cands_by_start[s].append(opt_ext)
+
+    if not cands_by_start:
+        return []
+
+    min_saving_vnd = _dec(settings.ALT_MIN_SAVING_VND)
+    min_saving_ratio = settings.ALT_MIN_SAVING_RATIO
+    max_suggestions = settings.ALT_MAX_SUGGESTIONS
+
+    ranked: list[tuple[int, int, _Candidate, Decimal, float]] = []
+    for alt_arr in range(p.first_mutable_slot, p.T - duration_slots + 1):
+        if alt_arr == arrival_slot:
+            continue
+        alt_dep = alt_arr + duration_slots
+        if not all(t in open_set for t in range(alt_arr, alt_dep)):
+            continue
+        window_cands = [
+            c
+            for s in range(alt_arr, alt_dep)
+            for c in cands_by_start.get(s, ())
+            if c.end_slot <= alt_dep
+        ]
+        if not window_cands:
+            continue
+        best_cand = min(window_cands, key=_rank_ai)
+        saving_vnd = _money(best_ai.cost_vnd - best_cand.cost_vnd)
+        if saving_vnd < Decimal("1"):
+            continue
+        saving_ratio = min(1.0, float(saving_vnd / best_ai.cost_vnd))
+        if saving_vnd < min_saving_vnd and saving_ratio < min_saving_ratio:
+            continue
+        ranked.append((alt_arr, alt_dep, best_cand, saving_vnd, saving_ratio))
+
+    if not ranked:
+        return []
+
+    ranked.sort(
+        key=lambda item: (
+            item[2].cost_vnd,
+            item[2].start_slot - item[0],
+            abs(item[0] - arrival_slot),
+            item[0],
+        )
+    )
+
+    chosen: list[tuple[int, int, _Candidate, Decimal, float]] = []
+    for item in ranked:
+        alt_arr, alt_dep = item[0], item[1]
+        if any(alt_arr < existing[1] and existing[0] < alt_dep for existing in chosen):
+            continue
+        chosen.append(item)
+        if len(chosen) >= max_suggestions:
+            break
+
+    chosen.sort(key=lambda item: (item[2].cost_vnd, item[0]))
+
+    alternatives: list[AlternativeWindow] = []
+    for alt_arr, alt_dep, cand, saving_vnd, saving_ratio in chosen:
+        primary_tier, unit_price_vnd, tariff_summary = _candidate_tariff_meta(cand)
+        alternatives.append(
+            AlternativeWindow(
+                arrival_time=p.t0_time + alt_arr * STEP,
+                departure_time=p.t0_time + alt_dep * STEP,
+                charge_window_start=p.t0_time + cand.start_slot * STEP,
+                charge_window_end=p.t0_time + cand.end_slot * STEP,
+                port_id=cand.port_id,
+                port_code=cand.port_code,
+                energy_kwh=cand.energy_kwh,
+                energy_cost_vnd=float(cand.cost_vnd),
+                saving_vnd=float(saving_vnd),
+                saving_ratio=round(saving_ratio, 4),
+                tariff_tier=primary_tier,
+                unit_price_vnd=unit_price_vnd,
+                tariff_summary=tariff_summary,
+            )
+        )
+    return alternatives
+
+
 def compute_options(body: OptionsRequest) -> OptionsResponse:
     start = perf_counter()
     snapshot = body.snapshot
@@ -723,9 +862,19 @@ def compute_options(body: OptionsRequest) -> OptionsResponse:
             kind_order[opt.option_kind],
         )
     )
+    alternatives = _find_cheaper_alternatives(
+        base,
+        res,
+        req,
+        candidate_ports,
+        arrival_slot,
+        departure_slot,
+        best_ai if ai_ok else None,
+    )
     return OptionsResponse(
         options=[ai_option, *others],
         reference_cost_vnd=float(reference_cost) if reference_cost is not None else None,
         same_price_note=same_price_note,
+        alternatives=alternatives,
         solve_ms=(perf_counter() - start) * 1000,
     )

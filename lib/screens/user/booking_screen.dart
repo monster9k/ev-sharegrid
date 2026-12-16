@@ -70,6 +70,7 @@ class _BookingScreenState extends State<BookingScreen> {
   String? _quoteId;
   DateTime? _quoteExpiresAt;
   List<Map<String, dynamic>> _options = const [];
+  List<Map<String, dynamic>> _alternatives = const [];
   String? _samePriceNote;
   String? _selectedKind;
   String? _customStartIso;
@@ -242,6 +243,7 @@ class _BookingScreenState extends State<BookingScreen> {
     _quoteId = null;
     _quoteExpiresAt = null;
     _options = const [];
+    _alternatives = const [];
     _samePriceNote = null;
     _selectedKind = null;
     _remainingQuoteSeconds = 0;
@@ -322,6 +324,13 @@ class _BookingScreenState extends State<BookingScreen> {
       quote['expires_at']?.toString() ?? '',
     )?.toUtc();
     _options = options;
+    final rawAlternatives = quote['alternatives'];
+    _alternatives = rawAlternatives is List
+        ? rawAlternatives
+              .whereType<Map>()
+              .map(Map<String, dynamic>.from)
+              .toList()
+        : const [];
     final note = quote['same_price_note']?.toString().trim() ?? '';
     _samePriceNote = note.isEmpty ? null : note;
 
@@ -415,6 +424,80 @@ class _BookingScreenState extends State<BookingScreen> {
       if (!mounted) return;
       setState(() {
         _applyQuotePayload(quote, preferredKind: selectKindAfter);
+        _step = 2;
+      });
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final isServiceDown =
+          error is ApiException &&
+          (error.statusCode == 503 || error.statusCode == 502);
+      setState(() {
+        _submitError = _errorMessage(error);
+        _quoteFallbackAvailable = isServiceDown && !_isReschedule;
+        _suggestions = error is ApiException ? error.suggestions : const [];
+        _conflictingRequestId = error is ApiException
+            ? asNum(error.details['conflicting_request_id'])?.toInt()
+            : null;
+      });
+      _revealSubmitError();
+    } finally {
+      if (mounted) setState(() => _loadingQuote = false);
+    }
+  }
+
+  Future<void> _quoteAlternative(Map<String, dynamic> alt) async {
+    if (_loadingQuote || _submitting) return;
+    final newArrival = DateTime.tryParse(
+      alt['arrival_time']?.toString() ?? '',
+    )?.toUtc();
+    final newDeparture = DateTime.tryParse(
+      alt['departure_time']?.toString() ?? '',
+    )?.toUtc();
+    if (newArrival == null ||
+        newDeparture == null ||
+        !newDeparture.isAfter(newArrival)) {
+      return;
+    }
+    final profile = _api.currentUser;
+    final vehicleId = _vehicle?['vehicle_id'];
+    final stationId = _station?['station_id'];
+    if (profile == null || vehicleId is! num || stationId is! num) {
+      setState(() => _submitError = currentL10n.bookingErrMissingContext);
+      return;
+    }
+    setState(() {
+      _loadingQuote = true;
+      _submitError = null;
+      _quoteFallbackAvailable = false;
+      _conflictingRequestId = null;
+      _suggestions = const [];
+    });
+    try {
+      final quote = await _api.quoteBooking(
+        userId: (profile['user_id'] as num).toInt(),
+        vehicleId: vehicleId.toInt(),
+        stationId: stationId.toInt(),
+        arrivalTime: formatVietnamIso(newArrival),
+        departureTime: formatVietnamIso(newDeparture),
+        socNow: _socNow,
+        socTarget: _socTarget,
+        hourlyRounding: _hourlyRounding,
+        customStart: null,
+        excludeRequestId: widget.rescheduleRequestId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _arrival = newArrival;
+        _departure = newDeparture;
+        _customStartIso = null;
+        _applyQuotePayload(quote, preferredKind: 'AI_RECOMMENDED');
         _step = 2;
       });
       if (_scroll.hasClients) {
@@ -1253,6 +1336,13 @@ class _BookingScreenState extends State<BookingScreen> {
             ],
           ),
         ),
+      if (!_isReschedule && _alternatives.isNotEmpty)
+        _CheaperAlternativesCard(
+          key: const ValueKey('cheaper-alternatives-card'),
+          alternatives: _alternatives,
+          loading: _loadingQuote || _submitting,
+          onSelect: _quoteAlternative,
+        ),
       if (!hasCustomCard)
         AppCard(
           key: const ValueKey('custom-time-trigger'),
@@ -1311,7 +1401,20 @@ class _BookingScreenState extends State<BookingScreen> {
           ],
         ),
       ),
-      if (_submitError != null) ErrorBanner(_submitError!),
+      if (_submitError != null)
+        ErrorBanner(
+          _submitError!,
+          actions: [
+            if (_conflictingRequestId case final id?)
+              TextButton(
+                key: const Key('open-conflicting-request'),
+                onPressed: () => context.go('/schedule?requestId=$id'),
+                child: Text(
+                  l10n.bookingViewConflictRequest(requestRef(id).toLowerCase()),
+                ),
+              ),
+          ],
+        ),
     ];
   }
 
@@ -2075,6 +2178,165 @@ class ScheduleOptionCard extends StatelessWidget {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CheaperAlternativesCard extends StatelessWidget {
+  const _CheaperAlternativesCard({
+    super.key,
+    required this.alternatives,
+    required this.loading,
+    required this.onSelect,
+  });
+
+  final List<Map<String, dynamic>> alternatives;
+  final bool loading;
+  final ValueChanged<Map<String, dynamic>> onSelect;
+
+  String _tariffLine(BuildContext context, Map<String, dynamic> alt) {
+    final l10n = context.l10n;
+    final tier = alt['tariff_tier']?.toString().trim() ?? '';
+    final unitPrice = asNum(alt['unit_price_vnd']);
+    if (tier.isNotEmpty && unitPrice != null) {
+      return l10n.bookingAltTariffPrice(
+        tariffBandLabel(tier, l10n),
+        formatVndPerKwh(unitPrice),
+      );
+    }
+    return alt['tariff_summary']?.toString().trim() ?? '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const IconBox(AppIcons.clock, size: 38),
+              const Gap(10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    BoldText(l10n.bookingAltTitle, size: 15),
+                    const Gap(2),
+                    MutedText(l10n.bookingAltSubtitle, size: 12),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const Gap(12),
+          for (var i = 0; i < alternatives.length; i++) ...[
+            if (i > 0) const Gap(10),
+            _buildItem(context, alternatives[i], i),
+          ],
+          const Gap(10),
+          MutedText(l10n.bookingAltHint, size: 11.5),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItem(BuildContext context, Map<String, dynamic> alt, int index) {
+    final l10n = context.l10n;
+    final arrival = DateTime.tryParse(alt['arrival_time']?.toString() ?? '');
+    final departure = DateTime.tryParse(
+      alt['departure_time']?.toString() ?? '',
+    );
+    final totalVnd = asNum(alt['total_vnd'] ?? alt['energy_cost_vnd']);
+    final savingVnd = asNum(alt['saving_vnd']);
+    final savingRatio = asNum(alt['saving_ratio']);
+    final savingPct = savingRatio != null && savingRatio > 0
+        ? (savingRatio * 100).round()
+        : null;
+    final tariffText = _tariffLine(context, alt);
+    final windowTitle = arrival != null && departure != null
+        ? l10n.bookingAltWindow(
+            formatVietnamTime(arrival),
+            formatVietnamTime(departure),
+          )
+        : '';
+    final metaParts = [
+      if (arrival != null) formatVietnamWeekdayDate(arrival),
+      if (tariffText.isNotEmpty) tariffText,
+    ];
+
+    return Material(
+      color: AppColors.bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('cheaper-alt-$index'),
+        onTap: loading ? null : () => onSelect(alt),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: BoldText(windowTitle, size: 14.5)),
+                  if (totalVnd != null)
+                    Text(
+                      formatVnd(totalVnd),
+                      style: AppFonts.numbers(size: 15, color: AppColors.ink),
+                    ),
+                ],
+              ),
+              if (metaParts.isNotEmpty) ...[
+                const Gap(3),
+                MutedText(metaParts.join(' · '), size: 12),
+              ],
+              const Gap(8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (savingVnd != null && savingVnd > 0)
+                    Pill.success(
+                      savingPct != null && savingPct > 0
+                          ? l10n.bookingAltSavingWithPct(
+                              formatVnd(savingVnd),
+                              '$savingPct',
+                            )
+                          : l10n.bookingAltSaving(formatVnd(savingVnd)),
+                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.bookingAltQuoteAction,
+                        style: AppFonts.body(
+                          size: 12.5,
+                          weight: FontWeight.w700,
+                          color: AppColors.blue,
+                        ),
+                      ),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: AppColors.blue,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

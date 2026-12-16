@@ -2872,5 +2872,50 @@
         "type": "Object"
       }
     }
-  }
+  },
+  "bookingAltTitle": "Gợi ý giờ khác rẻ hơn",
+  "bookingAltSubtitle": "Cùng trạm, giữ nguyên thời lượng đỗ. Tiết kiệm so với AI đề xuất trong khoảng đỗ hiện tại.",
+  "bookingAltWindow": "Đến {start}–{end}",
+  "@bookingAltWindow": {
+    "placeholders": {
+      "start": {
+        "type": "Object"
+      },
+      "end": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltTariffPrice": "Giá {tier} {price}",
+  "@bookingAltTariffPrice": {
+    "placeholders": {
+      "tier": {
+        "type": "Object"
+      },
+      "price": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltSaving": "Tiết kiệm khoảng {amount}",
+  "@bookingAltSaving": {
+    "placeholders": {
+      "amount": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltSavingWithPct": "Tiết kiệm khoảng {amount} ({percent}%)",
+  "@bookingAltSavingWithPct": {
+    "placeholders": {
+      "amount": {
+        "type": "Object"
+      },
+      "percent": {
+        "type": "Object"
+      }
+    }
+  },
+  "bookingAltQuoteAction": "Xem báo giá khung này",
+  "bookingAltHint": "Bấm một khung để xem báo giá mới; giờ đỗ hiện tại chỉ đổi khi báo giá thành công."
 }

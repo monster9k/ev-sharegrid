@@ -5933,6 +5933,54 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'{milestone}\nbài test thông lượng LLF'**
   String adminBenchLlfThroughput(Object milestone);
+
+  /// No description provided for @bookingAltTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Gợi ý giờ khác rẻ hơn'**
+  String get bookingAltTitle;
+
+  /// No description provided for @bookingAltSubtitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cùng trạm, giữ nguyên thời lượng đỗ. Tiết kiệm so với AI đề xuất trong khoảng đỗ hiện tại.'**
+  String get bookingAltSubtitle;
+
+  /// No description provided for @bookingAltWindow.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đến {start}–{end}'**
+  String bookingAltWindow(Object start, Object end);
+
+  /// No description provided for @bookingAltTariffPrice.
+  ///
+  /// In vi, this message translates to:
+  /// **'Giá {tier} {price}'**
+  String bookingAltTariffPrice(Object tier, Object price);
+
+  /// No description provided for @bookingAltSaving.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tiết kiệm khoảng {amount}'**
+  String bookingAltSaving(Object amount);
+
+  /// No description provided for @bookingAltSavingWithPct.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tiết kiệm khoảng {amount} ({percent}%)'**
+  String bookingAltSavingWithPct(Object amount, Object percent);
+
+  /// No description provided for @bookingAltQuoteAction.
+  ///
+  /// In vi, this message translates to:
+  /// **'Xem báo giá khung này'**
+  String get bookingAltQuoteAction;
+
+  /// No description provided for @bookingAltHint.
+  ///
+  /// In vi, this message translates to:
+  /// **'Bấm một khung để xem báo giá mới; giờ đỗ hiện tại chỉ đổi khi báo giá thành công.'**
+  String get bookingAltHint;
 }
 
 class _AppLocalizationsDelegate

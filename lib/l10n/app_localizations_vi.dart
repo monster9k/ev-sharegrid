@@ -3506,4 +3506,38 @@ class AppLocalizationsVi extends AppLocalizations {
   String adminBenchLlfThroughput(Object milestone) {
     return '$milestone\nbài test thông lượng LLF';
   }
+
+  @override
+  String get bookingAltTitle => 'Gợi ý giờ khác rẻ hơn';
+
+  @override
+  String get bookingAltSubtitle =>
+      'Cùng trạm, giữ nguyên thời lượng đỗ. Tiết kiệm so với AI đề xuất trong khoảng đỗ hiện tại.';
+
+  @override
+  String bookingAltWindow(Object start, Object end) {
+    return 'Đến $start–$end';
+  }
+
+  @override
+  String bookingAltTariffPrice(Object tier, Object price) {
+    return 'Giá $tier $price';
+  }
+
+  @override
+  String bookingAltSaving(Object amount) {
+    return 'Tiết kiệm khoảng $amount';
+  }
+
+  @override
+  String bookingAltSavingWithPct(Object amount, Object percent) {
+    return 'Tiết kiệm khoảng $amount ($percent%)';
+  }
+
+  @override
+  String get bookingAltQuoteAction => 'Xem báo giá khung này';
+
+  @override
+  String get bookingAltHint =>
+      'Bấm một khung để xem báo giá mới; giờ đỗ hiện tại chỉ đổi khi báo giá thành công.';
 }
