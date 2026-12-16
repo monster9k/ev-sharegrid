@@ -6,25 +6,39 @@ và tác dụng phụ nằm ở module đó. Hợp đồng JSON: scratchpad note
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import psycopg2
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from backend import sessions
 from backend.auth import AuthUser, require_roles
-from backend.db import dict_cursor, transaction
+from backend.db import DatabaseConfigurationError, DatabasePoolExhaustedError, dict_cursor, transaction
 from backend.errors import api_error
 from backend.jobs import queued_fields
 
 
 router = APIRouter(prefix="/api/v1/requests", tags=["Charging Session"])
+logger = logging.getLogger(__name__)
+
+_DATABASE_DOWN = (
+    psycopg2.OperationalError,
+    psycopg2.InterfaceError,
+    DatabaseConfigurationError,
+    DatabasePoolExhaustedError,
+)
 
 
 def _unavailable() -> HTTPException:
     return api_error(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu tạm thời không phản hồi.")
+
+
+def _failed() -> HTTPException:
+    return api_error(500, "SESSION_ACTION_FAILED", "Không thực hiện được thao tác này. Vui lòng thử lại sau.")
 
 
 def _number(value: Any) -> float | None:
@@ -69,8 +83,12 @@ def _run(action):
         raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001 - lỗi DB không lộ chi tiết
+    except _DATABASE_DOWN as exc:
+        logger.warning("Thao tác phiên sạc: cơ sở dữ liệu không phản hồi: %s", type(exc).__name__)
         raise _unavailable() from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Thao tác phiên sạc thất bại")
+        raise _failed() from exc
 
 
 def _close(request_id: int, user: AuthUser, event: str) -> dict[str, Any]:
