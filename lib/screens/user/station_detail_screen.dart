@@ -3,8 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/api.dart';
-import '../../data/labels.dart';
 import '../../data/charging_time.dart';
+import '../../data/labels.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/charts.dart';
@@ -31,7 +32,6 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
     return id == null || id <= 0 ? null : _api.getStation(id);
   }
 
-  /// Biểu giá 24 h của cụm chứa trạm (`GET /tariffs?cluster_id=`).
   Future<List<Map<String, dynamic>>>? _loadTariffs() => _station?.then(
     (station) =>
         _api.getTariffs(clusterId: (station['cluster_id'] as num?)?.toInt()),
@@ -46,6 +46,7 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
       FutureBuilder<List<Map<String, dynamic>>>(
         future: _tariffs,
         builder: (context, snapshot) {
+          final l10n = context.l10n;
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const LinearProgressIndicator();
           }
@@ -72,14 +73,10 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                 const Gap(8),
                 for (final MapEntry(key: tier, value: price) in prices.entries)
                   MutedText(
-                    '${tariffBandLabel(tier)}: ${vnInt(price)} đ/kWh',
+                    '${tariffBandLabel(tier, l10n)}: ${formatVndPerKwh(price)}',
                     size: 12,
                   ),
-                MutedText(
-                  'Giá điện theo khung giờ của cụm (giờ Việt Nam); '
-                  'phí dịch vụ của trạm tính riêng.',
-                  size: 11,
-                ),
+                MutedText(l10n.stationDetailTariffFootnote, size: 11),
               ],
             ),
           );
@@ -94,12 +91,10 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
     var opened = false;
     try {
       opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      // Some devices have no handler for external links.
-    }
+    } catch (_) {}
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Không thể mở Google Maps.')),
+        SnackBar(content: Text(context.l10n.stationDetailMapsError)),
       );
     }
   }
@@ -108,6 +103,7 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
     future: _station,
     builder: (context, snapshot) {
+      final l10n = context.l10n;
       final station = snapshot.data;
       final lat = station?['lat'];
       final lng = station?['lng'];
@@ -123,10 +119,10 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                     flex: 3,
                     child: AppButton(
                       key: const ValueKey('quick-charge'),
-                      label:
-                          'Sạc ngay\nRời '
-                          '${formatVietnamTime(quickChargeDeparture(DateTime.now()))}'
-                          ' · cần ${vehicleSocTarget(_api.currentUser)}%',
+                      label: l10n.stationDetailQuickCharge(
+                        formatVietnamTime(quickChargeDeparture(DateTime.now())),
+                        vehicleSocTarget(_api.currentUser),
+                      ),
                       maxLines: 2,
                       icon: AppIcons.ai,
                       radius: 999,
@@ -140,7 +136,7 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                   Expanded(
                     flex: 2,
                     child: AppButton(
-                      label: 'Đặt chi tiết',
+                      label: l10n.stationDetailDetailedBooking,
                       radius: 999,
                       fontSize: 13,
                       kind: AppButtonKind.outline,
@@ -153,11 +149,11 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
             : null,
         children: [
           MobileHeader(
-            title: 'Chi tiết trạm',
+            title: l10n.stationDetailTitle,
             onBack: () => context.go('/map'),
           ),
           if (_station == null)
-            const AppCard(child: MutedText('Mã trạm không hợp lệ.'))
+            AppCard(child: MutedText(l10n.stationDetailInvalidId))
           else if (snapshot.connectionState == ConnectionState.waiting)
             const LinearProgressIndicator()
           else if (snapshot.hasError)
@@ -168,9 +164,9 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (active)
-                    Pill.success('Đang hoạt động')
+                    Pill.success(l10n.statusStationActive)
                   else
-                    const Pill('Chưa hoạt động'),
+                    Pill(l10n.stationDetailNotActive),
                   const Gap(10),
                   Text(
                     station['name'].toString(),
@@ -178,49 +174,50 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                   ),
                   const Gap(6),
                   MutedText(
-                    station['address']?.toString() ?? 'Chưa có địa chỉ',
+                    station['address']?.toString() ??
+                        l10n.stationDetailNoAddress,
                   ),
                   if (station['is_24h'] == true)
-                    const MutedText('Mở 24/7')
+                    MutedText(l10n.stationDetailOpen247)
                   else if (station['open_time'] != null &&
                       station['close_time'] != null)
                     MutedText(
                       '${station['open_time']} – ${station['close_time']}',
                     ),
                   if (station['station_power_kw'] case final num kw)
-                    MutedText('Công suất trạm ${vnDec(kw)} kW'),
+                    MutedText(l10n.stationDetailPowerCap(vnDec(kw))),
                   if ((station['free_ports'], station['port_count']) case (
                     final num free,
                     final num total,
                   ))
-                    MutedText('$free/$total cổng trống lúc này'),
+                    MutedText(l10n.stationDetailFreePortsNow(free, total)),
                   if (station['current_price_vnd'] case final num price)
-                    MutedText('Giá điện hiện tại ${vnInt(price)} đ/kWh'),
+                    MutedText(
+                      l10n.stationDetailCurrentPrice(formatVndPerKwh(price)),
+                    ),
                   if (station['service_fee_vnd'] case final num fee)
-                    MutedText('Phí dịch vụ ${vnInt(fee)} đ'),
+                    MutedText(l10n.stationDetailServiceFee(formatVnd(fee))),
                   if (lat is num && lng is num)
                     TextButton.icon(
                       icon: const Icon(Icons.directions_outlined),
-                      label: const Text('Chỉ đường'),
+                      label: Text(l10n.stationDetailDirections),
                       onPressed: () => _openDirections(lat, lng),
                     ),
                   if (active)
                     TextButton.icon(
                       icon: const Icon(Icons.qr_code_2_outlined),
-                      label: const Text('Đang ở trạm? Sạc không đặt trước'),
+                      label: Text(l10n.stationDetailWalkInAction),
                       onPressed: () =>
                           context.go('/walk-in?stationId=${widget.stationId}'),
                     ),
                 ],
               ),
             ),
-            const SectionHeader('Biểu giá điện 24 giờ'),
+            SectionHeader(l10n.stationDetailTariffHeader),
             _tariffCard(vietnamWallTime(DateTime.now()).hour),
-            const SectionHeader('Cổng sạc'),
+            SectionHeader(l10n.stationDetailPortsHeader),
             if (ports.isEmpty)
-              const AppCard(
-                child: MutedText('Chưa có cổng sạc trong danh mục.'),
-              ),
+              AppCard(child: MutedText(l10n.stationDetailNoPorts)),
             for (final port in ports)
               AppCard(
                 child: ListTile(
@@ -231,7 +228,7 @@ class _StationDetailScreenState extends State<StationDetailScreen> {
                   ),
                   subtitle: MutedText('${vnNum(port['max_power_kw'])} kW'),
                   trailing: MutedText(
-                    portStatusLabel(port['status']),
+                    portStatusLabel(port['status'], l10n),
                     size: 11,
                   ),
                 ),

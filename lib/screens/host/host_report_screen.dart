@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
 import '../../data/file_save.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -77,99 +78,99 @@ class _HostReportScreenState extends PortalRowsState<HostReportScreen> {
         return {'downloaded': await saveTextFile(filename, csv)};
       },
       (result) => result['downloaded'] == true
-          ? 'Đã tải $filename'
-          : 'Thiết bị không tải tệp được: đã chép nội dung $filename '
-                'vào bộ nhớ tạm',
+          ? currentL10n.hostReportCsvDownloaded(filename)
+          : currentL10n.hostReportCsvCopied(filename),
     );
   }
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.host,
-    route: '/host/report',
-    eyebrow: 'Cổng chủ trạm',
-    title: 'Báo cáo tháng',
-    simulationLabel: null,
-    children: [
-      ...operationFeedback,
-      dataPane((stations) {
-        if (stations.isEmpty) {
-          return const AppCard(
-            child: MutedText('Chưa có trạm của tài khoản này.'),
-          );
-        }
-        final station = HostStationMemory.pick(stations, widget.stationId);
-        if (station == null) {
-          return AppCard(
-            child: TextButton(
-              onPressed: () => context.go('/host/stations'),
-              child: const Text(
-                'Trạm không thuộc tài khoản này · Quay về danh sách',
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.host,
+      route: '/host/report',
+      eyebrow: l10n.portalHostTitle,
+      title: l10n.hostNavReport,
+      simulationLabel: null,
+      children: [
+        ...operationFeedback,
+        dataPane((stations) {
+          if (stations.isEmpty) {
+            return AppCard(child: MutedText(l10n.hostNoStationsAccount));
+          }
+          final station = HostStationMemory.pick(stations, widget.stationId);
+          if (station == null) {
+            return AppCard(
+              child: TextButton(
+                onPressed: () => context.go('/host/stations'),
+                child: Text(l10n.hostStationNotOwnedBack),
               ),
-            ),
+            );
+          }
+          final stationId = (station['station_id'] as num).toInt();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 320,
+                    child: PortalStationPicker(
+                      stations: stations,
+                      stationId: stationId,
+                      onChanged: (id) => _go(stationId: id),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 180,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _month,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: l10n.hostReportMonthLabel,
+                      ),
+                      items: [
+                        for (final month in _months)
+                          DropdownMenuItem(value: month, child: Text(month)),
+                      ],
+                      onChanged: (month) {
+                        if (month != null) {
+                          _go(stationId: stationId, month: month);
+                        }
+                      },
+                    ),
+                  ),
+                  WebBtn(
+                    l10n.hostReportDownloadCsv,
+                    icon: Icons.download_outlined,
+                    onTap: working ? null : () => _downloadCsv(stationId),
+                  ),
+                ],
+              ),
+              const Gap(16),
+              FutureBuilder<Map<String, dynamic>>(
+                future: _reportFor(stationId),
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return ApiErrorCard(
+                      error: snapshot.error!,
+                      onRetry: () => setState(() => _report = null),
+                    );
+                  }
+                  final report = snapshot.data;
+                  if (report == null) return const LinearProgressIndicator();
+                  return _ReportView(report: report);
+                },
+              ),
+            ],
           );
-        }
-        final stationId = (station['station_id'] as num).toInt();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: 320,
-                  child: PortalStationPicker(
-                    stations: stations,
-                    stationId: stationId,
-                    onChanged: (id) => _go(stationId: id),
-                  ),
-                ),
-                SizedBox(
-                  width: 180,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _month,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Tháng'),
-                    items: [
-                      for (final month in _months)
-                        DropdownMenuItem(value: month, child: Text(month)),
-                    ],
-                    onChanged: (month) {
-                      if (month != null) {
-                        _go(stationId: stationId, month: month);
-                      }
-                    },
-                  ),
-                ),
-                WebBtn(
-                  'Tải CSV',
-                  icon: Icons.download_outlined,
-                  onTap: working ? null : () => _downloadCsv(stationId),
-                ),
-              ],
-            ),
-            const Gap(16),
-            FutureBuilder<Map<String, dynamic>>(
-              future: _reportFor(stationId),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return ApiErrorCard(
-                    error: snapshot.error!,
-                    onRetry: () => setState(() => _report = null),
-                  );
-                }
-                final report = snapshot.data;
-                if (report == null) return const LinearProgressIndicator();
-                return _ReportView(report: report);
-              },
-            ),
-          ],
-        );
-      }),
-    ],
-  );
+        }),
+      ],
+    );
+  }
 }
 
 class _ReportView extends StatelessWidget {
@@ -186,11 +187,14 @@ class _ReportView extends StatelessWidget {
     return value == value.roundToDouble() ? vnInt(value) : vnDec(value, 1);
   }
 
+  static String _money(Object? value) => value is num ? formatVnd(value) : '—';
+
   static String _pct(Object? rate) =>
       rate is num ? '${_n((rate * 1000).round() / 10)}%' : '—';
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final requests = _part('requests');
     final energy = _part('energy');
     final cost = _part('cost');
@@ -208,11 +212,11 @@ class _ReportView extends StatelessWidget {
           AppCard(
             child: Row(
               children: [
-                const SimTag(text: 'Mô phỏng'),
+                SimTag(text: l10n.commonSimTag),
                 const Gap(8),
                 Expanded(
                   child: MutedText(
-                    '${report['simulated_note'] ?? 'Mô phỏng: số liệu ước tính theo lịch.'}',
+                    '${report['simulated_note'] ?? l10n.hostReportSimFallbackNote}',
                   ),
                 ),
               ],
@@ -223,59 +227,71 @@ class _ReportView extends StatelessWidget {
           minWidth: 220,
           children: [
             WebKpi(
-              'Yêu cầu trong tháng',
+              l10n.hostReportKpiRequests,
               _n(requests['total']),
-              note:
-                  'Hoàn thành ${_n(requests['done'])} · '
-                  'Không đến ${_n(requests['no_show'])} · '
-                  'Hủy ${_n(requests['cancelled'])} · '
-                  'Thất bại ${_n(requests['failed'])} · '
-                  'Đang mở ${_n(requests['open'])}',
+              note: l10n.hostReportKpiRequestsNote(
+                _n(requests['done']),
+                _n(requests['no_show']),
+                _n(requests['cancelled']),
+                _n(requests['failed']),
+                _n(requests['open']),
+              ),
             ),
             WebKpi(
-              'Điện năng đã nạp',
+              l10n.hostReportKpiEnergy,
               '${_n(energy['total_kwh'])} kWh',
-              note:
-                  '${_n(energy['sessions'])} phiên'
-                  '${energy['is_simulated'] == true ? ' · Mô phỏng' : ''}',
+              note: energy['is_simulated'] == true
+                  ? l10n.hostReportKpiSessionsSim(_n(energy['sessions']))
+                  : l10n.hostReportKpiSessions(_n(energy['sessions'])),
             ),
             WebKpi(
-              'Tiết kiệm so với Sạc ngay',
-              '${_n(cost['savings_vnd'])} đ',
-              note:
-                  'Theo lịch ${_n(cost['scheduled_cost_vnd'])} đ · '
-                  'Sạc ngay ${_n(cost['charge_now_cost_vnd'])} đ',
+              l10n.hostReportKpiSavings,
+              _money(cost['savings_vnd']),
+              note: l10n.hostReportKpiSavingsNote(
+                _money(cost['scheduled_cost_vnd']),
+                _money(cost['charge_now_cost_vnd']),
+              ),
             ),
             WebKpi(
-              'Đỉnh công suất',
+              l10n.hostReportKpiPeak,
               '${_n(peak['peak_kw'])} kW',
-              note:
-                  'Đỉnh ${_n(peak['peak_kw'])} kW theo lịch'
-                  '${peakAt == null ? '' : ' lúc ${formatVietnamTime(peakAt)} ${formatChargingDate(vietnamWallTime(peakAt))}'}'
-                  ' · ${_n(peak['peak_pct_of_cap'])}% trần '
-                  '${_n(peak['station_power_kw'])} kW · '
-                  '${_n(peak['slots_over_cap'])} slot vượt trần',
+              note: l10n.hostReportKpiPeakNote(
+                _n(peak['peak_kw']),
+                peakAt == null
+                    ? ''
+                    : l10n.hostReportKpiPeakAt(
+                        formatVietnamTime(peakAt),
+                        formatChargingDate(vietnamWallTime(peakAt)),
+                      ),
+                _n(peak['peak_pct_of_cap']),
+                _n(peak['station_power_kw']),
+                _n(peak['slots_over_cap']),
+              ),
             ),
             WebKpi(
-              'Tỷ lệ đúng hạn',
+              l10n.hostReportKpiOnTime,
               _pct(onTime['rate']),
-              note:
-                  '${_n(onTime['on_time'])}/${_n(onTime['done'])} yêu cầu hoàn thành',
+              note: l10n.hostReportKpiOnTimeNote(
+                _n(onTime['on_time']),
+                _n(onTime['done']),
+              ),
             ),
             WebKpi(
-              'Tỷ lệ không đến',
+              l10n.hostReportKpiNoShow,
               _pct(noShow['rate']),
-              note: '${_n(noShow['count'])}/${_n(requests['total'])} yêu cầu',
+              note: l10n.hostReportKpiNoShowNote(
+                _n(noShow['count']),
+                _n(requests['total']),
+              ),
             ),
-            WebKpi('Phí dịch vụ', '—', note: '${fee['note'] ?? ''}'),
+            WebKpi(l10n.resultServiceFee, '—', note: '${fee['note'] ?? ''}'),
           ],
         ),
         const Gap(12),
         if (cost['method'] != null) MutedText('${cost['method']}', size: 12),
         if (withoutReference is num && withoutReference > 0)
           MutedText(
-            '${_n(withoutReference)} yêu cầu không còn lịch nên không có mốc '
-            'Sạc ngay, không tính vào tiết kiệm.',
+            l10n.hostReportWithoutRefNote(_n(withoutReference)),
             size: 12,
           ),
       ],

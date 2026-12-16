@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/charging_time.dart';
+import '../l10n/l10n.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'portal_data.dart';
@@ -73,9 +74,10 @@ class _StationSlotGridState extends State<StationSlotGrid> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final days = _days;
     if (days.isEmpty) {
-      return const MutedText('Trạm chưa có lịch được phân bổ.');
+      return MutedText(l10n.slotGridEmpty);
     }
     final day = days.contains(_day) ? _day! : _defaultDay(days)!;
     final daySlots = [
@@ -120,9 +122,11 @@ class _StationSlotGridState extends State<StationSlotGrid> {
       );
       if (slot == null) return box;
       return Tooltip(
-        message:
-            'Cổng $port · yêu cầu #${slot['request_id']} · '
-            '${vnDec(kw, kw % 1 == 0 ? 0 : 1)} kW',
+        message: l10n.slotGridTooltip(
+          port,
+          slot['request_id'] ?? '—',
+          vnDec(kw, kw % 1 == 0 ? 0 : 1),
+        ),
         child: box,
       );
     }
@@ -176,11 +180,7 @@ class _StationSlotGridState extends State<StationSlotGrid> {
           ),
         ),
         const Gap(6),
-        const MutedText(
-          'Mỗi ô là một slot 15 phút; màu đậm hơn là công suất cao hơn. '
-          'Chạm hoặc rê chuột vào ô để xem yêu cầu.',
-          size: 12,
-        ),
+        MutedText(l10n.slotGridHint, size: 12),
       ],
     );
   }

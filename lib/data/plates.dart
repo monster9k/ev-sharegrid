@@ -1,7 +1,6 @@
-/// Early check of Vietnamese licence plates, mirroring `backend/plates.py`
-/// (ticket 14). The backend still decides and returns the stored form, so
-/// screens should display `plate_number` from the response.
 library;
+
+import '../l10n/l10n.dart';
 
 const _province = r'(1[1-9]|[2-9]\d)';
 final _car = RegExp(
@@ -10,9 +9,6 @@ final _car = RegExp(
 final _motorbike = RegExp(
   '^$_province[- ]?([A-Z][A-Z0-9])[- ]?(?:(\\d{3})\\.?(\\d{2})|(\\d{4}))\$',
 );
-
-const _carExamples = 'Ô tô: 43A-123.45 hoặc 43A-1234';
-const _motorbikeExamples = 'Xe máy: 43-B1 123.45 hoặc 43-B1 1234';
 
 String _clean(String raw) => raw
     .toUpperCase()
@@ -28,8 +24,6 @@ String _format(RegExpMatch match, {required bool car}) {
   return car ? '$province$series-$number' : '$province-$series $number';
 }
 
-/// Stored form of [raw] for [vehicleType] (`CAR`, `MOTORBIKE`, or null to try
-/// car first, then motorbike); null when the plate is invalid.
 String? normalizePlate(String raw, String? vehicleType) {
   if (raw.trim().isEmpty) return null;
   final text = _clean(raw);
@@ -44,14 +38,17 @@ String? normalizePlate(String raw, String? vehicleType) {
   return null;
 }
 
-/// Vietnamese validation message for a form field, or null when valid.
 String? plateError(String raw, String? vehicleType) {
-  if (raw.trim().isEmpty) return 'Vui lòng nhập biển số xe.';
+  final l10n = currentL10n;
+  if (raw.trim().isEmpty) return l10n.plateErrRequired;
   if (normalizePlate(raw, vehicleType) != null) return null;
   final (label, examples) = switch (vehicleType) {
-    'CAR' => ('ô tô', _carExamples),
-    'MOTORBIKE' => ('xe máy', _motorbikeExamples),
-    _ => ('xe', '$_carExamples; $_motorbikeExamples'),
+    'CAR' => (l10n.plateVehicleCar, l10n.plateCarExamples),
+    'MOTORBIKE' => (l10n.plateVehicleMotorbike, l10n.plateMotorbikeExamples),
+    _ => (
+      l10n.plateVehicleGeneric,
+      '${l10n.plateCarExamples}; ${l10n.plateMotorbikeExamples}',
+    ),
   };
-  return 'Biển số $label không hợp lệ. Ví dụ đúng: $examples.';
+  return l10n.plateErrInvalid(label, examples);
 }

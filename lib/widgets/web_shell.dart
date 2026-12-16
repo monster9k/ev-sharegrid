@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
+import '../l10n/l10n.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'language_switcher.dart';
 
 /// Provides the router's session to the shared account menu.
 class PortalSession extends InheritedNotifier<ApiClient> {
@@ -29,25 +31,25 @@ class _NavItem {
   final String label;
 }
 
-const _hostItems = [
-  _NavItem('/host/stations', AppIcons.station, 'Trạm của tôi'),
-  _NavItem('/host/ports', AppIcons.tool, 'Cổng sạc & bảo trì'),
-  _NavItem('/host/schedule', AppIcons.calendar, 'Lịch sạc tại trạm'),
-  _NavItem('/host/report', AppIcons.chart, 'Báo cáo tháng'),
+List<_NavItem> _hostItems(AppLocalizations l10n) => [
+  _NavItem('/host/stations', AppIcons.station, l10n.hostNavStations),
+  _NavItem('/host/ports', AppIcons.tool, l10n.hostNavPorts),
+  _NavItem('/host/schedule', AppIcons.calendar, l10n.hostNavSchedule),
+  _NavItem('/host/report', AppIcons.chart, l10n.hostNavReport),
 ];
 
-const _adminItems = [
-  _NavItem('/admin/clusters', Icons.hub_outlined, 'Cụm điều phối'),
-  _NavItem('/admin/review', Icons.fact_check_outlined, 'Duyệt trạm'),
-  _NavItem('/admin/tariff', AppIcons.money, 'Biểu giá điện'),
-  _NavItem('/admin/solver', Icons.monitor_heart_outlined, 'Giám sát solver'),
-  _NavItem('/admin/benchmark', Icons.science_outlined, 'Mô phỏng & Benchmark'),
-  _NavItem('/admin/forecast', AppIcons.chart, 'Dự báo nhu cầu (thử nghiệm)'),
-  _NavItem('/admin/audit', Icons.history_outlined, 'Audit log'),
+List<_NavItem> _adminItems(AppLocalizations l10n) => [
+  _NavItem('/admin/clusters', Icons.hub_outlined, l10n.adminNavClusters),
+  _NavItem('/admin/review', Icons.fact_check_outlined, l10n.adminNavReview),
+  _NavItem('/admin/tariff', AppIcons.money, l10n.adminNavTariff),
+  _NavItem('/admin/solver', Icons.monitor_heart_outlined, l10n.adminNavSolver),
+  _NavItem('/admin/benchmark', Icons.science_outlined, l10n.adminNavBenchmark),
+  _NavItem('/admin/forecast', AppIcons.chart, l10n.adminNavForecast),
+  _NavItem('/admin/audit', Icons.history_outlined, l10n.adminNavAudit),
 ];
 
-/// Khung web cho cổng HOST và ADMIN: sidebar sáng (kính), mục chọn Sky 200,
-/// nền #F7FBFD có đốm Sky mờ. Màn hẹp (< 960) chuyển sidebar thành drawer.
+const _defaultSimulationLabel = '__default__';
+
 class WebShell extends StatelessWidget {
   const WebShell({
     super.key,
@@ -57,7 +59,7 @@ class WebShell extends StatelessWidget {
     required this.title,
     required this.children,
     this.actions = const [],
-    this.simulationLabel = 'Dữ liệu mô phỏng',
+    this.simulationLabel = _defaultSimulationLabel,
   });
 
   final Portal portal;
@@ -70,8 +72,12 @@ class WebShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final wide = MediaQuery.sizeOf(context).width >= 960;
     final sidebar = _Sidebar(portal: portal, route: route);
+    final resolvedSimLabel = simulationLabel == _defaultSimulationLabel
+        ? l10n.commonSimulatedData
+        : simulationLabel;
     final content = ListView(
       padding: EdgeInsets.fromLTRB(wide ? 32 : 16, 28, wide ? 32 : 16, 40),
       children: [
@@ -91,15 +97,19 @@ class WebShell extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     MutedText(eyebrow, weight: FontWeight.w600),
-                    if (simulationLabel case final label?) SimTag(text: label),
+                    if (resolvedSimLabel case final label?) SimTag(text: label),
                   ],
                 ),
                 const Gap(4),
                 Text(title, style: AppFonts.display(size: wide ? 30 : 24)),
               ],
             ),
-            if (actions.isNotEmpty)
-              Wrap(spacing: 10, runSpacing: 10, children: actions),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [...actions, const LanguageTogglePill()],
+            ),
           ],
         ),
         for (final c in children) ...[const Gap(20), c],
@@ -115,7 +125,9 @@ class WebShell extends StatelessWidget {
               backgroundColor: Colors.white.withValues(alpha: .85),
               surfaceTintColor: Colors.transparent,
               title: Text(
-                portal == Portal.host ? 'Cổng chủ trạm' : 'Quản trị',
+                portal == Portal.host
+                    ? l10n.portalHostTitle
+                    : l10n.portalAdminTitle,
                 style: AppFonts.display(size: 17),
               ),
             ),
@@ -159,10 +171,11 @@ class _SidebarState extends State<_Sidebar> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final portal = widget.portal;
     final route = widget.route;
     final session = PortalSession.of(context);
-    final items = portal == Portal.host ? _hostItems : _adminItems;
+    final items = portal == Portal.host ? _hostItems(l10n) : _adminItems(l10n);
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
@@ -198,8 +211,8 @@ class _SidebarState extends State<_Sidebar> {
                                   ),
                                   MutedText(
                                     portal == Portal.host
-                                        ? 'Cổng chủ trạm (HOST)'
-                                        : 'Bảng quản trị (ADMIN)',
+                                        ? l10n.portalHostSubtitle
+                                        : l10n.portalAdminSubtitle,
                                     size: 11,
                                     weight: FontWeight.w600,
                                   ),
@@ -225,7 +238,9 @@ class _SidebarState extends State<_Sidebar> {
                               radius: 17,
                               backgroundColor: AppColors.blue,
                               child: Text(
-                                portal == Portal.host ? 'CT' : 'QT',
+                                portal == Portal.host
+                                    ? l10n.portalHostAvatar
+                                    : l10n.portalAdminAvatar,
                                 style: AppFonts.body(
                                   size: 12,
                                   weight: FontWeight.w700,
@@ -242,8 +257,8 @@ class _SidebarState extends State<_Sidebar> {
                                     session.currentUser?['full_name']
                                             ?.toString() ??
                                         (portal == Portal.host
-                                            ? 'Chủ trạm'
-                                            : 'Quản trị viên'),
+                                            ? l10n.portalHostFallbackName
+                                            : l10n.portalAdminFallbackName),
                                     size: 13,
                                     maxLines: 1,
                                   ),
@@ -263,12 +278,12 @@ class _SidebarState extends State<_Sidebar> {
                       TextButton.icon(
                         onPressed: () => context.go('/home'),
                         icon: const Icon(Icons.phone_iphone_rounded, size: 18),
-                        label: const Text('Mở app người dùng'),
+                        label: Text(l10n.portalOpenUserApp),
                       ),
                       TextButton.icon(
                         onPressed: session.logout,
                         icon: const Icon(Icons.logout, size: 18),
-                        label: const Text('Đăng xuất'),
+                        label: Text(l10n.commonSignOut),
                       ),
                     ],
                   ),

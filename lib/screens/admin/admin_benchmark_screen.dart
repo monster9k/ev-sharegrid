@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../data/api.dart';
 import '../../data/benchmark.dart';
 import '../../data/charging_time.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/portal_data.dart';
@@ -25,16 +26,9 @@ const benchmarkAlgorithms = [
   'ASAP',
 ];
 
-/// The hand-checked example (report §16.5), sent as a snapshot labelled
-/// `page20` until the backend has registered it as a scenario.
 const _page20Key = 'page20';
 
-const milpMpcLimitNote =
-    'MILP_MPC giải cả cụm bằng SCIP (chọn cả cổng), chỉ dùng để đối chiếu và kiểm chứng bài nhỏ; '
-    'hệ thống xếp lịch bằng MASTER_LP. Số đo 14/12/2026 (seed 42, giá TOU, 10 s mỗi cụm, '
-    'Intel i5-13420H): bài 8 request giải tối ưu; trên 22 kịch bản benchmark (47–344 request mỗi cụm) '
-    'MILP_MPC tự xếp được 1/34 cụm (59 request), 30 cụm trả lịch LLF (FALLBACK), '
-    '3 cụm trên 250 request chuyển sang MASTER_LP.';
+String get milpMpcLimitNote => currentL10n.adminBenchMilpLimitNote;
 const _page20Asset = 'ai_engine/samples/page20_input.json';
 
 /// A5 – Benchmark Lab: chọn kịch bản + thuật toán, chạy, xem lịch sử đo.
@@ -131,9 +125,8 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
       setState(
         () => _scenarioError = switch (error) {
           ApiException() => error.userMessage,
-          TimeoutException() =>
-            'Máy chủ không trả danh sách kịch bản trong 10 giây.',
-          _ => 'Không tải được danh sách kịch bản benchmark.',
+          TimeoutException() => currentL10n.adminBenchErrScenariosTimeout,
+          _ => currentL10n.adminBenchErrScenariosLoad,
         },
       );
     }
@@ -207,9 +200,12 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
         for (var i = 0; i < algorithms.length; i++) {
           if (mounted) {
             setState(
-              () => _progress =
-                  'Đang chạy ${algorithms[i]} (${i + 1}/${algorithms.length}) · '
-                  '${vnInt(selected.activeRequests ?? 0)} request',
+              () => _progress = currentL10n.adminBenchRunningProgress(
+                algorithms[i],
+                '${i + 1}',
+                '${algorithms.length}',
+                vnInt(selected.activeRequests ?? 0),
+              ),
             );
           }
           last = await _api.runBenchmark(
@@ -247,9 +243,9 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
       if (mounted) {
         setState(
           () => _runError = switch (error) {
-            TimeoutException() => 'Máy chủ chưa trả kết quả sau 125 giây.',
+            TimeoutException() => currentL10n.adminBenchErrRunTimeout,
             ApiException() => error.userMessage,
-            _ => 'Không thể chạy benchmark cho kịch bản đã chọn.',
+            _ => currentL10n.adminBenchErrRunFailed,
           },
         );
       }
@@ -263,26 +259,24 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
     }
   }
 
-  String _describeError(Object error) => switch (error) {
-    FormatException(:final message) =>
-      'Báo cáo benchmark bị thiếu hoặc sai định dạng. $message',
-    TimeoutException() =>
-      'Máy chủ benchmark không phản hồi trong 10 giây. Hãy thử tải lại.',
-    ApiException(statusCode: 401) =>
-      'Hãy đăng nhập bằng tài khoản quản trị để xem benchmark.',
-    ApiException(statusCode: 403) =>
-      'Tài khoản hiện tại không có quyền xem benchmark.',
-    ApiException(statusCode: 404) =>
-      'Máy chủ không cung cấp dữ liệu benchmark.',
-    ApiException() => 'Máy chủ không tải được benchmark. ${error.userMessage}',
-    _ =>
-      'Không kết nối được máy chủ benchmark. Kiểm tra backend và địa chỉ API, rồi thử tải lại.',
-  };
+  String _describeError(Object error) {
+    final l10n = currentL10n;
+    return switch (error) {
+      FormatException(:final message) => l10n.adminBenchErrReportFormat(
+        message,
+      ),
+      TimeoutException() => l10n.adminBenchErrReportTimeout,
+      ApiException(statusCode: 401) => l10n.adminBenchErrUnauthorized,
+      ApiException(statusCode: 403) => l10n.adminBenchErrForbidden,
+      ApiException(statusCode: 404) => l10n.adminBenchErrNotFound,
+      ApiException() => l10n.adminBenchErrServer(error.userMessage),
+      _ => l10n.adminBenchErrConnect,
+    };
+  }
 
   String _number(double? value) => vnNum(value);
   String _integer(int? value) => value == null ? '—' : vnInt(value);
 
-  /// Solver wall time: milliseconds below one second, seconds above.
   static String _duration(num? ms) => switch (ms) {
     null => '—',
     >= 1000 => '${vnDec(ms / 1000, 2)} s',
@@ -293,42 +287,39 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
       '${formatChargingDate(vietnamWallTime(instant))} '
       '${formatVietnamTime(instant)}';
 
-  /// Reads the prices encoded in a report's tariff key, e.g.
-  /// `evn_tou_1620_2700_4212_vnd_kwh`, so no price is hard-coded here.
-  String _tariff(String? value) {
+  String _tariff(AppLocalizations l10n, String? value) {
     if (value == null) return '—';
-    // Báo cáo EV-N07 ghi mã biểu giá ngắn; giá phẳng là giả định (A01-1/4).
-    if (value == 'TOU') return 'TOU EVN hạ áp 1.620 / 2.700 / 4.212 đ/kWh';
-    if (value == 'FLAT') return 'Giá phẳng 2.700 đ/kWh (giả định)';
+    if (value == 'TOU') return l10n.adminBenchTariffTouEvnExact;
+    if (value == 'FLAT') return l10n.adminBenchTariffFlatExact;
     final prices = RegExp(
       r'\d+',
     ).allMatches(value).map((match) => vnInt(int.parse(match[0]!))).join(' / ');
     if (prices.isEmpty) return value;
-    final kind = value.startsWith('fixed_')
-        ? 'Cố định'
-        : value == 'evn_tou_1620_2700_4212_vnd_kwh'
-        ? 'TOU EVN hạ áp'
-        : 'TOU giả định';
-    return '$kind $prices đ/kWh';
+    if (value.startsWith('fixed_')) {
+      return l10n.adminBenchTariffFixed(prices);
+    }
+    if (value == 'evn_tou_1620_2700_4212_vnd_kwh') {
+      return l10n.adminBenchTariffTouEvn(prices);
+    }
+    return l10n.adminBenchTariffTouAssumed(prices);
   }
 
   String _status(BenchmarkMetrics metrics) =>
       [metrics.status ?? '—', ?metrics.fallbackReason].join('\n');
 
-  String get _sourceLabel => switch (_source) {
-    'benchmark_result' => 'Nguồn: DB (bảng benchmark_result)',
-    'benchmark_real.json' => 'Nguồn: file benchmark_real.json',
-    final other => 'Nguồn: $other',
+  String _sourceLabel(AppLocalizations l10n) => switch (_source) {
+    'benchmark_result' => l10n.adminBenchSourceDb,
+    'benchmark_real.json' => l10n.adminBenchSourceFile,
+    final other => l10n.adminBenchSourceOther('$other'),
   };
 
-  /// "Mô phỏng · code_version" and, for stored rows, the measuring time.
-  String _provenance(BenchmarkPoint point) => [
-    '${point.isSimulated ? 'Mô phỏng' : 'Đo thật'} · '
-        '${point.codeVersion ?? 'code_version chưa ghi'}',
+  String _provenance(AppLocalizations l10n, BenchmarkPoint point) => [
+    '${point.isSimulated ? l10n.commonSimTag : l10n.adminBenchMeasuredReal} · '
+        '${point.codeVersion ?? l10n.adminBenchCodeVersionMissing}',
     if (point.measuredAt case final at?) _measuredAt(at),
   ].join('\n');
 
-  Widget _actual(BenchmarkPoint point) => Column(
+  Widget _actual(AppLocalizations l10n, BenchmarkPoint point) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       cellText(
@@ -338,14 +329,18 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
       ),
       for (final cluster in point.clusters)
         cellText(
-          'Cụm ${cluster.id} · ${cluster.actualAlgorithm ?? '—'} · '
-          '${_status(cluster.metrics).replaceAll('\n', ' · ')}',
+          l10n.adminBenchClusterItem(
+            cluster.id,
+            cluster.actualAlgorithm ?? '—',
+            _status(cluster.metrics).replaceAll('\n', ' · '),
+          ),
           size: 11,
         ),
     ],
   );
 
   Widget _scenarioTile({
+    required AppLocalizations l10n,
     required String key,
     required String title,
     required String details,
@@ -385,53 +380,54 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
             ),
             const Gap(8),
             runnable
-                ? Pill.sky('Chạy được')
-                : Pill.neutral('Chỉ có mô tả · không chạy được'),
+                ? Pill.sky(l10n.adminBenchRunnableBadge)
+                : Pill.neutral(l10n.adminBenchNotRunnableBadge),
           ],
         ),
       ),
     );
   }
 
-  String _scenarioDetails(BenchmarkScenario scenario) => [
-    scenario.isSimulated ? 'Mô phỏng' : 'Dữ liệu thật',
-    if (scenario.id != null) 'Mã ${scenario.id}' else 'Chưa đăng ký trong DB',
-    if (scenario.activeRequests case final n?) '${vnInt(n)} request',
-    if (scenario.seed case final seed?) 'seed $seed',
-    '${scenario.resultCount} lượt đã lưu',
-  ].join(' · ');
+  String _scenarioDetails(AppLocalizations l10n, BenchmarkScenario scenario) =>
+      [
+        scenario.isSimulated ? l10n.commonSimTag : l10n.adminBenchRealDataTag,
+        if (scenario.id != null)
+          l10n.adminBenchScenarioId('${scenario.id}')
+        else
+          l10n.adminBenchNotInDb,
+        if (scenario.activeRequests case final n?) '${vnInt(n)} request',
+        if (scenario.seed case final seed?) 'seed $seed',
+        l10n.adminBenchSavedRuns('${scenario.resultCount}'),
+      ].join(' · ');
 
-  Widget _scenarioCard() => WebCard(
-    title: 'Kịch bản',
+  Widget _scenarioCard(AppLocalizations l10n) => WebCard(
+    title: l10n.adminBenchScenarioCardTitle,
     children: [
       if (_scenarioError != null) InfoNote(_scenarioError!, warn: true),
       for (final scenario in _scenarios)
         _scenarioTile(
+          l10n: l10n,
           key: _key(scenario),
           title: scenario.name,
-          details: _scenarioDetails(scenario),
+          details: _scenarioDetails(l10n, scenario),
           runnable: scenario.runnable,
           historyScenarioId: scenario.id,
         ),
       if (_offerPage20)
         _scenarioTile(
+          l10n: l10n,
           key: _page20Key,
-          title: 'Ca kiểm chuẩn Trang 20 (snapshot gửi kèm)',
-          details:
-              'Mô phỏng · 4 request, báo cáo mục 16.5 · '
-              'đăng ký vào DB sau lần chạy đầu tiên',
+          title: l10n.adminBenchPage20Title,
+          details: l10n.adminBenchPage20Details,
           runnable: true,
         ),
       if (_selected case final scenario? when !scenario.runnable)
-        const InfoNote(
-          'Kịch bản này chỉ có mô tả (chưa có dữ liệu đầu vào cho AI Engine) nên không chạy được. Chọn kịch bản có nhãn "Chạy được".',
-          warn: true,
-        ),
+        InfoNote(l10n.adminBenchNotRunnableNote, warn: true),
     ],
   );
 
-  Widget _algorithmCard() => WebCard(
-    title: 'Thuật toán',
+  Widget _algorithmCard(AppLocalizations l10n) => WebCard(
+    title: l10n.adminSolverColAlgorithm,
     children: [
       Wrap(
         spacing: 8,
@@ -453,7 +449,7 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
       ),
       Row(
         children: [
-          const MutedText('Số lần lặp', size: 13),
+          MutedText(l10n.adminBenchRepeatsLabel, size: 13),
           const Gap(10),
           DropdownButton<int>(
             value: _repeats,
@@ -467,22 +463,18 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
           ),
         ],
       ),
-      if (_algorithms.contains('MILP_MPC')) const InfoNote(milpMpcLimitNote),
+      if (_algorithms.contains('MILP_MPC'))
+        InfoNote(l10n.adminBenchMilpLimitNote),
       if (!_algorithmsFromAi && _scenarios.isNotEmpty)
-        const InfoNote(
-          'Chưa đọc được danh sách thuật toán từ AI Engine; đang hiện các thuật toán theo hợp đồng API.',
-          warn: true,
-        ),
+        InfoNote(l10n.adminBenchAlgosFallbackNote, warn: true),
       if (_selected case final scenario? when scenario.runsPerAlgorithm)
-        const InfoNote(
-          'Kịch bản lớn chạy lần lượt từng thuật toán, mỗi cụm một lượt giải; có thể mất vài phút.',
-        ),
+        InfoNote(l10n.adminBenchLargeScenarioNote),
       if (_algorithms.isEmpty)
-        const InfoNote('Chọn ít nhất một thuật toán.', warn: true),
+        InfoNote(l10n.adminBenchPickAtLeastOne, warn: true),
       Align(
         alignment: Alignment.centerLeft,
         child: WebBtn(
-          _running ? 'Đang chạy benchmark…' : 'Chạy benchmark',
+          _running ? l10n.adminBenchRunningBtn : l10n.adminBenchRunBtn,
           primary: true,
           icon: Icons.play_arrow_rounded,
           onTap: _canRun ? _run : null,
@@ -491,23 +483,28 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
     ],
   );
 
-  Widget _latestRunCard(Map<String, dynamic> run) {
+  Widget _latestRunCard(AppLocalizations l10n, Map<String, dynamic> run) {
     final notImplemented = (run['not_implemented'] as List?) ?? const [];
     return WebCard(
-      title: 'Lượt chạy vừa lưu · ${run['scenario_name'] ?? '—'}',
+      title: l10n.adminBenchLatestRunTitle('${run['scenario_name'] ?? '—'}'),
       trailing: Pill.warning(
-        run['is_simulated'] == false ? 'Đo thật' : 'Mô phỏng',
+        run['is_simulated'] == false
+            ? l10n.adminBenchMeasuredReal
+            : l10n.commonSimTag,
       ),
       children: [
         MutedText(
-          'code_version ${run['code_version'] ?? '—'} · seed ${run['seed'] ?? '—'} · '
-          '${run['repeats'] ?? '—'} lần lặp · chờ API ${_duration(_runMs)} '
-          '(gồm mạng, khác solve_ms)',
+          l10n.adminBenchLatestRunMeta(
+            '${run['code_version'] ?? '—'}',
+            '${run['seed'] ?? '—'}',
+            '${run['repeats'] ?? '—'}',
+            _duration(_runMs),
+          ),
           size: 12,
         ),
         if (notImplemented.isNotEmpty)
           InfoNote(
-            'AI Engine chưa hỗ trợ: ${notImplemented.join(', ')} (không lưu).',
+            l10n.adminBenchNotImplemented(notImplemented.join(', ')),
             warn: true,
           ),
         for (final item in portalRows(run['summary']))
@@ -515,12 +512,14 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
             contentPadding: EdgeInsets.zero,
             title: BoldText('${item['algorithm']} · ${item['status']}'),
             subtitle: MutedText(
-              'Thực chạy ${(item['actual_algorithms'] as List?)?.join(', ') ?? '—'} · '
-              'thời gian giải TB ${_duration(item['solve_ms_mean'] as num?)}',
+              l10n.adminBenchLatestItemSub(
+                (item['actual_algorithms'] as List?)?.join(', ') ?? '—',
+                _duration(item['solve_ms_mean'] as num?),
+              ),
             ),
             trailing: MutedText(switch ((item['kpi']
                 as Map?)?['total_cost_vnd']) {
-              final num cost => '${vnInt(cost.round())} đ',
+              final num cost => formatVnd(cost.round()),
               _ => '—',
             }),
           ),
@@ -528,136 +527,131 @@ class _AdminBenchmarkScreenState extends State<AdminBenchmarkScreen> {
     );
   }
 
-  String get _historyTitle {
+  String _historyTitle(AppLocalizations l10n) {
     final id = _historyScenarioId;
-    if (id == null) return 'Kết quả đo · ${_points.length} lượt';
-    return 'Kết quả đo · ${_points.length} lượt · kịch bản $id';
+    if (id == null) return l10n.adminBenchHistoryTitleAll('${_points.length}');
+    return l10n.adminBenchHistoryTitleScenario('${_points.length}', '$id');
   }
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.admin,
-    route: '/admin/benchmark',
-    eyebrow: 'Quản trị · số đo từ máy chủ',
-    title: 'Benchmark thuật toán',
-    simulationLabel: 'Kịch bản mô phỏng',
-    actions: [
-      if (_source != null) Pill.neutral(_sourceLabel),
-      WebBtn(
-        _loading ? 'Đang tải…' : 'Tải lại',
-        primary: true,
-        icon: Icons.refresh_rounded,
-        onTap: _loading ? null : _load,
-      ),
-    ],
-    children: [
-      _scenarioCard(),
-      _algorithmCard(),
-      if (_running) const LinearProgressIndicator(),
-      if (_progress case final progress?) MutedText(progress, size: 13),
-      if (_runError != null) InfoNote(_runError!, warn: true),
-      if (_latestRun case final run?) _latestRunCard(run),
-      if (_loading) const LinearProgressIndicator(minHeight: 3),
-      if (_error != null)
-        WebCard(
-          children: [
-            InfoNote(_error!, warn: true),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _loading ? null : _load,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Thử tải lại'),
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.admin,
+      route: '/admin/benchmark',
+      eyebrow: l10n.adminBenchEyebrow,
+      title: l10n.adminBenchTitle,
+      simulationLabel: l10n.adminBenchSimLabel,
+      actions: [
+        if (_source != null) Pill.neutral(_sourceLabel(l10n)),
+        WebBtn(
+          _loading ? l10n.adminBenchLoadingBtn : l10n.adminSolverReload,
+          primary: true,
+          icon: Icons.refresh_rounded,
+          onTap: _loading ? null : _load,
         ),
-      if (!_loading && _error == null && _points.isEmpty)
-        const WebCard(
-          children: [
-            InfoNote(
-              'Chưa có dữ liệu benchmark thật. Máy chủ chưa cung cấp báo cáo có kết quả.',
-              warn: true,
-            ),
-          ],
-        ),
-      if (_source == 'benchmark_real.json' && _points.isNotEmpty)
-        const InfoNote(
-          'Bảng benchmark_result còn rỗng: đang hiển thị báo cáo đo sẵn từ file benchmark_real.json. Chạy một kịch bản để lưu kết quả vào DB.',
-          warn: true,
-        ),
-      if (_points.isNotEmpty)
-        WebCard(
-          title: _historyTitle,
-          trailing: _historyScenarioId == null
-              ? null
-              : TextButton(
-                  onPressed: _loading ? null : _showAllHistory,
-                  child: const Text('Xem mọi kịch bản'),
+      ],
+      children: [
+        _scenarioCard(l10n),
+        _algorithmCard(l10n),
+        if (_running) const LinearProgressIndicator(),
+        if (_progress case final progress?) MutedText(progress, size: 13),
+        if (_runError != null) InfoNote(_runError!, warn: true),
+        if (_latestRun case final run?) _latestRunCard(l10n, run),
+        if (_loading) const LinearProgressIndicator(minHeight: 3),
+        if (_error != null)
+          WebCard(
+            children: [
+              InfoNote(_error!, warn: true),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _loading ? null : _load,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(l10n.adminBenchRetryLoad),
                 ),
-          children: [
-            WideTable(
-              width: 1710,
-              child: SizedBox(
+              ),
+            ],
+          ),
+        if (!_loading && _error == null && _points.isEmpty)
+          WebCard(children: [InfoNote(l10n.adminBenchEmptyData, warn: true)]),
+        if (_source == 'benchmark_real.json' && _points.isNotEmpty)
+          InfoNote(l10n.adminBenchFileSourceNote, warn: true),
+        if (_points.isNotEmpty)
+          WebCard(
+            title: _historyTitle(l10n),
+            trailing: _historyScenarioId == null
+                ? null
+                : TextButton(
+                    onPressed: _loading ? null : _showAllHistory,
+                    child: Text(l10n.adminBenchShowAllScenarios),
+                  ),
+            children: [
+              WideTable(
                 width: 1710,
-                child: SimpleTable(
-                  columns: const [
-                    'Kịch bản / request',
-                    'Biểu giá',
-                    'Thuật toán yêu cầu',
-                    'Thuật toán thực chạy',
-                    'Đúng hạn',
-                    'Thiếu kWh',
-                    'Chi phí VND',
-                    'Đỉnh kW',
-                    'Vượt trần',
-                    'solve_ms',
-                    'Trạng thái / lý do',
-                    'Nhãn · code_version',
-                  ],
-                  flex: const [10, 13, 10, 18, 7, 8, 10, 6, 5, 9, 10, 12],
-                  rows: [
-                    for (final point in _points)
-                      [
-                        cellText(
-                          [
-                            ?point.scenarioName,
-                            point.llfThroughput
-                                ? '${point.milestone}\nbài test thông lượng LLF'
-                                : point.milestone,
-                          ].join('\n'),
-                        ),
-                        cellText(_tariff(point.tariff)),
-                        cellText(
-                          point.variant == null || point.variant == 'DEFAULT'
-                              ? point.requestedAlgorithm
-                              : '${point.requestedAlgorithm}\n${point.variant}',
-                          bold: true,
-                        ),
-                        _actual(point),
-                        cellText(
-                          point.metrics.onTimeRate == null
-                              ? '—'
-                              : '${vnNum(point.metrics.onTimeRate! * 100, maxDigits: 1)}%',
-                        ),
-                        cellText(_number(point.metrics.shortfallKwh)),
-                        cellText(
-                          point.metrics.costVnd == null
-                              ? '—'
-                              : vnInt(point.metrics.costVnd!),
-                        ),
-                        cellText(_number(point.metrics.peakKw)),
-                        cellText(_integer(point.metrics.capViolations)),
-                        cellText(_duration(point.metrics.solveMs)),
-                        cellText(_status(point.metrics)),
-                        cellText(_provenance(point), size: 12),
-                      ],
-                  ],
+                child: SizedBox(
+                  width: 1710,
+                  child: SimpleTable(
+                    columns: [
+                      l10n.adminBenchColScenario,
+                      l10n.adminBenchColTariff,
+                      l10n.adminBenchColReqAlgo,
+                      l10n.adminBenchColActualAlgo,
+                      l10n.adminBenchColOnTime,
+                      l10n.adminSolverColShortfall,
+                      l10n.adminBenchColCost,
+                      l10n.adminBenchColPeak,
+                      l10n.adminBenchColCapViol,
+                      'solve_ms',
+                      l10n.adminBenchColStatusReason,
+                      l10n.adminBenchColProvenance,
+                    ],
+                    flex: const [10, 13, 10, 18, 7, 8, 10, 6, 5, 9, 10, 12],
+                    rows: [
+                      for (final point in _points)
+                        [
+                          cellText(
+                            [
+                              ?point.scenarioName,
+                              point.llfThroughput
+                                  ? l10n.adminBenchLlfThroughput(
+                                      point.milestone,
+                                    )
+                                  : point.milestone,
+                            ].join('\n'),
+                          ),
+                          cellText(_tariff(l10n, point.tariff)),
+                          cellText(
+                            point.variant == null || point.variant == 'DEFAULT'
+                                ? point.requestedAlgorithm
+                                : '${point.requestedAlgorithm}\n${point.variant}',
+                            bold: true,
+                          ),
+                          _actual(l10n, point),
+                          cellText(
+                            point.metrics.onTimeRate == null
+                                ? '—'
+                                : '${vnNum(point.metrics.onTimeRate! * 100, maxDigits: 1)}%',
+                          ),
+                          cellText(_number(point.metrics.shortfallKwh)),
+                          cellText(
+                            point.metrics.costVnd == null
+                                ? '—'
+                                : vnInt(point.metrics.costVnd!),
+                          ),
+                          cellText(_number(point.metrics.peakKw)),
+                          cellText(_integer(point.metrics.capViolations)),
+                          cellText(_duration(point.metrics.solveMs)),
+                          cellText(_status(point.metrics)),
+                          cellText(_provenance(l10n, point), size: 12),
+                        ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-    ],
-  );
+            ],
+          ),
+      ],
+    );
+  }
 }

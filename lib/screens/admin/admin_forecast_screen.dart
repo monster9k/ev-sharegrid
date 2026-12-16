@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/api.dart';
 import '../../data/labels.dart';
 import '../../data/charging_time.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -80,14 +81,18 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
 
   static String _num(Object? value) => value is num ? vnDec(value, 2) : '—';
 
-  static String _metrics(Object? metrics) {
-    if (metrics is! Map) return 'Chưa có sai số holdout';
-    return 'MAE ${_num(metrics['mae'])} · RMSE ${_num(metrics['rmse'])} lượt/giờ';
+  static String _metrics(AppLocalizations l10n, Object? metrics) {
+    if (metrics is! Map) return l10n.adminForecastNoHoldout;
+    return l10n.adminForecastMetrics(
+      _num(metrics['mae']),
+      _num(metrics['rmse']),
+    );
   }
 
-  static String _label(Object? label) => label == 'SIMULATED'
-      ? 'Nhãn: Dự báo · dữ liệu Mô phỏng'
-      : 'Nhãn: Dự báo · từ lượt check-in thực tế';
+  static String _label(AppLocalizations l10n, Object? label) =>
+      label == 'SIMULATED'
+      ? l10n.adminForecastLabelSim
+      : l10n.adminForecastLabelReal;
 
   String _time(Object? value) {
     final time = DateTime.tryParse(value?.toString() ?? '');
@@ -98,21 +103,19 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final forecast = _forecast;
     return WebShell(
       portal: Portal.admin,
       route: '/admin/forecast',
-      title: 'Dự báo nhu cầu sạc',
-      eyebrow: 'Quản trị',
-      simulationLabel: 'Mô phỏng',
+      title: l10n.adminForecastTitle,
+      eyebrow: l10n.portalAdminTitle,
+      simulationLabel: l10n.commonSimTag,
       children: [
-        const MutedText(
-          'Mô phỏng: dự báo số lượt sạc 24 giờ theo lịch sử check-in của '
-          'cụm. Không dùng để điều khiển công suất.',
-        ),
+        MutedText(l10n.adminForecastDisclaimer),
         dataPane((rows) {
           if (rows.isEmpty) {
-            return const AppCard(child: MutedText('Chưa có cụm điều phối.'));
+            return AppCard(child: MutedText(l10n.adminClustersEmpty));
           }
           final id = _cluster ?? (rows.first['cluster_id'] as num).toInt();
           return AppCard(
@@ -121,7 +124,9 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
               children: [
                 DropdownButtonFormField<int>(
                   initialValue: id,
-                  decoration: const InputDecoration(labelText: 'Cụm'),
+                  decoration: InputDecoration(
+                    labelText: l10n.adminForecastClusterLabel,
+                  ),
                   isExpanded: true,
                   items: [
                     for (final row in rows)
@@ -137,8 +142,8 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                 const Gap(10),
                 DropdownButtonFormField<String>(
                   initialValue: _model,
-                  decoration: const InputDecoration(
-                    labelText: 'Mô hình yêu cầu',
+                  decoration: InputDecoration(
+                    labelText: l10n.adminForecastModelLabel,
                   ),
                   items: [
                     for (final model in const [
@@ -161,10 +166,8 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                   key: const ValueKey('include-simulated'),
                   contentPadding: EdgeInsets.zero,
                   value: _includeSimulated,
-                  title: const Text('Dùng lịch sử mô phỏng'),
-                  subtitle: const Text(
-                    'Thêm lượt check-in mô phỏng vào dữ liệu huấn luyện; kết quả mang nhãn Mô phỏng.',
-                  ),
+                  title: Text(l10n.adminForecastUseSimTitle),
+                  subtitle: Text(l10n.adminForecastUseSimSub),
                   onChanged: _running
                       ? null
                       : (value) => setState(() => _includeSimulated = value),
@@ -175,12 +178,14 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                   runSpacing: 10,
                   children: [
                     WebBtn(
-                      _running ? 'Đang chạy…' : 'Chạy dự báo AI',
+                      _running
+                          ? l10n.adminForecastRunning
+                          : l10n.adminForecastRunBtn,
                       primary: true,
                       onTap: _running ? null : () => _run(id),
                     ),
                     WebBtn(
-                      'Huấn luyện lại mô hình',
+                      l10n.adminForecastRetrainBtn,
                       onTap: _running ? null : () => _train(id),
                     ),
                   ],
@@ -195,12 +200,12 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const BoldText('Chưa có lịch sử check-in để dự báo'),
+                BoldText(l10n.adminForecastNoHistoryTitle),
                 const Gap(4),
                 MutedText(
                   _includeSimulated
-                      ? 'Cụm này chưa có lượt check-in nào, kể cả dữ liệu mô phỏng. Hãy nạp lịch sử mô phỏng (bước seed) rồi thử lại.'
-                      : 'Cụm này chưa có lượt check-in thực tế. Bật "Dùng lịch sử mô phỏng" để thử mô hình với dữ liệu mô phỏng.',
+                      ? l10n.adminForecastNoHistoryWithSim
+                      : l10n.adminForecastNoHistoryRealOnly,
                 ),
                 if (!_includeSimulated)
                   TextButton(
@@ -210,7 +215,7 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                             _includeSimulated = true;
                             _error = null;
                           }),
-                    child: const Text('Bật dữ liệu mô phỏng'),
+                    child: Text(l10n.adminForecastEnableSimBtn),
                   ),
               ],
             ),
@@ -223,16 +228,19 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 BoldText(
-                  'Đã huấn luyện ${_training!['trained_hours']} giờ lịch sử · Tốt nhất: ${forecastModelLabel(_training!['best_model'])}',
+                  l10n.adminForecastTrainedHeader(
+                    '${_training!['trained_hours'] ?? ''}',
+                    forecastModelLabel(_training!['best_model']),
+                  ),
                 ),
-                MutedText(_label(_training!['data_label'])),
+                MutedText(_label(l10n, _training!['data_label'])),
                 for (final row in portalRows(_training!['results']))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: BoldText(
                       '${forecastModelLabel(row['requested_model'])} → ${forecastModelLabel(row['model'])}',
                     ),
-                    trailing: MutedText(_metrics(row['metrics'])),
+                    trailing: MutedText(_metrics(l10n, row['metrics'])),
                   ),
               ],
             ),
@@ -243,10 +251,14 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 BoldText(
-                  'Cụm #${forecast['cluster_id']} · Mô hình đã dùng: ${forecastModelLabel(forecast['model'])} · chạy ${vnDec((_ms ?? 0) / 1000, 1)} giây',
+                  l10n.adminForecastResultHeader(
+                    '${forecast['cluster_id'] ?? ''}',
+                    forecastModelLabel(forecast['model']),
+                    vnDec((_ms ?? 0) / 1000, 1),
+                  ),
                 ),
-                MutedText(_label(forecast['data_label'])),
-                MutedText(_metrics(forecast['metrics'])),
+                MutedText(_label(l10n, forecast['data_label'])),
+                MutedText(_metrics(l10n, forecast['metrics'])),
                 for (final warning
                     in (forecast['warnings'] as List? ?? const []))
                   InfoNote(warning.toString(), warn: true),
@@ -254,7 +266,11 @@ class _AdminForecastScreenState extends PortalRowsState<AdminForecastScreen> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: BoldText(_time(row['hour_start'])),
-                    trailing: MutedText('${vnNum(row['pred_arrivals'])} lượt'),
+                    trailing: MutedText(
+                      l10n.adminForecastArrivalsUnit(
+                        vnNum(row['pred_arrivals']),
+                      ),
+                    ),
                   ),
               ],
             ),

@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
 import '../../data/charging_time.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
@@ -26,45 +27,44 @@ class _HostScheduleScreenState extends PortalRowsState<HostScheduleScreen> {
   Future<List<PortalRow>> loadRows() => _api.getHostStations();
 
   @override
-  Widget build(BuildContext context) => WebShell(
-    portal: Portal.host,
-    route: '/host/schedule',
-    eyebrow: 'Cổng chủ trạm',
-    title: 'Lịch sạc tại trạm',
-    simulationLabel: null,
-    children: [
-      dataPane((stations) {
-        if (stations.isEmpty) {
-          return const AppCard(
-            child: MutedText('Chưa có trạm của tài khoản này.'),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return WebShell(
+      portal: Portal.host,
+      route: '/host/schedule',
+      eyebrow: l10n.portalHostTitle,
+      title: l10n.hostNavSchedule,
+      simulationLabel: null,
+      children: [
+        dataPane((stations) {
+          if (stations.isEmpty) {
+            return AppCard(child: MutedText(l10n.hostNoStationsAccount));
+          }
+          final station = HostStationMemory.pick(stations, widget.stationId);
+          if (station == null) {
+            return AppCard(child: MutedText(l10n.hostStationNotOwned));
+          }
+          final stationId = (station['station_id'] as num).toInt();
+          return Column(
+            children: [
+              PortalStationPicker(
+                stations: stations,
+                stationId: stationId,
+                onChanged: (id) => context.go('/host/schedule?stationId=$id'),
+              ),
+              const Gap(12),
+              _StationSlots(
+                key: ValueKey(stationId),
+                client: _api,
+                stationId: stationId,
+                ports: portalRows(station['ports']),
+              ),
+            ],
           );
-        }
-        final station = HostStationMemory.pick(stations, widget.stationId);
-        if (station == null) {
-          return const AppCard(
-            child: MutedText('Trạm không thuộc tài khoản này.'),
-          );
-        }
-        final stationId = (station['station_id'] as num).toInt();
-        return Column(
-          children: [
-            PortalStationPicker(
-              stations: stations,
-              stationId: stationId,
-              onChanged: (id) => context.go('/host/schedule?stationId=$id'),
-            ),
-            const Gap(12),
-            _StationSlots(
-              key: ValueKey(stationId),
-              client: _api,
-              stationId: stationId,
-              ports: portalRows(station['ports']),
-            ),
-          ],
-        );
-      }),
-    ],
-  );
+        }),
+      ],
+    );
+  }
 }
 
 class _StationSlots extends StatefulWidget {
@@ -107,6 +107,7 @@ class _StationSlotsState extends State<_StationSlots> {
           ),
         );
       }
+      final l10n = context.l10n;
       final slots = snapshot.data ?? const [];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -115,7 +116,7 @@ class _StationSlotsState extends State<_StationSlots> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const BoldText('Sử dụng cổng theo slot 15 phút'),
+                BoldText(l10n.hostScheduleGridTitle),
                 const Gap(10),
                 StationSlotGrid(ports: widget.ports, slots: slots),
               ],
@@ -126,15 +127,18 @@ class _StationSlotsState extends State<_StationSlots> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                BoldText('Slot theo lịch còn hiệu lực · ${slots.length}'),
-                if (slots.isEmpty)
-                  const MutedText('Trạm chưa có lịch được phân bổ.'),
+                BoldText(l10n.hostScheduleActiveSlotsTitle('${slots.length}')),
+                if (slots.isEmpty) MutedText(l10n.slotGridEmpty),
                 for (final slot in slots)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: BoldText(_time(slot)),
                     subtitle: MutedText(
-                      'Yêu cầu #${slot['request_id']} · Cổng ${slot['port_code'] ?? '#${slot['port_id']}'} · Lịch v${slot['version']}',
+                      l10n.hostScheduleSlotSubtitle(
+                        '${slot['request_id'] ?? ''}',
+                        '${slot['port_code'] ?? '#${slot['port_id']}'}',
+                        '${slot['version'] ?? ''}',
+                      ),
                     ),
                     trailing: MutedText('${vnNum(slot['power_kw'])} kW'),
                   ),

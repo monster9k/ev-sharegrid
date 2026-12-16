@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../theme.dart';
 
 /// Nút chính / viền / chữ dùng chung toàn app.
@@ -186,13 +187,12 @@ Widget solverStatusPill(String status) => switch (status) {
   _ => Pill.neutral(status),
 };
 
-/// Nhãn bắt buộc cho số liệu không đo thật.
 class SimTag extends StatelessWidget {
-  const SimTag({super.key, this.text = 'Mô phỏng'});
-  final String text;
+  const SimTag({super.key, this.text});
+  final String? text;
   @override
   Widget build(BuildContext context) => Pill(
-    text,
+    text ?? context.l10n.commonSimTag,
     bg: AppColors.warningBg,
     fg: AppColors.warning,
     radius: 6,
@@ -666,7 +666,7 @@ class MobileHeader extends StatelessWidget {
             Icons.arrow_back_rounded,
             onTap: onBack,
             size: 40,
-            tooltip: 'Quay lại',
+            tooltip: context.l10n.commonBack,
           ),
           const Gap(12),
         ],
@@ -983,7 +983,7 @@ class _WideTableState extends State<WideTable> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const MutedText('Kéo ngang để xem đủ các cột →', size: 12),
+          MutedText(context.l10n.commonScrollHorizontalHint, size: 12),
           const Gap(6),
           Scrollbar(
             controller: _scroll,

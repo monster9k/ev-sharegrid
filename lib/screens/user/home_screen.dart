@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
-import '../../data/labels.dart';
 import '../../data/charging_time.dart';
+import '../../data/labels.dart';
 import '../../data/notification_feed.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/charts.dart';
@@ -27,7 +28,6 @@ class _HomeScreenState extends State<HomeScreen> {
   late var _requests = _api.role == 'USER'
       ? _api.getMyRequests(limit: 1)
       : null;
-  // Unread badge on the bell, live while Home is visible.
   late final _inbox = NotificationFeed(_api)..start();
   late final _lifecycle = AppLifecycleListener(
     onHide: _inbox.stop,
@@ -49,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final fullName = _api.currentUser?['full_name']?.toString();
     final vehicles = (_api.currentUser?['vehicles'] as List?)?.whereType<Map>();
     final vehicle = vehicles?.firstOrNull;
@@ -62,9 +63,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const MutedText('Đà Nẵng'),
+                  MutedText(l10n.homeCityDaNang),
                   Text(
-                    fullName == null ? 'Chào bạn' : 'Chào $fullName',
+                    fullName == null
+                        ? l10n.homeGreetingGeneric
+                        : l10n.homeGreetingNamed(fullName),
                     style: AppFonts.display(size: 26),
                   ),
                 ],
@@ -78,8 +81,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   AppIcons.bell,
                   badge: unread > 0,
                   tooltip: unread > 0
-                      ? 'Thông báo ($unread chưa đọc)'
-                      : 'Thông báo',
+                      ? l10n.homeNotificationsUnread(unread)
+                      : l10n.profileNotifications,
                   onTap: () => context.go('/notifications'),
                 );
               },
@@ -116,9 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
-                        child: BoldText('Khung giờ biểu giá', size: 16),
-                      ),
+                      Expanded(child: BoldText(l10n.homeTariffTitle, size: 16)),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -141,7 +142,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             const Gap(4),
                             Text(
-                              'Hiện tại: ${nowHour}h',
+                              l10n.homeCurrentHour(nowHour),
                               style: AppFonts.body(
                                 size: 11,
                                 weight: FontWeight.w600,
@@ -157,19 +158,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   TariffStrip(highlightHour: nowHour, tariffs: tariffs),
                   const Gap(10),
                   if (snapshot.hasError)
-                    const MutedText(
-                      'Chưa tải được biểu giá từ máy chủ.',
-                      size: 12,
-                    )
+                    MutedText(l10n.homeTariffLoadFailed, size: 12)
                   else if (tariffs != null)
                     Wrap(
                       spacing: 16,
                       runSpacing: 6,
                       children: [
-                        for (final (tier, color, label) in const [
-                          ('OFF_PEAK', AppColors.offPeak, 'Thấp điểm'),
-                          ('NORMAL', AppColors.normal, 'Bình thường'),
-                          ('PEAK', AppColors.peak, 'Cao điểm'),
+                        for (final (tier, color, label) in [
+                          ('OFF_PEAK', AppColors.offPeak, l10n.tariffOffPeak),
+                          ('NORMAL', AppColors.normal, l10n.tariffNormal),
+                          ('PEAK', AppColors.peak, l10n.tariffPeak),
                         ])
                           if (_tierPrice(tariffs, tier) case final price?)
                             _TariffLegend(
@@ -186,11 +184,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         Row(
           children: [
-            for (final (icon, label, route) in const [
-              (AppIcons.map, 'Bản đồ', '/map'),
-              (AppIcons.calendar, 'Đặt lịch', '/booking'),
-              (AppIcons.ai, 'Lịch', '/schedule'),
-              (AppIcons.car, 'Xe của tôi', '/garage'),
+            for (final (icon, label, route) in [
+              (AppIcons.map, l10n.navMap, '/map'),
+              (AppIcons.calendar, l10n.homeActionBook, '/booking'),
+              (AppIcons.ai, l10n.homeActionSchedule, '/schedule'),
+              (AppIcons.car, l10n.homeActionMyVehicles, '/garage'),
             ])
               Expanded(
                 child: InkWell(
@@ -223,8 +221,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         SectionHeader(
-          'Trạm đang hoạt động',
-          action: 'Xem bản đồ',
+          l10n.homeActiveStations,
+          action: l10n.homeViewMap,
           onAction: () => context.go('/map'),
         ),
         FutureBuilder<List<Map<String, dynamic>>>(
@@ -244,9 +242,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 .take(3)
                 .toList();
             if (stations.isEmpty) {
-              return const AppCard(
-                child: MutedText('Chưa có trạm đang hoạt động.'),
-              );
+              return AppCard(child: MutedText(l10n.homeNoActiveStations));
             }
             return Column(
               children: [
@@ -254,7 +250,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const IconBox(AppIcons.station, size: 40),
-                    title: BoldText(station['name']?.toString() ?? 'Trạm sạc'),
+                    title: BoldText(
+                      station['name']?.toString() ?? l10n.homeStationFallback,
+                    ),
                     subtitle: MutedText(station['address']?.toString() ?? '—'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () =>
@@ -265,12 +263,12 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
         SectionHeader(
-          'Lịch gần nhất',
-          action: 'Lịch đặt',
+          l10n.homeLatestSchedule,
+          action: l10n.navBookings,
           onAction: () => context.go('/sessions'),
         ),
         if (_requests == null)
-          const SignInCard('Đăng nhập bằng tài khoản User để xem lịch sạc.')
+          SignInCard(l10n.homeSignInForSchedules)
         else
           FutureBuilder<List<Map<String, dynamic>>>(
             future: _requests,
@@ -287,7 +285,7 @@ class _HomeScreenState extends State<HomeScreen> {
               }
               final latest = snapshot.data?.firstOrNull;
               if (latest == null) {
-                return const AppCard(child: MutedText('Chưa có lịch sạc.'));
+                return AppCard(child: MutedText(l10n.homeNoSchedules));
               }
               final cStart = DateTime.tryParse(
                 (latest['charge_start'] ?? latest['charge_window_start'])
@@ -305,9 +303,13 @@ class _HomeScreenState extends State<HomeScreen> {
               );
               final summaryLine = cStart != null && cEnd != null
                   ? [
-                      'Sạc ${formatVietnamTime(cStart)}–${formatVietnamTime(cEnd)}',
+                      l10n.homeChargeSpan(
+                        formatVietnamTime(cStart),
+                        formatVietnamTime(cEnd),
+                      ),
                       formatVietnamShortDate(cStart),
-                      if (port != null && port.isNotEmpty) 'Cổng $port',
+                      if (port != null && port.isNotEmpty)
+                        l10n.homePortLabel(port),
                       if (cost != null) formatVnd(cost),
                     ].join(' · ')
                   : null;
@@ -321,11 +323,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         Expanded(
                           child: BoldText(
-                            'Yêu cầu #${latest['request_id']} · ${latest['station_name'] ?? 'Trạm sạc'}',
+                            '${requestRef(latest['request_id'], l10n)} · ${latest['station_name'] ?? l10n.homeStationFallback}',
                           ),
                         ),
                         const Gap(8),
-                        Pill(requestStatusLabel(latest['status'])),
+                        Pill(requestStatusLabel(latest['status'], l10n)),
                       ],
                     ),
                     if (summaryLine != null) ...[
@@ -349,7 +351,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// Price label for one tier of `GET /tariffs`, or null when the tier is absent.
 String? _tierPrice(List<Map<String, dynamic>> rows, String tier) {
   final prices = {
     for (final row in rows)
@@ -360,7 +361,7 @@ String? _tierPrice(List<Map<String, dynamic>> rows, String tier) {
   final range = prices.length == 1
       ? vnInt(prices.first)
       : '${vnInt(prices.first)}–${vnInt(prices.last)}';
-  return '$range đ/kWh';
+  return '$range ${vndPerKwhUnit()}';
 }
 
 class _TariffLegend extends StatelessWidget {

@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../l10n/l10n.dart';
 import '../theme.dart';
 import 'common.dart';
 
@@ -70,35 +71,38 @@ class GlassNavBar extends StatelessWidget {
   final UserTab? current;
   final int badge;
 
-  static const _items = [
-    (UserTab.home, AppIcons.homeOutline, AppIcons.home, 'Trang chủ', '/home'),
-    (UserTab.map, AppIcons.map, AppIcons.mapFilled, 'Bản đồ', '/map'),
-    (UserTab.smart, AppIcons.ai, AppIcons.ai, 'Thông minh', '/schedule'),
+  List<(UserTab, IconData, IconData, String, String)> _items(
+    AppLocalizations l10n,
+  ) => [
+    (UserTab.home, AppIcons.homeOutline, AppIcons.home, l10n.navHome, '/home'),
+    (UserTab.map, AppIcons.map, AppIcons.mapFilled, l10n.navMap, '/map'),
+    (UserTab.smart, AppIcons.ai, AppIcons.ai, l10n.navSmart, '/schedule'),
     (
       UserTab.bookings,
       AppIcons.bookings,
       AppIcons.bookingsFilled,
-      'Lịch đặt',
+      l10n.navBookings,
       '/sessions',
     ),
     (
       UserTab.profile,
       AppIcons.profile,
       AppIcons.profileFilled,
-      'Cá nhân',
+      l10n.navProfile,
       '/profile',
     ),
   ];
 
   @override
   Widget build(BuildContext context) {
+    final items = _items(context.l10n);
     return Glass(
       padding: const EdgeInsets.all(6),
       child: SizedBox(
         height: 52,
         child: Row(
           children: [
-            for (final (tab, icon, iconOn, label, route) in _items)
+            for (final (tab, icon, iconOn, label, route) in items)
               Expanded(
                 child: Semantics(
                   label: label,
@@ -310,9 +314,9 @@ class UserScaffold extends StatelessWidget {
           padding: padding.copyWith(bottom: 24),
           children: [
             if (showSimulationTag) ...[
-              const Align(
+              Align(
                 alignment: Alignment.centerLeft,
-                child: SimTag(text: 'Dữ liệu mô phỏng'),
+                child: SimTag(text: context.l10n.commonSimulatedData),
               ),
               const SizedBox(height: 8),
             ],

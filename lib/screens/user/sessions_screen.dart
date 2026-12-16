@@ -4,21 +4,28 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/api.dart';
-import '../../data/labels.dart';
 import '../../data/charging_time.dart';
+import '../../data/labels.dart';
+import '../../l10n/l10n.dart';
 import '../../theme.dart';
 import '../../widgets/api_content.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 
 enum SessionFilter {
-  all('Tất cả'),
-  charging('Đang sạc'),
-  upcoming('Sắp tới'),
-  completed('Hoàn tất');
+  all,
+  charging,
+  upcoming,
+  completed;
 
-  const SessionFilter(this.label);
-  final String label;
+  String labelOf(AppLocalizations l10n) => switch (this) {
+    SessionFilter.all => l10n.commonAll,
+    SessionFilter.charging => l10n.statusRequestCharging,
+    SessionFilter.upcoming => l10n.sessionsFilterUpcoming,
+    SessionFilter.completed => l10n.statusRequestDone,
+  };
+
+  String get label => labelOf(currentL10n);
 }
 
 class SessionsScreen extends StatefulWidget {
@@ -44,7 +51,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
   @override
   void initState() {
     super.initState();
-    // Progress is a schedule-based estimate; refresh it while charging.
     _poll = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(_progress.clear);
     });
@@ -56,8 +62,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
     super.dispose();
   }
 
-  /// The reloaded list is the source of truth; an action response only
-  /// bridges the moment before the list comes back.
   String _status(Map<String, dynamic> row) {
     final id = (row['request_id'] as num?)?.toInt();
     return (row['status'] ?? _responses[id]?['status'] ?? '')
@@ -101,83 +105,93 @@ class _SessionsScreenState extends State<SessionsScreen> {
   Future<void> _end(int id, {required bool stop}) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(stop ? 'Dừng sạc?' : 'Hoàn tất sạc?'),
-        content: Text(
-          stop
-              ? 'Phiên sạc của ${requestRef(id).toLowerCase()} kết thúc ngay; '
-                    'các slot còn lại được nhả cho xe khác và cụm được tối '
-                    'ưu lại. Không thể hoàn tác.'
-              : 'Phiên sạc của ${requestRef(id).toLowerCase()} được đóng với '
-                    'lượng điện đã nạp tới lúc này. Không thể hoàn tác.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Quay lại'),
+      builder: (context) {
+        final l10n = context.l10n;
+        final ref = requestRef(id, l10n).toLowerCase();
+        return AlertDialog(
+          title: Text(
+            stop ? l10n.sessionsStopTitle : l10n.sessionsCompleteTitle,
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(stop ? 'Dừng sạc' : 'Hoàn tất sạc'),
+          content: Text(
+            stop ? l10n.sessionsStopBody(ref) : l10n.sessionsCompleteBody(ref),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.commonBack),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(
+                stop ? l10n.sessionsStopAction : l10n.sessionsCompleteAction,
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     await _act(
       id,
       () => stop ? _api.stopRequest(id) : _api.completeRequest(id),
-      notice: (result) => [
-        'Đã kết thúc phiên sạc của ${requestRef(id).toLowerCase()}',
-        if (result['energy_kwh'] case final num kwh)
-          'đã nạp ${vnDec(kwh)} kWh (Mô phỏng)',
-        if (result['job_id'] != null) 'cụm đang được tối ưu lại',
-      ].join(' · '),
+      notice: (result) {
+        final l10n = currentL10n;
+        return [
+          l10n.sessionsEndedNotice(requestRef(id, l10n).toLowerCase()),
+          if (result['energy_kwh'] case final num kwh)
+            l10n.sessionsDeliveredSim(vnDec(kwh)),
+          if (result['job_id'] != null) l10n.sessionsClusterReoptimizing,
+        ].join(' · ');
+      },
     );
   }
 
   Future<void> _reportLate(int id, {num? committedKwh}) async {
     final minutes = await showDialog<int>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Báo đến trễ'),
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text(
-              'Giờ đến mới = giờ đã đặt + số phút trễ. Lịch của cụm sẽ được '
-              'tối ưu lại.',
-            ),
-          ),
-          if (committedKwh != null)
+      builder: (context) {
+        final l10n = context.l10n;
+        return SimpleDialog(
+          title: Text(l10n.sessionsReportLateTitle),
+          children: [
             Padding(
-              key: const ValueKey('late-commitment-warning'),
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(
-                'Lịch này đang được cam kết cấp ${vnDec(committedKwh, (committedKwh * 10) % 1 == 0 ? 1 : 2)} kWh. '
-                'Báo đến trễ sẽ bỏ cam kết đó; lịch mới có thể cấp ít điện hơn.',
-                style: const TextStyle(color: AppColors.red),
+              child: Text(l10n.sessionsReportLateBody),
+            ),
+            if (committedKwh != null)
+              Padding(
+                key: const ValueKey('late-commitment-warning'),
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Text(
+                  l10n.sessionsLateCommitmentWarning(
+                    vnDec(committedKwh, (committedKwh * 10) % 1 == 0 ? 1 : 2),
+                  ),
+                  style: const TextStyle(color: AppColors.red),
+                ),
               ),
-            ),
-          for (final value in const [15, 30, 45, 60])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, value),
-              child: Text('Trễ $value phút'),
-            ),
-        ],
-      ),
+            for (final value in const [15, 30, 45, 60])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, value),
+                child: Text(l10n.sessionsLateMinutesOption(value)),
+              ),
+          ],
+        );
+      },
     );
     if (minutes == null || !mounted) return;
     await _act(
       id,
       () => _api.reportLate(id, delayMinutes: minutes),
-      notice: (result) => [
-        'Đã báo đến trễ #$id',
-        if (DateTime.tryParse(result['arrival_time']?.toString() ?? '')
-            case final arrival?)
-          'giờ đến mới ${formatVietnamTime(arrival)}',
-        if (result['job_id'] != null) 'cụm đang được tối ưu lại',
-      ].join(' · '),
+      notice: (result) {
+        final l10n = currentL10n;
+        return [
+          l10n.sessionsLateReported(id),
+          if (DateTime.tryParse(result['arrival_time']?.toString() ?? '')
+              case final arrival?)
+            l10n.sessionsNewArrivalTime(formatVietnamTime(arrival)),
+          if (result['job_id'] != null) l10n.sessionsClusterReoptimizing,
+        ].join(' · ');
+      },
     );
   }
 
@@ -185,14 +199,15 @@ class _SessionsScreenState extends State<SessionsScreen> {
     id,
     () => _api.simulateOverstay(id, overstayMinutes: minutes),
     notice: (result) {
+      final l10n = currentL10n;
       final fee = asNum(result['idle_fee_vnd']) ?? 0;
       return [
-        'Mô phỏng rời trễ $minutes phút (#$id)',
+        l10n.sessionsOverstaySimNotice(minutes, id),
         fee > 0
-            ? 'phí chiếm cổng ${formatVnd(fee)}'
-            : 'trong thời gian ân hạn miễn phí',
+            ? l10n.sessionsIdleFeeCharged(formatVnd(fee))
+            : l10n.sessionsWithinGrace,
         if (result['port_occupied_triggered'] == true)
-          'đã điều phối lại xe kế tiếp',
+          l10n.sessionsNextCarReallocated,
       ].join(' · ');
     },
   );
@@ -263,123 +278,129 @@ class _SessionsScreenState extends State<SessionsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => UserScaffold(
-    tab: UserTab.bookings,
-    showSimulationTag: false,
-    children: [
-      Text('Lịch đặt của tôi', style: AppFonts.display(size: 26)),
-      if (_error != null) ApiErrorCard(error: _error!),
-      if (_notice != null)
-        AppCard(
-          child: Semantics(
-            liveRegion: true,
-            child: BoldText(_notice!, size: 13),
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return UserScaffold(
+      tab: UserTab.bookings,
+      showSimulationTag: false,
+      children: [
+        Text(l10n.sessionsTitle, style: AppFonts.display(size: 26)),
+        if (_error != null) ApiErrorCard(error: _error!),
+        if (_notice != null)
+          AppCard(
+            child: Semantics(
+              liveRegion: true,
+              child: BoldText(_notice!, size: 13),
+            ),
           ),
-        ),
-      if (_requests == null)
-        const SignInCard('Đăng nhập để xem lịch sạc.')
-      else
-        FutureBuilder<List<Map<String, dynamic>>>(
-          future: _requests,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return ApiErrorCard(
-                error: snapshot.error!,
-                onRetry: () {
-                  final requests = _api.getMyRequests();
-                  setState(() {
-                    _requests = requests;
-                  });
-                },
-              );
-            }
-            final list = snapshot.data;
-            if (list == null) return const LinearProgressIndicator();
+        if (_requests == null)
+          SignInCard(l10n.sessionsSignInPrompt)
+        else
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _requests,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return ApiErrorCard(
+                  error: snapshot.error!,
+                  onRetry: () {
+                    final requests = _api.getMyRequests();
+                    setState(() {
+                      _requests = requests;
+                    });
+                  },
+                );
+              }
+              final list = snapshot.data;
+              if (list == null) return const LinearProgressIndicator();
 
-            final filtered = list.where(_filterMatches).toList();
+              final filtered = list.where(_filterMatches).toList();
 
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final filter in SessionFilter.values)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: FilterChip(
-                            label: Text(filter.label),
-                            selected: _filter == filter,
-                            selectedColor: AppColors.sky200,
-                            checkmarkColor: AppColors.skyInk,
-                            labelStyle: AppFonts.body(
-                              size: 13,
-                              weight: _filter == filter
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: _filter == filter
-                                  ? AppColors.skyInk
-                                  : AppColors.body,
-                            ),
-                            onSelected: (_) => setState(() => _filter = filter),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const Gap(12),
-                if (filtered.isEmpty)
-                  SizedBox(
-                    width: double.infinity,
-                    child: AppCard(
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.calendar_today_outlined,
-                                size: 40,
-                                color: AppColors.muted,
-                              ),
-                              const Gap(12),
-                              const BoldText('Chưa có lịch sạc.', size: 15),
-                              const Gap(4),
-                              MutedText(
-                                _filter == SessionFilter.all
-                                    ? 'Bạn chưa có yêu cầu sạc nào được tạo.'
-                                    : 'Không có yêu cầu nào ở trạng thái "${_filter.label}".',
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final filter in SessionFilter.values)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: FilterChip(
+                              label: Text(filter.labelOf(l10n)),
+                              selected: _filter == filter,
+                              selectedColor: AppColors.sky200,
+                              checkmarkColor: AppColors.skyInk,
+                              labelStyle: AppFonts.body(
                                 size: 13,
+                                weight: _filter == filter
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: _filter == filter
+                                    ? AppColors.skyInk
+                                    : AppColors.body,
                               ),
-                              const Gap(16),
-                              AppButton(
-                                label: 'Đặt lịch sạc mới',
-                                radius: 999,
-                                fontSize: 13,
-                                onPressed: () => context.go('/booking'),
-                              ),
-                            ],
+                              onSelected: (_) =>
+                                  setState(() => _filter = filter),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Gap(12),
+                  if (filtered.isEmpty)
+                    SizedBox(
+                      width: double.infinity,
+                      child: AppCard(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: 40,
+                                  color: AppColors.muted,
+                                ),
+                                const Gap(12),
+                                BoldText(l10n.homeNoSchedules, size: 15),
+                                const Gap(4),
+                                MutedText(
+                                  _filter == SessionFilter.all
+                                      ? l10n.sessionsEmptyAll
+                                      : l10n.sessionsEmptyFiltered(
+                                          _filter.labelOf(l10n),
+                                        ),
+                                  size: 13,
+                                ),
+                                const Gap(16),
+                                AppButton(
+                                  label: l10n.sessionsNewBooking,
+                                  radius: 999,
+                                  fontSize: 13,
+                                  onPressed: () => context.go('/booking'),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  )
-                else
-                  for (final row in filtered)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _booking(row),
-                    ),
-              ],
-            );
-          },
-        ),
-    ],
-  );
+                    )
+                  else
+                    for (final row in filtered)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _booking(row, l10n),
+                      ),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
 
-  Widget _booking(Map<String, dynamic> row) {
+  Widget _booking(Map<String, dynamic> row, AppLocalizations l10n) {
     final id = (row['request_id'] as num).toInt();
     final response = _responses[id];
     final status = _status(row);
@@ -406,9 +427,12 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final displayCost = asNum(row['total_vnd'] ?? row['estimated_cost_vnd']);
     final chargeSummary = chargeStart != null && chargeEnd != null
         ? [
-            'Sạc ${formatVietnamTime(chargeStart)}–${formatVietnamTime(chargeEnd)}',
+            l10n.homeChargeSpan(
+              formatVietnamTime(chargeStart),
+              formatVietnamTime(chargeEnd),
+            ),
             formatVietnamShortDate(chargeStart),
-            if (row['port_code'] != null) 'Cổng ${row['port_code']}',
+            if (row['port_code'] != null) l10n.homePortLabel(row['port_code']),
             if (displayCost != null) formatVnd(displayCost),
           ].join(' · ')
         : null;
@@ -423,14 +447,14 @@ class _SessionsScreenState extends State<SessionsScreen> {
               children: [
                 Expanded(
                   child: BoldText(
-                    '${requestRef(id)} · ${row['station_name'] ?? 'Trạm sạc'}',
+                    '${requestRef(id, l10n)} · ${row['station_name'] ?? l10n.homeStationFallback}',
                     size: 15,
                     maxLines: 1,
                   ),
                 ),
                 const Gap(8),
                 Pill(
-                  requestStatusLabel(status),
+                  requestStatusLabel(status, l10n),
                   bg: _statusBg(status),
                   fg: _statusFg(status),
                 ),
@@ -489,7 +513,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
                       const Gap(6),
                       Expanded(
                         child: Text(
-                          'Đến ${_time(row['arrival_time'])}  —  Rời ${_time(row['departure_time'])}',
+                          l10n.sessionsArrivalDeparture(
+                            _time(row['arrival_time']),
+                            _time(row['departure_time']),
+                          ),
                           style: AppFonts.body(size: 12, color: AppColors.navy),
                         ),
                       ),
@@ -510,10 +537,12 @@ class _SessionsScreenState extends State<SessionsScreen> {
                             [
                               if (row['port_code'] != null ||
                                   row['port_id'] != null)
-                                'Cổng ${row['port_code'] ?? row['port_id']}',
+                                l10n.homePortLabel(
+                                  row['port_code'] ?? row['port_id'],
+                                ),
                               if (response?['session_id']
                                   case final num session)
-                                'Phiên sạc #$session',
+                                sessionRef(session, l10n),
                             ].join(' · '),
                             style: AppFonts.body(
                               size: 12,
@@ -538,11 +567,15 @@ class _SessionsScreenState extends State<SessionsScreen> {
                           child: Text(
                             [
                               if (row['energy_needed_kwh'] != null)
-                                'Nhu cầu: ${vnNum(row['energy_needed_kwh'])} kWh',
+                                l10n.sessionsNeedEnergy(
+                                  vnNum(row['energy_needed_kwh']),
+                                ),
                               if (displayCost != null && chargeSummary == null)
-                                'Chi phí: ${formatVnd(displayCost)}',
+                                l10n.sessionsCostLabel(formatVnd(displayCost)),
                               if ((asNum(row['idle_fee_vnd']) ?? 0) > 0)
-                                'Phí chiếm cổng: ${formatVnd(row['idle_fee_vnd'] as num)}',
+                                l10n.sessionsIdleFeeLabel(
+                                  formatVnd(row['idle_fee_vnd'] as num),
+                                ),
                             ].join(' · '),
                             style: AppFonts.body(
                               size: 12,
@@ -562,7 +595,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
               children: [
                 Expanded(
                   child: AppButton(
-                    label: 'Xem lịch sạc',
+                    label: l10n.notificationsViewSchedule,
                     kind: canCheckIn || charging
                         ? AppButtonKind.outline
                         : AppButtonKind.primary,
@@ -576,10 +609,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   Expanded(
                     child: AppButton(
                       label: busy
-                          ? 'Đang check-in…'
+                          ? l10n.sessionsCheckingIn
                           : tooEarly
-                          ? 'Check-in từ ${formatVietnamTime(arrival)}'
-                          : 'Check-in tại trạm',
+                          ? l10n.sessionsCheckInFrom(formatVietnamTime(arrival))
+                          : l10n.sessionsCheckInAtStation,
                       radius: 999,
                       fontSize: 13,
                       onPressed: busy || tooEarly ? null : () => _checkIn(id),
@@ -594,7 +627,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 children: [
                   Expanded(
                     child: AppButton(
-                      label: 'Dừng sạc',
+                      label: l10n.sessionsStopAction,
                       kind: AppButtonKind.outline,
                       radius: 999,
                       fontSize: 13,
@@ -604,7 +637,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   const Gap(10),
                   Expanded(
                     child: AppButton(
-                      label: 'Hoàn tất sạc',
+                      label: l10n.sessionsCompleteAction,
                       radius: 999,
                       fontSize: 13,
                       onPressed: busy ? null : () => _end(id, stop: false),
@@ -623,16 +656,16 @@ class _SessionsScreenState extends State<SessionsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Row(
+                    Row(
                       children: [
                         Expanded(
                           child: MutedText(
-                            'Trình diễn rời trễ & phí chiếm cổng',
+                            l10n.sessionsOverstayDemoTitle,
                             size: 11.5,
                             weight: FontWeight.w600,
                           ),
                         ),
-                        SimTag(text: 'Mô phỏng rời trễ'),
+                        SimTag(text: l10n.sessionsOverstayDemoTag),
                       ],
                     ),
                     const Gap(8),
@@ -641,7 +674,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                         Expanded(
                           child: AppButton(
                             key: ValueKey('demo-overstay-20-$id'),
-                            label: 'Rời trễ 20 phút',
+                            label: l10n.sessionsOverstay20,
                             kind: AppButtonKind.outline,
                             height: 40,
                             radius: 999,
@@ -655,7 +688,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                         Expanded(
                           child: AppButton(
                             key: ValueKey('demo-overstay-40-$id'),
-                            label: 'Rời trễ 40 phút',
+                            label: l10n.sessionsOverstay40,
                             kind: AppButtonKind.danger,
                             height: 40,
                             radius: 999,
@@ -682,7 +715,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
                           committedKwh: row['committed_kwh'] as num?,
                         ),
                   icon: const Icon(Icons.schedule_outlined, size: 16),
-                  label: const Text('Báo đến trễ'),
+                  label: Text(l10n.sessionsReportLateTitle),
                 ),
               ),
           ],
@@ -694,6 +727,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
   Widget _progressPanel(int id) => FutureBuilder<Map<String, dynamic>>(
     future: _progress.putIfAbsent(id, () => _api.getRequestProgress(id)),
     builder: (context, snapshot) {
+      final l10n = context.l10n;
       if (snapshot.hasError) {
         return ApiErrorCard(
           error: snapshot.error!,
@@ -726,22 +760,23 @@ class _SessionsScreenState extends State<SessionsScreen> {
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: BoldText(
-                    'Tiến độ phiên sạc',
+                    l10n.sessionsProgressTitle,
                     size: 13,
                     color: AppColors.skyInk,
                   ),
                 ),
-                if (progress['is_simulated'] != false) Pill.warning('Mô phỏng'),
+                if (progress['is_simulated'] != false)
+                  Pill.warning(l10n.commonSimTag),
               ],
             ),
             const Gap(6),
             if (soc is num)
               Text(
                 target is num
-                    ? 'Pin ~${soc.round()}% / ${target.round()}%'
-                    : 'Pin ~${soc.round()}%',
+                    ? l10n.sessionsBatteryTarget(soc.round(), target.round())
+                    : l10n.sessionsBatteryCurrent(soc.round()),
                 style: AppFonts.body(size: 13, color: AppColors.skyInk),
               ),
             if (soc is num && target is num && target > 0) ...[
@@ -755,11 +790,17 @@ class _SessionsScreenState extends State<SessionsScreen> {
               spacing: 12,
               children: [
                 if (delivered is num)
-                  MutedText('Đã nạp ${vnDec(delivered)} kWh', size: 12),
+                  MutedText(
+                    l10n.sessionsDeliveredKwh(vnDec(delivered)),
+                    size: 12,
+                  ),
                 if (minutes is num && !isOverstaying)
-                  MutedText('Còn ${minutes.round()} phút', size: 12),
+                  MutedText(
+                    l10n.sessionsRemainingMinutes(minutes.round()),
+                    size: 12,
+                  ),
                 if (progress['port_code'] case final Object port)
-                  MutedText('Cổng $port', size: 12),
+                  MutedText(l10n.homePortLabel(port), size: 12),
               ],
             ),
             if (showIdleBanner) ...[
@@ -840,6 +881,7 @@ class _IdleExitBannerState extends State<IdleExitBanner> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final overLimit = widget.isChargingIdleFee || _remaining <= 0;
     return AnimatedContainer(
       key: const ValueKey('idle-exit-banner'),
@@ -866,8 +908,13 @@ class _IdleExitBannerState extends State<IdleExitBanner> {
           Expanded(
             child: Text(
               overLimit
-                  ? 'Đang tính phí chiếm cổng: ${formatVnd(widget.feePerBlockVnd)} / 15 phút · đã tính ${formatVnd(widget.idleFeeVnd)}'
-                  : 'Còn ${formatCountdownMmSs(_remaining)} để rời cổng miễn phí',
+                  ? l10n.sessionsIdleChargingBanner(
+                      formatVnd(widget.feePerBlockVnd),
+                      formatVnd(widget.idleFeeVnd),
+                    )
+                  : l10n.sessionsGraceCountdownBanner(
+                      formatCountdownMmSs(_remaining),
+                    ),
               style: AppFonts.body(
                 size: 12.5,
                 weight: FontWeight.w700,
