@@ -1,6 +1,6 @@
 # Tiến độ Giai đoạn 3 và 4 (phiên GĐ3+4)
 
-Cập nhật: 14/12/2026. Căn cứ: `docs/Ke_hoach_sua_loi_2026-12-13.md` mục 6, 7, Phụ lục A/B; bằng chứng gốc ở `docs/danh_gia_v2/evidence/G8` (máy người dùng, không commit).
+Cập nhật: 14/12/2026. Căn cứ: `docs/luu_tru/Ke_hoach_sua_loi_2026-12-13.md` mục 6, 7, Phụ lục A/B; bằng chứng gốc ở `docs/danh_gia_v2/evidence/G8` (máy người dùng, không commit).
 
 ## Trạng thái từng mã
 
