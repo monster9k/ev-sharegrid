@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 
 from backend.auth import AuthUser, get_current_user
 from backend.main import app
-from backend.routes import admin, host, requests
+from backend.routes import admin, host
+from backend.services import request_view
 
 
 client = TestClient(app)
@@ -46,7 +47,7 @@ def setup(monkeypatch, module, role, rows, user_id=41):
 
 
 def test_requests_me_uses_authenticated_user_and_validates_limit(monkeypatch):
-    db = setup(monkeypatch, requests, "USER", [{"request_id": 8}])
+    db = setup(monkeypatch, request_view, "USER", [{"request_id": 8}])
     response = client.get("/api/v1/requests/me?limit=1&user_id=10")
     assert response.json() == {"count": 1, "data": [{"request_id": 8}]}
     query, params = db.executed[0]
@@ -101,6 +102,6 @@ def test_user_cannot_access_portal_routes(monkeypatch, method, path):
 
 
 def test_host_cannot_read_user_bookings(monkeypatch):
-    db = setup(monkeypatch, requests, "HOST", [])
+    db = setup(monkeypatch, request_view, "HOST", [])
     assert client.get("/api/v1/requests/me").status_code == 403
     assert db.executed == []
